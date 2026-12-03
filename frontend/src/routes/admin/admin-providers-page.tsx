@@ -141,6 +141,22 @@ function ProviderCard({
             ? t("admin.providers.configured")
             : t("admin.providers.notConfigured")}
         </StatusBadge>
+        {provider.configuration?.allowed_heads && provider.configuration.allowed_heads.length > 0 ? (
+          <span
+            className="inline-flex max-w-full flex-wrap items-center gap-1"
+            data-testid={`provider-heads-${provider.id}`}
+          >
+            {provider.configuration.allowed_heads.map((head) => (
+              <Badge
+                key={head}
+                variant="secondary"
+                className="h-5 max-w-full px-2 font-mono text-[11px]"
+              >
+                <span className="truncate">{head}</span>
+              </Badge>
+            ))}
+          </span>
+        ) : null}
       </div>
       <div className="flex min-w-0 flex-col gap-0.5 font-mono text-xs">
         <span className="truncate text-foreground/90" title={provider.model_name}>{provider.model_name}</span>

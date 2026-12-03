@@ -1,7 +1,7 @@
 {
   "contract_version": 1,
-  "openapi_sha": "d093a5fb3bde5df417746336adc995181c34ed6d35c651a982c93d3dc939c06b",
-  "zod_runtime_sha256": "32b72a82897ae698b7566aad9821c07cf5194173a3dc69adfb00a8f00f04a446",
+  "openapi_sha": "15ef2bfde4c2d867ce3d95c600b69035dc1d94f09b935352d16b7a2fa5ee1aba",
+  "zod_runtime_sha256": "3e9acbacbe499e107d510d3d45a0441d8dfc36c21e5b939a536285b30da183a4",
   "operation_id": "getReviewRun",
   "case_id": "chain-poll",
   "http_status": 200,
@@ -21,10 +21,10 @@
           "state": "passed",
           "highest_severity": "low",
           "gate_passed": true,
-          "finding_count": 1,
-          "evidence_count": 4,
-          "snapshot_hash": "bb46ddac1c057190ff70e4daa36c25b40d0572da61dfe0846310758605706b0d",
-          "summary": "本次评审仅包含一条建表语句：在 `public` 中创建 `f12_contract_b2_976631b4`，`id` 为 `bigint` 单列主键，`note` 为可空 `text`。已通过元数据确认目标表当前不存在，索引与统计信息同样显示为未创建状态，目标实例身份与版本信息匹配（PostgreSQL 17.11）。语句本身不涉及数据读写，执行时不会产生锁冲突或数据变更风险；唯一需要留意的点是 `IF NOT EXISTS` 的语义，它只保证重复执行不报错，并不校验既有表结构是否一致。",
+          "finding_count": 2,
+          "evidence_count": 1,
+          "snapshot_hash": "def8ea4ebe12db95ac62e37081a634a534060f6d0475382e1a3284735d8c9459",
+          "summary": "本次评审仅包含一条 DDL：在 `public` 中新建表 `f12_contract_b2_87df22b0`，定义为两列——`id` 为 bigint 主键，`note` 为 text。已按需核查该表在目标库中的存在性，结果为不存在，因此建表语句不会与既有对象冲突，也不涉及任何数据变更、删除或锁表风险。主要可改进点是元数据治理：语句未包含表注释与列注释，除主键外无其他非空约束与默认值，也未预留时间戳类审计字段，建议在建表时一并补充以便后续维护。",
           "summary_locale": "zh-CN"
         }
       ],
@@ -34,10 +34,10 @@
       },
       "usage": {
         "provider_name": "f12-real",
-        "model_name": "deepseek-flash",
-        "input_tokens": 5599,
-        "output_tokens": 2964,
-        "amount_minor": 200,
+        "model_name": "qoder/dfmodel",
+        "input_tokens": 8346,
+        "output_tokens": 3436,
+        "amount_minor": 300,
         "currency": "USD"
       },
       "failure_code": null,

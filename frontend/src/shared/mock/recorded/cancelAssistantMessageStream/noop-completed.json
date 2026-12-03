@@ -1,24 +1,24 @@
 {
   "contract_version": 1,
-  "openapi_sha": "d093a5fb3bde5df417746336adc995181c34ed6d35c651a982c93d3dc939c06b",
-  "zod_runtime_sha256": "32b72a82897ae698b7566aad9821c07cf5194173a3dc69adfb00a8f00f04a446",
+  "openapi_sha": "15ef2bfde4c2d867ce3d95c600b69035dc1d94f09b935352d16b7a2fa5ee1aba",
+  "zod_runtime_sha256": "3e9acbacbe499e107d510d3d45a0441d8dfc36c21e5b939a536285b30da183a4",
   "operation_id": "cancelAssistantMessageStream",
   "case_id": "noop-completed",
   "http_status": 200,
   "err_code": 0,
   "response": {
     "data": {
-      "id": "00000000-0000-4000-8000-000000000112",
-      "session_id": "00000000-0000-4000-8000-000000000109",
+      "id": "00000000-0000-4000-8000-000000000098",
+      "session_id": "00000000-0000-4000-8000-000000000095",
       "sequence": 2,
       "role": "assistant",
       "capability": "sql_optimize",
       "state": "completed",
-      "content": "这条 UPDATE 的 WHERE 条件已经落在唯一索引上（f12_demo_pkey 覆盖 id），因此定位单行没有问题，真正的问题在另一头：当新值和原值相同时，PostgreSQL 仍会写一个新行版本，产生死元组，并让 f12_demo 持续膨胀。建议加一个 IS DISTINCT FROM 判断，让「空更新」直接跳过、不落盘。另外，该语句是 PostgreSQL 语法，不要照 MySQL 习惯加 LIMIT，否则会直接报语法错误。注意：在拿到执行计划之前，上面关于索引命中的判断仅仅是基于表结构和语句形态的静态推断，并非 EXPLAIN 实测结论。",
+      "content": "这条语句本身已经没有可优化的执行路径：`id` 上有唯一索引 f12_demo_pkey，PostgreSQL 会走索引定位到单行，不会全表扫描；被更新的 `note`（text）上没有索引，正好满足 HOT 更新条件，不会带来索引膨胀。\n\n需要注意的三点：\n\n- 因为没提供执行计划，上述判断是基于表结构和语句形态的静态推断，不是 EXPLAIN 实测结果。\n- 真正值得关注的是批量执行场景：如果在变更工单里对文件导入的大量语句逐条更新，会产生成比例的死元组，建议确认目标表 autovacuum 阈值够激进，否则表体积和索引会持续膨胀。\n- text 列被反复写成新版本，长文本（TOAST）更新会重写外部存储，若该列实际存放的是大段文本，单行更新成本会明显高于普通列。\n\n改写版只加了一个 `RETURNING`，用来在执行时确认确实命中了目标行（预期 1 行）；如果你更想跳过「值没变化」的空更新，可以再加 `AND note IS DISTINCT FROM b6-draft`，但那会把影响行数从 1 变成 0，工单的影响行数校验需要注意。",
       "citations": [],
       "sql_draft": null,
       "failure_code": null,
-      "created_at": "2026-11-25T01:23:00.000Z"
+      "created_at": "2026-11-25T01:04:00.000Z"
     },
     "err_code": 0,
     "message": "ok",

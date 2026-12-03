@@ -399,7 +399,7 @@ func (st *stageEvidenceStore) executeToolRequests(
 			}
 			defer closeSrc()
 			factSrc = bindSchemaFactSource(factSrc, st.binding)
-			return st.executeSingleAgainstSource(ctx, factSrc, tr.ToolName, callArgs, sig, storedID)
+			return st.executeSingleAgainstSource(ctx, factSrc, tr.ToolName, callArgs, sig, storedID, true)
 		})
 		if err != nil {
 			return added, addedSAN, true, err
@@ -415,146 +415,205 @@ func (st *stageEvidenceStore) executeToolRequests(
 	return added, addedSAN, incomplete, nil
 }
 
-func (r *AgentRunner) executeSingleRuleBatch(
-	ctx context.Context,
-	in stageBatchExecInput,
-	batch ruleBatch,
-	modelCallSeq *atomic.Int64,
-) ruleBatchResult {
-	batchEvidence, batchSANEvidence := in.store.initialEvidenceSnapshot()
+type workItemTurnState struct {
+	groups                   []provider.AnonymizedGroup
+	localSANGroups           []provider.AnonymizedGroup
+	batch                    ruleBatch
+	batchEvidence            []provider.NormalizedEvidenceRef
+	batchSANEvidence         []provider.NormalizedEvidenceRef
+	seenEvidence             map[string]bool
+	res                      ruleBatchResult
+	batchCalls               int
+	localeFailures           int
+	localePending            bool
+	schemaRetries            int
+	schemaPending            bool
+	consecutiveNoOpToolTurns int
+}
+
+func newWorkItemTurnState(in stageBatchExecInput, item stageWorkItem) *workItemTurnState {
+	groups := in.groups
+	if item.groups != nil {
+		groups = item.groups
+	}
+	var batchEvidence, batchSANEvidence []provider.NormalizedEvidenceRef
+	if item.hasScopedEvidence {
+		batchEvidence = append([]provider.NormalizedEvidenceRef(nil), item.initialEvidence...)
+		batchSANEvidence = append([]provider.NormalizedEvidenceRef(nil), item.initialSANEvidence...)
+	} else {
+		batchEvidence, batchSANEvidence = in.store.initialEvidenceSnapshot()
+	}
 	seenEvidence := make(map[string]bool, len(batchEvidence))
 	for _, ref := range batchEvidence {
 		seenEvidence[ref.EvidenceID] = true
 	}
-
-	var res ruleBatchResult
-	res.evidenceIncomplete = in.baseIncomplete
-	batchCalls := 0
-	localeFailures := 0
-	localePending := false
-	schemaRetries := 0
-	schemaPending := false
 	localSANGroups := in.sanGroups
+	if item.sanGroups != nil {
+		localSANGroups = item.sanGroups
+	}
+	return &workItemTurnState{
+		groups:           groups,
+		localSANGroups:   localSANGroups,
+		batch:            item.batch,
+		batchEvidence:    batchEvidence,
+		batchSANEvidence: batchSANEvidence,
+		seenEvidence:     seenEvidence,
+		res:              ruleBatchResult{evidenceIncomplete: in.baseIncomplete},
+	}
+}
 
+func (r *AgentRunner) buildWorkItemTurnInput(
+	in stageBatchExecInput,
+	st *workItemTurnState,
+	turn int,
+	modelCallSeq *atomic.Int64,
+) stageModelTurnInput {
+	buildReqForEndpoint := func(reqCtx context.Context, ep provider.Endpoint) (provider.Request, error) {
+		req := newBaseStagePromptRequest(
+			in.db, in.run, in.target, in.targetContext, st.groups, in.policyObjects,
+			in.runMapper, in.stageLegend, in.outputLocale, st.res.evidenceIncomplete, &st.localSANGroups,
+		)
+		req.rawSkills = st.batch.rawSkills
+		req.compiledSkills = st.batch.compiledSkills
+		req.rawKnowledge = st.batch.rawKnowledge
+		req.compiledKnowledge = st.batch.compiledKnowledge
+		req.evidence = st.batchEvidence
+		req.sanEvidence = st.batchSANEvidence
+		req.localePending = st.localePending
+		req.schemaPending = st.schemaPending
+		return r.buildStageEndpointRequest(reqCtx, req, ep)
+	}
+
+	canRetry := turn+1 < in.rb.MaxModelTurns && st.batchCalls+1 < in.rb.MaxModelCalls && time.Now().Before(in.deadline)
+	return stageModelTurnInput{
+		db:               in.db,
+		runID:            in.run.ID,
+		stagePosition:    in.snap.StagePosition,
+		chain:            in.chain,
+		budgetSettings:   in.budgetSettings,
+		perModelTimeout:  in.rb.PerModelTimeout,
+		outputLocale:     in.outputLocale,
+		canRetry:         canRetry,
+		localeFailures:   &st.localeFailures,
+		schemaRetries:    &st.schemaRetries,
+		preserveCanceled: true,
+		nextCallSeq: func() int {
+			st.batchCalls++
+			return int(modelCallSeq.Add(1))
+		},
+		buildReq: buildReqForEndpoint,
+		sendGuard: func(context.Context) error {
+			if len(st.batch.rawSkills) == 0 && len(st.batch.rawKnowledge) == 0 {
+				return nil
+			}
+			_, err := compilePolicy(st.batch.rawSkills, st.batch.rawKnowledge, in.runMapper, in.binding, in.stageCatalog, in.target.DatabaseName, in.objectScope)
+			return err
+		},
+	}
+}
+
+func applyWorkItemToolTurn(
+	ctx context.Context,
+	in stageBatchExecInput,
+	st *workItemTurnState,
+	result *provider.Result,
+) (bool, error) {
+	prevUniqueIDs := len(st.seenEvidence)
+	prevIncomplete := st.res.evidenceIncomplete
+	added, addedSAN, inc, toolErr := in.store.executeToolRequests(ctx, result.Response.ToolRequests, resultEndpointIsSAN(in.chain, result))
+	if toolErr != nil {
+		return true, toolErr
+	}
+	if inc {
+		st.res.evidenceIncomplete = true
+	}
+	for i := range added {
+		if st.seenEvidence[added[i].EvidenceID] {
+			continue
+		}
+		st.seenEvidence[added[i].EvidenceID] = true
+		st.batchEvidence = append(st.batchEvidence, added[i])
+		if i < len(addedSAN) {
+			st.batchSANEvidence = append(st.batchSANEvidence, addedSAN[i])
+		}
+	}
+	var abortSpin bool
+	st.consecutiveNoOpToolTurns, abortSpin = advanceNoOpToolTurnCount(
+		st.consecutiveNoOpToolTurns,
+		len(st.seenEvidence) > prevUniqueIDs,
+		st.res.evidenceIncomplete != prevIncomplete,
+	)
+	if abortSpin {
+		st.res.evidenceIncomplete = true
+		st.res.outcome = "partial"
+		return true, nil
+	}
+	return false, nil
+}
+
+func finalizeWorkItemResult(st *workItemTurnState) ruleBatchResult {
+	if st.res.outcome == "" && st.res.lastResp != nil {
+		st.res.outcome = st.res.lastResp.Outcome
+	}
+	if st.res.lastResp == nil || len(st.res.lastResp.ToolRequests) > 0 {
+		st.res.evidenceIncomplete = true
+		st.res.outcome = "partial"
+	}
+	return st.res
+}
+
+func (r *AgentRunner) executeSingleWorkItem(
+	ctx context.Context,
+	in stageBatchExecInput,
+	item stageWorkItem,
+	modelCallSeq *atomic.Int64,
+) ruleBatchResult {
+	st := newWorkItemTurnState(in, item)
 	for turn := 0; turn < in.rb.MaxModelTurns; turn++ {
 		if ctx.Err() != nil {
-			res.err = ctx.Err()
-			return res
+			st.res.err = ctx.Err()
+			return st.res
 		}
 		if time.Now().After(in.deadline) {
-			if localePending {
-				res.err = &domain.Error{Code: 2009, Name: "REVIEW_SCHEMA_INVALID"}
-				return res
+			if st.localePending {
+				st.res.err = &domain.Error{Code: 2009, Name: "REVIEW_SCHEMA_INVALID"}
+				return st.res
 			}
-			res.outcome = "partial"
+			st.res.outcome = "partial"
 			break
 		}
-		if batchCalls >= in.rb.MaxModelCalls {
-			res.outcome = "partial"
+		if st.batchCalls >= in.rb.MaxModelCalls {
+			st.res.outcome = "partial"
 			break
 		}
-
-		buildReqForEndpoint := func(reqCtx context.Context, ep provider.Endpoint) (provider.Request, error) {
-			return r.buildStageEndpointRequest(reqCtx, stagePromptRequest{
-				db:                 in.db,
-				runID:              in.run.ID,
-				ruleConfigHash:     []byte(in.run.RuleConfigHash),
-				target:             in.target,
-				targetContext:      in.targetContext,
-				groups:             in.groups,
-				policyObjects:      in.policyObjects,
-				rawSkills:          batch.rawSkills,
-				compiledSkills:     batch.compiledSkills,
-				rawKnowledge:       batch.rawKnowledge,
-				compiledKnowledge:  batch.compiledKnowledge,
-				evidence:           batchEvidence,
-				sanEvidence:        batchSANEvidence,
-				runMapper:          in.runMapper,
-				stageLegend:        in.stageLegend,
-				outputLocale:       in.outputLocale,
-				evidenceIncomplete: res.evidenceIncomplete,
-				localePending:      localePending,
-				schemaPending:      schemaPending,
-				cachedSANGroups:    &localSANGroups,
-			}, ep)
-		}
-
-		canRetry := turn+1 < in.rb.MaxModelTurns && batchCalls+1 < in.rb.MaxModelCalls && time.Now().Before(in.deadline)
-		turnOut := r.invokeStageModelTurn(ctx, stageModelTurnInput{
-			db:               in.db,
-			runID:            in.run.ID,
-			stagePosition:    in.snap.StagePosition,
-			chain:            in.chain,
-			budgetSettings:   in.budgetSettings,
-			perModelTimeout:  in.rb.PerModelTimeout,
-			outputLocale:     in.outputLocale,
-			canRetry:         canRetry,
-			localeFailures:   &localeFailures,
-			schemaRetries:    &schemaRetries,
-			preserveCanceled: true,
-			nextCallSeq: func() int {
-				batchCalls++
-				return int(modelCallSeq.Add(1))
-			},
-			buildReq: buildReqForEndpoint,
-			sendGuard: func(context.Context) error {
-				if len(batch.rawSkills) == 0 && len(batch.rawKnowledge) == 0 {
-					return nil
-				}
-				if _, err := compilePolicy(batch.rawSkills, batch.rawKnowledge, in.runMapper, in.binding, in.stageCatalog, in.target.DatabaseName, in.objectScope); err != nil {
-					return err
-				}
-				return nil
-			},
-		})
+		turnOut := r.invokeStageModelTurn(ctx, r.buildWorkItemTurnInput(in, st, turn, modelCallSeq))
 		if turnOut.err != nil {
-			res.err = turnOut.err
-			return res
+			st.res.err = turnOut.err
+			return st.res
 		}
 		if turnOut.retry == modelTurnRetryLocale {
-			localePending = true
+			st.localePending = true
 			continue
 		}
 		if turnOut.retry == modelTurnRetrySchema {
-			schemaPending = true
+			st.schemaPending = true
 			continue
 		}
-
-		result := turnOut.result
-		res.lastResp = result.Response
-		res.lastResult = result
-		localePending = false
-		schemaPending = false
-
-		if len(result.Response.ToolRequests) == 0 {
+		st.res.lastResp = turnOut.result.Response
+		st.res.lastResult = turnOut.result
+		st.localePending = false
+		st.schemaPending = false
+		if len(turnOut.result.Response.ToolRequests) == 0 {
 			break
 		}
-		added, addedSAN, inc, toolErr := in.store.executeToolRequests(ctx, result.Response.ToolRequests, resultEndpointIsSAN(in.chain, result))
+		stop, toolErr := applyWorkItemToolTurn(ctx, in, st, turnOut.result)
 		if toolErr != nil {
-			res.err = toolErr
-			return res
+			st.res.err = toolErr
+			return st.res
 		}
-		if inc {
-			res.evidenceIncomplete = true
-		}
-		for i := range added {
-			if seenEvidence[added[i].EvidenceID] {
-				continue
-			}
-			seenEvidence[added[i].EvidenceID] = true
-			batchEvidence = append(batchEvidence, added[i])
-			if i < len(addedSAN) {
-				batchSANEvidence = append(batchSANEvidence, addedSAN[i])
-			}
+		if stop {
+			break
 		}
 	}
-
-	if res.outcome == "" && res.lastResp != nil {
-		res.outcome = res.lastResp.Outcome
-	}
-	if res.lastResp == nil || len(res.lastResp.ToolRequests) > 0 {
-		res.evidenceIncomplete = true
-		res.outcome = "partial"
-	}
-	return res
+	return finalizeWorkItemResult(st)
 }

@@ -1432,7 +1432,18 @@
         "temperatureRange": "0 – 2 (0 sends explicit zero)",
         "maxTokensInvalid": "Max tokens must be 256–200,000.",
         "contextWindowInvalid": "Context window must be a positive integer.",
-        "temperatureInvalid": "Temperature must be 0–2."
+        "temperatureInvalid": "Temperature must be 0–2.",
+        "allowedHeads": "Allowed task heads",
+        "allowedHeadsHint": "Leave all unchecked to serve every task head; check specific heads to restrict routing (e.g. ai-review only for a local SAN model).",
+        "allowedHeadsStatusAll": "Routing scope: all task heads (unrestricted).",
+        "allowedHeadsStatusRestricted": "Routing scope: restricted to {{count}}/4 selected head(s).",
+        "allowedHeadsClear": "Allow all",
+        "allowedHeadLabels": {
+          "ai-review": "Change SQL Review",
+          "ai-assistant": "AI SQL Assistant",
+          "ai-diagnose": "SQL Diagnostics",
+          "prompttool_ai": "Skill AI Authoring"
+        }
       },
       "pricing": {
         "empty": "No token rates set.",

@@ -74,6 +74,7 @@ export function ProviderFormDialog({
     maxTokens: null,
     contextWindow: null,
     temperature: null,
+    allowedHeads: null,
   });
 
   const mutation = editing === null ? createMutation : replaceMutation;
@@ -92,10 +93,11 @@ export function ProviderFormDialog({
         maxTokens: params.maxTokens !== null ? t(params.maxTokens) : null,
         contextWindow: params.contextWindow !== null ? t(params.contextWindow) : null,
         temperature: params.temperature !== null ? t(params.temperature) : null,
+        allowedHeads: null,
       });
       return;
     }
-    setParamErrors({ systemPromptProfile: null, maxTokens: null, contextWindow: null, temperature: null });
+    setParamErrors({ systemPromptProfile: null, maxTokens: null, contextWindow: null, temperature: null, allowedHeads: null });
     const apiKey =
       form.apiKey === ""
         ? undefined
@@ -132,6 +134,7 @@ export function ProviderFormDialog({
             maxTokens: display.fields.max_tokens?.[0] ?? null,
             contextWindow: display.fields.context_window?.[0] ?? null,
             temperature: display.fields.temperature?.[0] ?? null,
+            allowedHeads: display.fields.allowed_heads?.[0] ?? null,
           });
           appToast.error(t(display.messageKey));
         },
@@ -166,6 +169,7 @@ export function ProviderFormDialog({
               maxTokens: display.fields.max_tokens?.[0] ?? null,
               contextWindow: display.fields.context_window?.[0] ?? null,
               temperature: display.fields.temperature?.[0] ?? null,
+              allowedHeads: display.fields.allowed_heads?.[0] ?? null,
             });
             appToast.error(t(display.messageKey));
           },

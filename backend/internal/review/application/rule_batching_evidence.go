@@ -118,6 +118,22 @@ func selectBudgetEndpoint(chain *provider.Chain) (provider.Endpoint, bool) {
 	return chosen, true
 }
 
+func chainHasSAN(chain *provider.Chain) bool {
+	if chain == nil {
+		return false
+	}
+	for _, ep := range chain.Endpoints {
+		if endpointIsSAN(ep) {
+			return true
+		}
+	}
+	return false
+}
+
+func primaryEndpointIsSAN(chain *provider.Chain) bool {
+	return chain != nil && len(chain.Endpoints) > 0 && endpointIsSAN(chain.Endpoints[0])
+}
+
 // estimateTextTokensConservative returns a conservative (upper-bound oriented)
 // pure-Go token estimate for prompt budget planning so batched requests stay
 // safely within Provider.context_window across English, SQL, JSON, and CJK text.
@@ -233,6 +249,25 @@ type cachedEvidenceEntry struct {
 	sanRef  provider.NormalizedEvidenceRef
 }
 
+type scopedEvidenceEntry struct {
+	schemaTok string
+	tableTok  string
+	ref       provider.NormalizedEvidenceRef
+	sanRef    provider.NormalizedEvidenceRef
+}
+
+type singleBatchPrehydrateHandoff struct {
+	evidence           []evidenceDraft
+	toolCalls          []persistence.ReviewToolCallModel
+	evidenceRefs       []provider.NormalizedEvidenceRef
+	sanEvidenceRefs    []provider.NormalizedEvidenceRef
+	factByHash         map[string]string
+	seenStoredCalls    map[string]bool
+	bySig              map[string]cachedEvidenceEntry
+	evidenceIncomplete bool
+	incompleteReason   string
+}
+
 type stageEvidenceStore struct {
 	runner  *AgentRunner
 	runID   string
@@ -255,6 +290,7 @@ type stageEvidenceStore struct {
 	evidence           []evidenceDraft
 	evidenceRefs       []provider.NormalizedEvidenceRef
 	sanEvidenceRefs    []provider.NormalizedEvidenceRef
+	scopedRefs         []scopedEvidenceEntry
 	evidenceIncomplete bool
 	incompleteReason   string
 }
@@ -284,6 +320,7 @@ func newStageEvidenceStore(
 		seenStoredCalls: map[string]bool{},
 		evidenceRefs:    []provider.NormalizedEvidenceRef{},
 		sanEvidenceRefs: []provider.NormalizedEvidenceRef{},
+		scopedRefs:      []scopedEvidenceEntry{},
 	}
 }
 

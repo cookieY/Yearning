@@ -21,6 +21,13 @@ import (
 // decrypted secrets reside in memory only), with dial injecting Adapter construction (OpenAI in production / Fake in tests).
 func (s *Services) LoadProviderChain(ctx context.Context, db *gorm.DB,
 	dial func(provider.Endpoint) (provider.Client, error)) (*provider.Chain, error) {
+	return s.LoadProviderChainForHead(ctx, db, "", dial)
+}
+
+// LoadProviderChainForHead assembles the ordered enabled chain filtered for a canonical task head.
+// When head is non-empty, endpoints declaring a non-empty allowed_heads set that excludes head are skipped.
+func (s *Services) LoadProviderChainForHead(ctx context.Context, db *gorm.DB, head string,
+	dial func(provider.Endpoint) (provider.Client, error)) (*provider.Chain, error) {
 	// At runtime, contract hashes are taken from platform constants (same source as writes) rather than
 	// reading historical row values: after a fingerprint upgrade, existing rows stay consistent within the chain without needing manual re-saving.
 	var rows []struct {
@@ -71,6 +78,7 @@ func (s *Services) LoadProviderChain(ctx context.Context, db *gorm.DB,
 	sort.SliceStable(endpoints, func(i, j int) bool {
 		return endpoints[i].SelectionPriority < endpoints[j].SelectionPriority
 	})
+	endpoints = provider.FilterEndpointsForHead(endpoints, head)
 	return provider.NewChain(endpoints, dial)
 }
 
@@ -259,10 +267,16 @@ func ValidateProviderConfiguration(cfg map[string]any) error {
 					Detail: "system_prompt_profile must be one of default, san",
 					Fields: map[string][]string{"system_prompt_profile": {"must be one of default, san"}}}
 			}
+		case provider.ConfigKeyAllowedHeads:
+			if _, err := provider.ValidateAllowedHeadsValue(v); err != nil {
+				return &domain.Error{Code: 1001, Name: "VALIDATION_FAILED",
+					Detail: err.Error(),
+					Fields: map[string][]string{provider.ConfigKeyAllowedHeads: {err.Error()}}}
+			}
 		default:
 			return &domain.Error{Code: 1001, Name: "VALIDATION_FAILED",
-				Detail: fmt.Sprintf("unknown configuration key %q (allowed: max_tokens, context_window, temperature, reasoning_effort, system_prompt_profile)", k),
-				Fields: map[string][]string{k: {"unknown configuration key (allowed: max_tokens, context_window, temperature, reasoning_effort, system_prompt_profile)"}}}
+				Detail: fmt.Sprintf("unknown configuration key %q (allowed: max_tokens, context_window, temperature, reasoning_effort, system_prompt_profile, allowed_heads)", k),
+				Fields: map[string][]string{k: {"unknown configuration key (allowed: max_tokens, context_window, temperature, reasoning_effort, system_prompt_profile, allowed_heads)"}}}
 		}
 	}
 	return nil

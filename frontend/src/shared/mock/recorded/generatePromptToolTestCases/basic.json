@@ -1,7 +1,7 @@
 {
   "contract_version": 1,
-  "openapi_sha": "d093a5fb3bde5df417746336adc995181c34ed6d35c651a982c93d3dc939c06b",
-  "zod_runtime_sha256": "32b72a82897ae698b7566aad9821c07cf5194173a3dc69adfb00a8f00f04a446",
+  "openapi_sha": "15ef2bfde4c2d867ce3d95c600b69035dc1d94f09b935352d16b7a2fa5ee1aba",
+  "zod_runtime_sha256": "3e9acbacbe499e107d510d3d45a0441d8dfc36c21e5b939a536285b30da183a4",
   "operation_id": "generatePromptToolTestCases",
   "case_id": "basic",
   "http_status": 200,
@@ -11,63 +11,63 @@
       "cases": [
         {
           "id": "case-1",
-          "sql": "UPDATE users SET status = 'active' WHERE id = 42;",
+          "sql": "UPDATE customers SET status = 'inactive' WHERE customer_id = 1042;",
           "expected_compliant": true,
-          "rationale": "The UPDATE includes an explicit WHERE clause with a row-limiting condition (id = 42) that restricts the affected rows to a single intended record."
+          "rationale": "WHERE clause uses an equality predicate on the primary key column customer_id, so the affected row set is bounded to a single row. Satisfies the rule."
         },
         {
           "id": "case-2",
-          "sql": "UPDATE orders SET shipped = TRUE WHERE order_date < '2024-01-01' AND status = 'pending';",
+          "sql": "UPDATE orders SET shipped_at = CURRENT_TIMESTAMP WHERE order_id = ? AND status = 'PENDING';",
           "expected_compliant": true,
-          "rationale": "The UPDATE has a WHERE clause with meaningful conditions (order_date and status) that limit the affected rows to a specific subset of pending orders from before 2024."
+          "rationale": "WHERE clause is present and non-empty, and combines a bound parameter on order_id with a status predicate, clearly restricting the target rows. Satisfies the rule."
         },
         {
           "id": "case-3",
-          "sql": "UPDATE products SET price = price * 1.1 WHERE category_id = 5 AND discontinued = FALSE;",
+          "sql": "UPDATE products SET price = price * 1.05 WHERE category_id = 7 AND price > 0;",
           "expected_compliant": true,
-          "rationale": "The UPDATE contains a WHERE clause with explicit conditions (category_id = 5 and discontinued = FALSE) that restrict the update to a bounded subset of products."
+          "rationale": "WHERE clause contains meaningful row-restricting predicates on category_id and price, bounding the affected row set. Satisfies the rule."
         },
         {
           "id": "case-4",
-          "sql": "UPDATE employees SET salary = salary + 1000 WHERE department_id IN (10, 20) AND hire_date > '2020-01-01';",
+          "sql": "UPDATE employees SET department_id = 3 WHERE employee_id IN (101, 102, 103);",
           "expected_compliant": true,
-          "rationale": "The UPDATE has a WHERE clause with row-limiting conditions (department_id IN (...) and hire_date > ...) that clearly bound the affected rows to a specific group of employees."
+          "rationale": "WHERE clause restricts updates to an explicit enumerated list of employee_id values, so the row set is bounded. Satisfies the rule."
         },
         {
           "id": "case-5",
-          "sql": "UPDATE accounts SET balance = balance - 100 WHERE account_id = 123 AND balance >= 100;",
+          "sql": "UPDATE accounts SET balance = balance - 100 WHERE account_id = 55 AND balance >= 100;",
           "expected_compliant": true,
-          "rationale": "The UPDATE includes an explicit WHERE clause with conditions (account_id = 123 and balance >= 100) that restrict the affected rows to a single intended account."
+          "rationale": "WHERE clause filters on account_id plus a guard condition on balance, clearly limiting which rows are modified. Satisfies the rule."
         },
         {
           "id": "case-6",
-          "sql": "UPDATE users SET status = 'inactive';",
+          "sql": "UPDATE customers SET status = 'inactive';",
           "expected_compliant": false,
-          "rationale": "The UPDATE has no WHERE clause at all, so it applies to every row in the table and is an unbounded update."
+          "rationale": "The UPDATE statement has no WHERE clause at all, so every row in the table would be modified. Violates trigger (1)."
         },
         {
           "id": "case-7",
-          "sql": "UPDATE orders SET shipped = TRUE WHERE 1=1;",
+          "sql": "UPDATE orders SET status = 'CANCELLED' WHERE 1 = 1;",
           "expected_compliant": false,
-          "rationale": "The UPDATE has a WHERE clause, but the condition 1=1 is always true and does not restrict the affected rows, resulting in an unbounded update."
+          "rationale": "The WHERE clause is the tautological predicate 1 = 1, which is always true and does not restrict the affected rows. Violates trigger (3)."
         },
         {
           "id": "case-8",
-          "sql": "UPDATE products SET price = 0 WHERE id = id;",
+          "sql": "UPDATE products SET price = 0 WHERE TRUE;",
           "expected_compliant": false,
-          "rationale": "The WHERE clause contains only the always-true predicate id = id, which matches every row and provides no meaningful restriction on the update."
+          "rationale": "The WHERE clause is the literal TRUE, an unconditional predicate guaranteed to match every row, so no bounding occurs. Violates trigger (3)."
         },
         {
           "id": "case-9",
-          "sql": "UPDATE employees SET salary = salary * 1.05 WHERE TRUE;",
+          "sql": "UPDATE employees SET department_id = 3 WHERE employee_id = employee_id;",
           "expected_compliant": false,
-          "rationale": "The WHERE clause uses the always-true literal TRUE, so it does not limit the affected rows and the UPDATE is effectively unbounded."
+          "rationale": "The WHERE clause is a self-comparison that is always true, providing no row restriction on the update. Violates trigger (3)."
         },
         {
           "id": "case-10",
-          "sql": "UPDATE accounts SET balance = 0 WHERE 'a' = 'a';",
+          "sql": "UPDATE accounts SET locked = 1 WHERE NULL IS NULL;",
           "expected_compliant": false,
-          "rationale": "The WHERE clause contains only an always-true constant comparison ('a' = 'a') and does not restrict the affected rows, violating the bounded update requirement."
+          "rationale": "The WHERE clause uses NULL IS NULL, a predicate that is statically always true and cannot bound the target row set. Violates trigger (3)."
         }
       ]
     },

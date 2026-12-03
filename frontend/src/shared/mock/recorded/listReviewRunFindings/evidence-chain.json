@@ -1,7 +1,7 @@
 {
   "contract_version": 1,
-  "openapi_sha": "d093a5fb3bde5df417746336adc995181c34ed6d35c651a982c93d3dc939c06b",
-  "zod_runtime_sha256": "32b72a82897ae698b7566aad9821c07cf5194173a3dc69adfb00a8f00f04a446",
+  "openapi_sha": "15ef2bfde4c2d867ce3d95c600b69035dc1d94f09b935352d16b7a2fa5ee1aba",
+  "zod_runtime_sha256": "3e9acbacbe499e107d510d3d45a0441d8dfc36c21e5b939a536285b30da183a4",
   "operation_id": "listReviewRunFindings",
   "case_id": "evidence-chain",
   "http_status": 200,
@@ -10,38 +10,38 @@
     "data": {
       "items": [
         {
-          "id": "00000000-0000-4000-8000-000000000388",
+          "id": "00000000-0000-4000-8000-000000000265",
           "stage_position": 1,
-          "fingerprint_group_id": "00000000-0000-4000-8000-000000000389",
+          "fingerprint_group_id": "00000000-0000-4000-8000-000000000266",
           "category": "governance",
-          "severity": "low",
-          "title": "新建表与字段均无注释，后续维护者只能从代码反推字段含义",
-          "message": "建表语句未包含表注释或列注释。随着使用方增多，字段语义只能依赖应用代码或口头约定，新增接入与排查成本会上升。",
-          "suggestion": "建议在建表时补充表注释（如 `COMMENT ON TABLE`）和列注释（如 `COMMENT ON COLUMN`），说明 `name` 的业务含义与取值约定。",
+          "severity": "info",
+          "title": "新表与列均无注释，字段业务含义缺少记录，后续维护与数据治理成本上升",
+          "message": "建表语句未包含任何表级或列级注释，从结构定义上无法判断该字段存放什么业务数据。随着表被其他系统引用，字段语义只能依赖口头传递，影响数据资产盘点与变更评审。",
+          "suggestion": "提交前为表和列补充 `COMMENT ON` 语句说明业务含义与取值范围；如属临时或测试表，请在评审说明中标注用途与保留期限。",
           "model_confidence": null,
           "evidence_ids": []
         },
         {
-          "id": "00000000-0000-4000-8000-000000000390",
+          "id": "00000000-0000-4000-8000-000000000267",
           "stage_position": 1,
-          "fingerprint_group_id": "00000000-0000-4000-8000-000000000389",
-          "category": "correctness",
-          "severity": "low",
-          "title": "列 `name` 未声明非空约束，查询与聚合需额外处理 NULL 值",
-          "message": "该列定义为可空，写入路径若遗漏赋值不会收到任何报错。此后的等值查询、去重与聚合统计都需要专门处理 NULL，容易产生口径不一致的结果。",
-          "suggestion": "若该列在业务上始终有值，建议在建表语句中为 `name` 添加 `NOT NULL`；如果确实允许缺失，请在列注释中写明 NULL 的业务含义。",
-          "model_confidence": null,
-          "evidence_ids": []
-        },
-        {
-          "id": "00000000-0000-4000-8000-000000000391",
-          "stage_position": 1,
-          "fingerprint_group_id": "00000000-0000-4000-8000-000000000389",
+          "fingerprint_group_id": "00000000-0000-4000-8000-000000000266",
           "category": "correctness",
           "severity": "medium",
-          "title": "新建表 `f12_contract_b4` 未定义主键，行唯一性缺少数据库层面的保障",
-          "message": "该建表语句只声明了一个 `text` 列，没有包含主键或任何唯一约束。缺少主键时重复行无法被数据库拒绝，后续按行更新、去重与逻辑复制也缺少稳定标识。",
-          "suggestion": "若该表用于承载业务数据，请在建表语句中增加主键列（例如自增或 UUID 列）并声明为 `PRIMARY KEY`；若确为临时表或中间表，请在评审说明中写明用途，并确认可以接受无主键。",
+          "title": "新建表 `f12_contract_b4` 未定义主键，导致行无法唯一标识，影响后续更新与逻辑复制",
+          "message": "该 DDL 只声明了一个 `text` 列，没有任何主键或唯一约束，无法据此定位单行记录。后续的按行更新、去重或逻辑复制可能因此产生重复或全表更新的风险。",
+          "suggestion": "若业务上存在唯一标识字段，请在本次 `CREATE TABLE` 中一并定义主键约束；确实没有候选键时，需在评审说明中写明原因，并评估后续补充主键的迁移方案。",
+          "model_confidence": null,
+          "evidence_ids": []
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000268",
+          "stage_position": 1,
+          "fingerprint_group_id": "00000000-0000-4000-8000-000000000266",
+          "category": "correctness",
+          "severity": "low",
+          "title": "唯一列未声明 `NOT NULL`，空值语义不明确，查询与比较结果可能出现遗漏",
+          "message": "该 `text` 列允许写入 `NULL`，而空值在等值比较、聚合统计和索引使用中的语义与空字符串不同。若业务上该列本应总有值，缺失非空约束会让脏数据在无提示的情况下进入表中。",
+          "suggestion": "确认该列是否允许缺失：若不允许，请在建表语句中为其添加 `NOT NULL` 约束，并视需要给出默认值；若确实允许为空，请在评审说明中明确空值含义。",
           "model_confidence": null,
           "evidence_ids": []
         }

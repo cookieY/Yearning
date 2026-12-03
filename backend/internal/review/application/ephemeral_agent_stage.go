@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"github.com/cookieY/YearningX/backend/internal/crypto"
 	"github.com/cookieY/YearningX/backend/internal/platform/ptr"
 	"github.com/cookieY/YearningX/backend/internal/review/agent"
@@ -59,8 +60,15 @@ func (r *AgentRunner) ephemeralReview(ctx context.Context, er *EphemeralRun) err
 	snapshots := append([]persistence.StageReviewSnapshotModel(nil), er.Snapshots...)
 	er.mu.RUnlock()
 	// Provider chain (fail closed; ledger still writes to DB).
-	chain, err := s.LoadProviderChain(ctx, s.DB, r.deps.Dial)
+	chain, err := s.LoadProviderChainForHead(ctx, s.DB, provider.HeadAIReview, r.deps.Dial)
 	if err != nil {
+		if errors.Is(err, provider.ErrNoProvider) {
+			return &domain.Error{
+				Code:   2011,
+				Name:   "provider_unavailable",
+				Detail: fmt.Sprintf("no active AI provider permits head %q", provider.HeadAIReview),
+			}
+		}
 		return &domain.Error{Code: 2011, Name: "provider_unavailable"}
 	}
 	er.mu.Lock()

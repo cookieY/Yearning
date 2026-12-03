@@ -213,6 +213,13 @@ func (p *ProviderSynthesizer) synthesizeWithEndpoints(ctx context.Context, endpo
 		}
 		return nil, domain.ErrProviderFailed("No active AI provider is configured; ask an administrator to configure and enable an AI provider under Review Engine -> Providers")
 	}
+	endpoints = provider.FilterEndpointsForHead(endpoints, provider.HeadAIAssistant)
+	if len(endpoints) == 0 {
+		if p.Fallback != nil {
+			return p.Fallback.Synthesize(ctx, in)
+		}
+		return nil, domain.ErrProviderFailed("No active AI provider supports head ai-assistant")
+	}
 
 	var (
 		defaultPrompt    string
@@ -363,8 +370,7 @@ func (p *ProviderSynthesizer) callEndpoint(
 		onDelta("reasoning", parsed.Choices[0].Message.ReasoningContent)
 	}
 
-	content := strings.TrimSpace(parsed.Choices[0].Message.Content)
-	content = stripMarkdownJSONFence(content)
+	content := string(provider.UnwrapJSONEnvelope([]byte(parsed.Choices[0].Message.Content)))
 
 	out, decErr := parseSynthesizeOutput(content, defaultCap)
 	if decErr != nil {
@@ -461,7 +467,7 @@ func consumeProviderSSEStream(
 		return nil, err
 	}
 
-	content := stripMarkdownJSONFence(strings.TrimSpace(rawBuilder.String()))
+	content := string(provider.UnwrapJSONEnvelope([]byte(rawBuilder.String())))
 	out, err := parseSynthesizeOutput(content, defaultCap)
 	if err != nil {
 		return nil, err

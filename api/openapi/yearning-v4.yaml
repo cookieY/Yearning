@@ -8965,6 +8965,16 @@ components:
           - json_schema
           - json_object
           description: Server-managed system key negotiated by the enable probe; never accepted on write.
+        allowed_heads:
+          type: array
+          items:
+            type: string
+            enum:
+            - ai-review
+            - ai-assistant
+            - ai-diagnose
+            - prompttool_ai
+          description: Optional allowlist of canonical AI task heads permitted to dispatch to this provider. Omitted or empty permits all heads.
     AiProviderConfigurationWrite:
       type: object
       additionalProperties: false
@@ -9002,6 +9012,16 @@ components:
           - default
           - san
           description: Omit to auto-detect from normalized model_name (`xmodel`/`san`/`sql-audit-nano` v1/v2/v3 names and tags such as `xmodel-v3.1`, `san-v3.1`, `SAN-4B-v3.1`, `san:v3.1` -> `default`; versionless `san`/`sql-audit-nano` -> `san`; all others -> `default`).
+        allowed_heads:
+          type: array
+          items:
+            type: string
+            enum:
+            - ai-review
+            - ai-assistant
+            - ai-diagnose
+            - prompttool_ai
+          description: Optional list of canonical AI task heads permitted to dispatch to this provider. Omitted or empty clears restrictions so all heads are served.
     AiProviderRateWindow:
       type: object
       required:

@@ -6,10 +6,14 @@ import {
   type PromptProfileSetting,
 } from "@/features/admin/prompt-profile";
 import {
+  AI_PROVIDER_TASK_HEADS,
+  allowedHeadsEqual,
   applyProfileTransition,
+  normalizeAllowedHeads,
   type ProviderFormState,
 } from "@/routes/admin/admin-ai-provider-form-model";
 import { Button } from "@/shared/components/ui/button";
+import { Checkbox } from "@/shared/components/ui/checkbox";
 import { Label } from "@/shared/components/ui/label";
 import { NumberInput } from "@/shared/components/ui/number-input";
 import {
@@ -19,12 +23,14 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/shared/components/ui/select";
+import { cn } from "@/shared/lib/utils";
 
 export interface ProviderParamErrorState {
   systemPromptProfile: string | null;
   maxTokens: string | null;
   contextWindow: string | null;
   temperature: string | null;
+  allowedHeads: string | null;
 }
 
 export function ProviderGenerationTabContent({
@@ -84,12 +90,11 @@ export function ProviderGenerationTabContent({
           </Select>
           <ParamRevertButton
             dirty={form.systemPromptProfile !== form.initialParams.systemPromptProfile}
-            initial={form.initialParams.systemPromptProfile}
             testId="provider-gen-prompt-profile-revert"
-            onRevert={(value) => {
+            onRevert={() => {
               setParamErrors((current) => ({ ...current, systemPromptProfile: null }));
               setForm((prev) =>
-                applyProfileTransition(prev, prev.modelName, value as PromptProfileSetting, isCreate),
+                applyProfileTransition(prev, prev.modelName, prev.initialParams.systemPromptProfile, isCreate),
               );
             }}
           />
@@ -127,8 +132,9 @@ export function ProviderGenerationTabContent({
             </Select>
             <ParamRevertButton
               dirty={form.reasoningEffort !== form.initialParams.reasoningEffort}
-              initial={form.initialParams.reasoningEffort}
-              onRevert={(value) => { setForm({ ...form, reasoningEffort: value as ProviderFormState["reasoningEffort"] }); }}
+              onRevert={() => {
+                setForm((prev) => ({ ...prev, reasoningEffort: prev.initialParams.reasoningEffort }));
+              }}
             />
           </div>
         </div>
@@ -154,8 +160,9 @@ export function ProviderGenerationTabContent({
           <span className="text-muted-foreground text-xs">{t("admin.providers.gen.maxTokensRange")}</span>
           <ParamRevertButton
             dirty={form.maxTokens !== form.initialParams.maxTokens}
-            initial={form.initialParams.maxTokens}
-            onRevert={(value) => { setForm({ ...form, maxTokens: value }); }}
+            onRevert={() => {
+              setForm((prev) => ({ ...prev, maxTokens: prev.initialParams.maxTokens }));
+            }}
           />
         </div>
         {paramErrors.maxTokens !== null && (
@@ -185,8 +192,9 @@ export function ProviderGenerationTabContent({
           <span className="text-muted-foreground text-xs">{t("admin.providers.gen.contextWindowHint")}</span>
           <ParamRevertButton
             dirty={form.contextWindow !== form.initialParams.contextWindow}
-            initial={form.initialParams.contextWindow}
-            onRevert={(value) => { setForm({ ...form, contextWindow: value }); }}
+            onRevert={() => {
+              setForm((prev) => ({ ...prev, contextWindow: prev.initialParams.contextWindow }));
+            }}
             testId="provider-gen-context-window-revert"
           />
         </div>
@@ -218,13 +226,92 @@ export function ProviderGenerationTabContent({
           <span className="text-muted-foreground text-xs">{t("admin.providers.gen.temperatureRange")}</span>
           <ParamRevertButton
             dirty={form.temperature !== form.initialParams.temperature}
-            initial={form.initialParams.temperature}
-            onRevert={(value) => { setForm({ ...form, temperature: value }); }}
+            onRevert={() => {
+              setForm((prev) => ({ ...prev, temperature: prev.initialParams.temperature }));
+            }}
           />
         </div>
         {paramErrors.temperature !== null && (
           <p className="text-destructive text-xs" data-testid="provider-gen-temperature-error">
             {paramErrors.temperature}
+          </p>
+        )}
+      </div>
+      <div className="flex flex-col gap-1.5">
+        <div className="flex items-center justify-between gap-2">
+          <Label>{t("admin.providers.gen.allowedHeads")}</Label>
+          <div className="flex items-center gap-1">
+            {form.allowedHeads.length > 0 && (
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                onClick={() => {
+                  setParamErrors((current) => ({ ...current, allowedHeads: null }));
+                  setForm((prev) => ({ ...prev, allowedHeads: [] }));
+                }}
+                data-testid="provider-gen-allowed-heads-clear"
+              >
+                {t("admin.providers.gen.allowedHeadsClear")}
+              </Button>
+            )}
+            <ParamRevertButton
+              dirty={!allowedHeadsEqual(form.allowedHeads, form.initialParams.allowedHeads)}
+              testId="provider-gen-allowed-heads-revert"
+              onRevert={() => {
+                setParamErrors((current) => ({ ...current, allowedHeads: null }));
+                setForm((prev) => ({ ...prev, allowedHeads: [...prev.initialParams.allowedHeads] }));
+              }}
+            />
+          </div>
+        </div>
+        <div
+          role="group"
+          aria-label={t("admin.providers.gen.allowedHeads")}
+          aria-invalid={paramErrors.allowedHeads !== null}
+          data-testid="provider-gen-allowed-heads"
+          className={cn(
+            "grid grid-cols-1 gap-2 rounded-md border p-2.5 sm:grid-cols-2",
+            paramErrors.allowedHeads !== null ? "border-destructive" : "border-border",
+          )}
+        >
+          {AI_PROVIDER_TASK_HEADS.map((head) => {
+            const id = `provider-gen-allowed-head-${head}`;
+            return (
+              <div key={head} className="flex items-start gap-2">
+                <Checkbox
+                  id={id}
+                  checked={form.allowedHeads.includes(head)}
+                  onCheckedChange={(checked) => {
+                    setParamErrors((current) => ({ ...current, allowedHeads: null }));
+                    setForm((prev) => ({
+                      ...prev,
+                      allowedHeads: checked
+                        ? normalizeAllowedHeads([...prev.allowedHeads, head])
+                        : prev.allowedHeads.filter((h) => h !== head),
+                    }));
+                  }}
+                  data-testid={id}
+                />
+                <Label htmlFor={id} className="flex min-w-0 cursor-pointer flex-col gap-0.5 font-normal">
+                  <span className="text-xs font-medium text-foreground">
+                    {t(`admin.providers.gen.allowedHeadLabels.${head}`)}
+                  </span>
+                  <span className="font-mono text-[11px] text-muted-foreground">{head}</span>
+                </Label>
+              </div>
+            );
+          })}
+        </div>
+        <p className="text-muted-foreground text-xs" data-testid="provider-gen-allowed-heads-status">
+          {form.allowedHeads.length === 0
+            ? t("admin.providers.gen.allowedHeadsStatusAll")
+            : t("admin.providers.gen.allowedHeadsStatusRestricted", { count: form.allowedHeads.length })}
+        </p>
+        <p className="text-muted-foreground text-xs">{t("admin.providers.gen.allowedHeadsHint")}</p>
+        {paramErrors.allowedHeads !== null && (
+          <p className="text-destructive text-xs" data-testid="provider-gen-allowed-heads-error">
+            {paramErrors.allowedHeads}
           </p>
         )}
       </div>
@@ -235,13 +322,11 @@ export function ProviderGenerationTabContent({
 /** Per-field undo (restores initial snapshot); separated from "Use Provider Default" (clearing the value). */
 function ParamRevertButton({
   dirty,
-  initial,
   onRevert,
   testId = "provider-gen-revert",
 }: {
   dirty: boolean;
-  initial: string;
-  onRevert: (initial: string) => void;
+  onRevert: () => void;
   testId?: string;
 }) {
   const { t } = useTranslation();
@@ -251,7 +336,7 @@ function ParamRevertButton({
       type="button"
       size="sm"
       variant="ghost"
-      onClick={() => { onRevert(initial); }}
+      onClick={onRevert}
       data-testid={testId}
       aria-label={t("admin.providers.gen.revert")}
       title={t("admin.providers.gen.revert")}

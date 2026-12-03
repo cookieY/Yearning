@@ -1193,6 +1193,16 @@ export const AiProviderConfigurationWriteSystemPromptProfile = {
   san: 'san',
 } as const;
 
+export type AiProviderConfigurationWriteAllowedHeadsItem = typeof AiProviderConfigurationWriteAllowedHeadsItem[keyof typeof AiProviderConfigurationWriteAllowedHeadsItem];
+
+
+export const AiProviderConfigurationWriteAllowedHeadsItem = {
+  'ai-review': 'ai-review',
+  'ai-assistant': 'ai-assistant',
+  'ai-diagnose': 'ai-diagnose',
+  prompttool_ai: 'prompttool_ai',
+} as const;
+
 /**
  * User-writable generation parameters. Providing this object replaces the stored user overrides as a whole (keys omitted inside a provided object are cleared); omitting the configuration field entirely preserves the stored configuration (M2 keep semantics). Unknown keys, including the system-managed structured_output_mode, are rejected.
  */
@@ -1218,6 +1228,8 @@ export interface AiProviderConfigurationWrite {
   temperature?: number;
   /** Omit to auto-detect from normalized model_name (`xmodel`/`san`/`sql-audit-nano` v1/v2/v3 names and tags such as `xmodel-v3.1`, `san-v3.1`, `SAN-4B-v3.1`, `san:v3.1` -> `default`; versionless `san`/`sql-audit-nano` -> `san`; all others -> `default`). */
   system_prompt_profile?: AiProviderConfigurationWriteSystemPromptProfile;
+  /** Optional list of canonical AI task heads permitted to dispatch to this provider. Omitted or empty clears restrictions so all heads are served. */
+  allowed_heads?: AiProviderConfigurationWriteAllowedHeadsItem[];
 }
 
 export interface AiProviderWrite {
@@ -1276,6 +1288,16 @@ export const AiProviderConfigurationStructuredOutputMode = {
   json_object: 'json_object',
 } as const;
 
+export type AiProviderConfigurationAllowedHeadsItem = typeof AiProviderConfigurationAllowedHeadsItem[keyof typeof AiProviderConfigurationAllowedHeadsItem];
+
+
+export const AiProviderConfigurationAllowedHeadsItem = {
+  'ai-review': 'ai-review',
+  'ai-assistant': 'ai-assistant',
+  'ai-diagnose': 'ai-diagnose',
+  prompttool_ai: 'prompttool_ai',
+} as const;
+
 /**
  * Typed read-back of the stored provider configuration. Absent keys mean not configured (the request omits them; provider-side defaults apply and are never fabricated as values). structured_output_mode is the server-negotiated system key, read-only for clients.
  */
@@ -1301,6 +1323,8 @@ export interface AiProviderConfiguration {
   system_prompt_profile?: AiProviderConfigurationSystemPromptProfile;
   /** Server-managed system key negotiated by the enable probe; never accepted on write. */
   structured_output_mode?: AiProviderConfigurationStructuredOutputMode;
+  /** Optional allowlist of canonical AI task heads permitted to dispatch to this provider. Omitted or empty permits all heads. */
+  allowed_heads?: AiProviderConfigurationAllowedHeadsItem[];
 }
 
 export interface AiProviderRateWindow {

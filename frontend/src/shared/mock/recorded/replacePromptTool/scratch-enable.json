@@ -1,15 +1,15 @@
 {
   "contract_version": 1,
-  "openapi_sha": "d093a5fb3bde5df417746336adc995181c34ed6d35c651a982c93d3dc939c06b",
-  "zod_runtime_sha256": "32b72a82897ae698b7566aad9821c07cf5194173a3dc69adfb00a8f00f04a446",
+  "openapi_sha": "15ef2bfde4c2d867ce3d95c600b69035dc1d94f09b935352d16b7a2fa5ee1aba",
+  "zod_runtime_sha256": "3e9acbacbe499e107d510d3d45a0441d8dfc36c21e5b939a536285b30da183a4",
   "operation_id": "replacePromptTool",
   "case_id": "scratch-enable",
   "http_status": 200,
   "err_code": 0,
   "response": {
     "data": {
-      "id": "00000000-0000-4000-8000-000000000493",
-      "name": "f12-tool-88dc2056",
+      "id": "00000000-0000-4000-8000-000000000370",
+      "name": "f12-tool-f3e4d862",
       "description": "",
       "state": "enabled",
       "engine": "all",
@@ -19,11 +19,11 @@
         "max_severity": "low",
         "version": 1
       },
-      "config_hash": "52fd29acd4073fd44a7b0fa19fdb8051f03740779018e598a45b27d9b1799ace",
+      "config_hash": "8d1838736eaa9cb5b931b35bb335f05f0ef06ef1ee62d671814ea7e07402e76f",
       "version": 2,
       "is_builtin": false,
-      "created_at": "2026-11-25T08:55:00.000Z",
-      "updated_at": "2026-11-25T08:56:00.000Z"
+      "created_at": "2026-11-25T05:01:00.000Z",
+      "updated_at": "2026-11-25T05:02:00.000Z"
     },
     "err_code": 0,
     "message": "ok",

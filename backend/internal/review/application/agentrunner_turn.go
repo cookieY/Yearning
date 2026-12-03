@@ -390,21 +390,22 @@ type singleBatchStageInput struct {
 }
 
 type singleBatchStageState struct {
-	out             *stageOutcome
-	objectScope     metadataScope
-	policyObjects   []provider.AnonymizedObjectReference
-	evidenceRefs    []provider.NormalizedEvidenceRef
-	sanEvidenceRefs []provider.NormalizedEvidenceRef
-	cachedSANGroups *[]provider.AnonymizedGroup
-	factByHash      map[string]string
-	executedCalls   map[string]string
-	seenStoredCalls map[string]bool
-	toolCalls       int
-	modelCalls      int
-	localeFailures  int
-	schemaRetries   int
-	lastResult      *provider.Result
-	lastResp        *provider.Response
+	out              *stageOutcome
+	objectScope      metadataScope
+	policyObjects    []provider.AnonymizedObjectReference
+	evidenceRefs     []provider.NormalizedEvidenceRef
+	sanEvidenceRefs  []provider.NormalizedEvidenceRef
+	cachedSANGroups  *[]provider.AnonymizedGroup
+	factByHash       map[string]string
+	executedCalls    map[string]string
+	seenStoredCalls  map[string]bool
+	prehydratedBySig map[string]cachedEvidenceEntry
+	toolCalls        int
+	modelCalls       int
+	localeFailures   int
+	schemaRetries    int
+	lastResult       *provider.Result
+	lastResp         *provider.Response
 }
 
 // buildStageEndpointRequest delegates request formatting to either the SAN

@@ -365,6 +365,17 @@ func markLastCallOutcome(calls []CallRecord, outcome string) {
 
 func unwrapJSONEnvelope(body []byte) []byte {
 	trimmed := bytes.TrimSpace(body)
+	// Fallback for reasoning templates (e.g. Qwen/DeepSeek) that omit an opening <think> tag:
+	// strip up through the first </think> before checking explicit <think>...</think> blocks,
+	// guarded against JSON objects/arrays/fences whose values contain literal </think>.
+	if !bytes.HasPrefix(trimmed, []byte("<think>")) &&
+		!bytes.HasPrefix(trimmed, []byte("{")) &&
+		!bytes.HasPrefix(trimmed, []byte("[")) &&
+		!bytes.HasPrefix(trimmed, []byte("```")) {
+		if idx := bytes.Index(trimmed, []byte("</think>")); idx >= 0 {
+			trimmed = bytes.TrimSpace(trimmed[idx+len("</think>"):])
+		}
+	}
 	for bytes.HasPrefix(trimmed, []byte("<think>")) {
 		idx := bytes.Index(trimmed, []byte("</think>"))
 		if idx < 0 {
@@ -372,16 +383,13 @@ func unwrapJSONEnvelope(body []byte) []byte {
 		}
 		trimmed = bytes.TrimSpace(trimmed[idx+len("</think>"):])
 	}
-	if bytes.HasPrefix(trimmed, []byte("```")) && bytes.HasSuffix(trimmed, []byte("```")) {
-		inner := trimmed[3 : len(trimmed)-3]
-		if nl := bytes.IndexByte(inner, '\n'); nl >= 0 {
-			lang := strings.ToLower(strings.TrimSpace(string(inner[:nl])))
-			if lang == "" || lang == "json" {
-				trimmed = bytes.TrimSpace(inner[nl+1:])
-			}
-		}
-	}
+	trimmed = unwrapMarkdownJSONFence(trimmed)
 	return trimmed
+}
+
+// UnwrapJSONEnvelope strips optional <think> reasoning prefixes and markdown JSON code fences.
+func UnwrapJSONEnvelope(body []byte) []byte {
+	return unwrapJSONEnvelope(body)
 }
 
 // decodeStructured validates strict single-value JSON without duplicate object keys or unknown fields (SEC-0038).

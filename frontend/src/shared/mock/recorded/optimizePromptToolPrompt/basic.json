@@ -1,14 +1,14 @@
 {
   "contract_version": 1,
-  "openapi_sha": "d093a5fb3bde5df417746336adc995181c34ed6d35c651a982c93d3dc939c06b",
-  "zod_runtime_sha256": "32b72a82897ae698b7566aad9821c07cf5194173a3dc69adfb00a8f00f04a446",
+  "openapi_sha": "15ef2bfde4c2d867ce3d95c600b69035dc1d94f09b935352d16b7a2fa5ee1aba",
+  "zod_runtime_sha256": "3e9acbacbe499e107d510d3d45a0441d8dfc36c21e5b939a536285b30da183a4",
   "operation_id": "optimizePromptToolPrompt",
   "case_id": "basic",
   "http_status": 200,
   "err_code": 0,
   "response": {
     "data": {
-      "knowledge_text": "Objective: Audit every UPDATE statement in the SQL review to ensure it has a bounded WHERE clause that restricts the rows affected.\n\nTarget statement types: UPDATE statements only. This rule applies to DML UPDATE changes; it does not apply to other statement types.\n\nPass criteria: An UPDATE statement passes only when it contains a WHERE clause and that WHERE clause includes at least one row-limiting condition that evaluates to true only for the intended subset of rows. The condition must be explicit and must not be an always-true predicate.\n\nViolation triggers: Flag the UPDATE statement as a violation when any of the following is true: (1) the UPDATE statement has no WHERE clause; (2) the WHERE clause is present but contains only an always-true condition, such as a predicate that is guaranteed to match every row; (3) the WHERE clause does not restrict the affected rows in a meaningful way and therefore permits an unbounded update."
+      "knowledge_text": "Audit objective: Enforce that every UPDATE DML change statement submitted to SQL review contains a bounded WHERE clause so that the statement cannot modify all rows unintentionally.\n\nTarget statement types: This rule applies only to DML UPDATE statements. It does not apply to INSERT or DELETE statements, and it does not apply to non-change statements.\n\nPass criteria: An UPDATE statement passes only when it includes a WHERE clause that is syntactically present, non-empty, and contains at least one meaningful row-restricting predicate that references columns or bound parameters and limits the target row set. The WHERE condition must not be statically guaranteed to be true for every row.\n\nViolation triggers: Mark the UPDATE statement as violating this rule when any of the following is true: (1) no WHERE clause is present; (2) the WHERE clause is empty or contains only comments or whitespace; (3) the WHERE clause is an unconditional or tautological predicate that does not bound the affected rows, such as 1=1, TRUE, or a self-comparison that is always true; (4) the WHERE clause cannot be shown to restrict the target row set based on the submitted statement text.\n\nReview outcome: When a violation is detected, block or reject the UPDATE statement according to the configured SQL review policy and require the author to add a valid bounded WHERE clause before resubmission."
     },
     "err_code": 0,
     "message": "ok",

@@ -1432,7 +1432,18 @@
         "temperatureRange": "0 – 2；0 为显式零",
         "maxTokensInvalid": "最大输出 Token 须为 256 – 200000 之间的整数。",
         "contextWindowInvalid": "上下文窗口须为正整数。",
-        "temperatureInvalid": "采样温度须为 0 – 2 之间的数值（0 为显式零）。"
+        "temperatureInvalid": "采样温度须为 0 – 2 之间的数值（0 为显式零）。",
+        "allowedHeads": "允许的任务头",
+        "allowedHeadsHint": "全部不勾选即允许所有任务头；勾选指定任务头可限制仅承接对应链路流量（如本地 SAN 模型仅勾选 ai-review）。",
+        "allowedHeadsStatusAll": "当前路由范围：全部任务头（不限制）。",
+        "allowedHeadsStatusRestricted": "当前路由范围：仅限已选 {{count}}/4 个任务头。",
+        "allowedHeadsClear": "恢复全部",
+        "allowedHeadLabels": {
+          "ai-review": "变更 SQL 预审",
+          "ai-assistant": "AI SQL 助手",
+          "ai-diagnose": "慢 SQL 诊断",
+          "prompttool_ai": "审核技能 AI 辅助"
+        }
       },
       "pricing": {
         "empty": "尚未配置参考费率版本。",

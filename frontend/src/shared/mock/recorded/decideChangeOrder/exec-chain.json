@@ -1,47 +1,38 @@
 {
   "contract_version": 1,
-  "openapi_sha": "d093a5fb3bde5df417746336adc995181c34ed6d35c651a982c93d3dc939c06b",
-  "zod_runtime_sha256": "32b72a82897ae698b7566aad9821c07cf5194173a3dc69adfb00a8f00f04a446",
+  "openapi_sha": "15ef2bfde4c2d867ce3d95c600b69035dc1d94f09b935352d16b7a2fa5ee1aba",
+  "zod_runtime_sha256": "3e9acbacbe499e107d510d3d45a0441d8dfc36c21e5b939a536285b30da183a4",
   "operation_id": "decideChangeOrder",
   "case_id": "exec-chain",
   "http_status": 200,
   "err_code": 0,
   "response": {
     "data": {
-      "id": "00000000-0000-4000-8000-000000000283",
-      "display_number": "YR-20261127-000022",
+      "id": "00000000-0000-4000-8000-000000000192",
+      "display_number": "YR-20261128-000011",
       "submitter_user_id": "00000000-0000-4000-8000-000000000002",
       "submitter_username": "f12-submitter",
       "submitter_display_name": "F12 submitter",
-      "title": "f12 exec 6f13f391",
+      "title": "f12 exec 3907f89b",
       "state": "stage_execution_pending",
       "current_stage_position": 1,
       "stages": [
         {
-          "id": "00000000-0000-4000-8000-000000000284",
+          "id": "00000000-0000-4000-8000-000000000193",
           "position": 1,
           "datasource_name": "f12-pg-target",
           "state": "execution_pending",
           "approval_steps": [
             {
-              "id": "00000000-0000-4000-8000-000000000285",
+              "id": "00000000-0000-4000-8000-000000000194",
               "position": 1,
               "state": "approved",
-              "decided_at": "2026-11-25T04:57:00.000Z",
+              "decided_at": "2026-11-25T01:49:00.000Z",
               "actors": [
                 {
                   "id": "00000000-0000-4000-8000-000000000017",
                   "username": "f12-approver",
                   "display_name": "F12 approver",
-                  "is_builtin_admin": false,
-                  "version": 1,
-                  "created_at": "2026-11-25T00:09:00.000Z",
-                  "updated_at": "2026-11-25T00:09:00.000Z"
-                },
-                {
-                  "id": "00000000-0000-4000-8000-000000000018",
-                  "username": "admin",
-                  "display_name": "Administrator",
                   "is_builtin_admin": false,
                   "version": 1,
                   "created_at": "2026-11-25T00:09:00.000Z",
@@ -52,35 +43,26 @@
           ],
           "execution_actors": [
             {
-              "id": "00000000-0000-4000-8000-000000000019",
+              "id": "00000000-0000-4000-8000-000000000018",
               "username": "f12-executor",
               "display_name": "F12 executor",
               "is_builtin_admin": false,
               "version": 1,
               "created_at": "2026-11-25T00:10:00.000Z",
               "updated_at": "2026-11-25T00:10:00.000Z"
-            },
-            {
-              "id": "00000000-0000-4000-8000-000000000018",
-              "username": "admin",
-              "display_name": "Administrator",
-              "is_builtin_admin": true,
-              "version": 1,
-              "created_at": "2026-11-25T00:11:00.000Z",
-              "updated_at": "2026-11-25T00:11:00.000Z"
             }
           ]
         }
       ],
       "has_sql": true,
-      "sql_hash": "f73c60c6a8f9ede2b7cbf0c382cdc292be56e4a9c090d859c2fd3420b90ac931",
-      "snapshot_hash": "d320befb61ec3e6468854f53fcd75f059f99c569dff38ffd13300a1015e02eb3",
+      "sql_hash": "dff261bfa00f9b271707a86dcd98f59e59a99cbdf66d90982ee0342680bf4032",
+      "snapshot_hash": "944867ef75050e78096a824125c9f2ee45bf52401908c830f94a63aacb039f26",
       "has_ddl": true,
       "rollback_enabled": true,
       "ticket_type": "normal",
       "rollback_status": "pending",
       "version": 2,
-      "submitted_at": "2026-11-25T04:53:00.000Z",
+      "submitted_at": "2026-11-25T01:45:00.000Z",
       "terminal_at": null
     },
     "err_code": 0,

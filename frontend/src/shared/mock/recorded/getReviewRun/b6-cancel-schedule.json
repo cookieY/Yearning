@@ -1,15 +1,15 @@
 {
   "contract_version": 1,
-  "openapi_sha": "d093a5fb3bde5df417746336adc995181c34ed6d35c651a982c93d3dc939c06b",
-  "zod_runtime_sha256": "32b72a82897ae698b7566aad9821c07cf5194173a3dc69adfb00a8f00f04a446",
+  "openapi_sha": "15ef2bfde4c2d867ce3d95c600b69035dc1d94f09b935352d16b7a2fa5ee1aba",
+  "zod_runtime_sha256": "3e9acbacbe499e107d510d3d45a0441d8dfc36c21e5b939a536285b30da183a4",
   "operation_id": "getReviewRun",
   "case_id": "b6-cancel-schedule",
   "http_status": 200,
   "err_code": 0,
   "response": {
     "data": {
-      "id": "00000000-0000-4000-8000-000000000104",
-      "draft_id": "00000000-0000-4000-8000-000000000103",
+      "id": "00000000-0000-4000-8000-000000000090",
+      "draft_id": "00000000-0000-4000-8000-000000000089",
       "draft_revision": 0,
       "state": "ready",
       "statement_count": 1,
@@ -21,10 +21,10 @@
           "state": "passed",
           "highest_severity": "low",
           "gate_passed": true,
-          "finding_count": 3,
-          "evidence_count": 3,
-          "snapshot_hash": "80cb4088bfe02b5dabf29d49d774de3688f0283a4d6d3b3b9528675cfc93de3f",
-          "summary": "本次只有 1 个语句组：在 `public` 中创建 `f12_contract_b6_885bd331`，包含主键 `id`（bigint）与 `note`（text），并带有 `IF NOT EXISTS`。数据源标识与 `PostgreSQL` 17.11 匹配；`public` 的表元数据表明该表当前不存在，因此 `IF NOT EXISTS` 属于幂等建表写法，不会掩盖已存在表的结构差异。语句为新建表，不涉及数据变更；不存在无界更新，也没有外键、分区、浮点类型或超长字符列。仅剩治理与设计层面的轻微提示：表与列均无注释；`note` 未声明非空约束，也无默认值；主键列无自增或默认值生成机制。",
+          "finding_count": 4,
+          "evidence_count": 1,
+          "snapshot_hash": "d7bfd30080075e2fb42f246557f44ebd125a5ae8db1952948d701fa82530f84b",
+          "summary": "本次评审仅包含一个建表语句组：在 `public` 中创建 `f12_contract_b6_58f96bcf`，共两列——一个 `bigint` 主键列和一个 `text` 列，未定义二级索引、外键或分区。库内元数据确认 `f12_contract_b6_58f96bcf` 当前不存在，因此本次建表不会与已有对象冲突，语句大小约 86 字节，属于轻量 DDL。主要关注点集中在对象可维护性与数据约束上：主键列没有自增或默认值，需要由应用侧生成键值；`text` 列可空且无默认值；表与列均缺少注释；此外若语句带有 `IF NOT EXISTS`，在已存在同名表的环境中会静默跳过建表。",
           "summary_locale": "zh-CN"
         }
       ],
@@ -34,17 +34,17 @@
       },
       "usage": {
         "provider_name": "f12-real",
-        "model_name": "deepseek-flash",
-        "input_tokens": 5514,
-        "output_tokens": 2867,
+        "model_name": "qoder/dfmodel",
+        "input_tokens": 5533,
+        "output_tokens": 5033,
         "amount_minor": 200,
         "currency": "USD"
       },
       "failure_code": null,
       "version": 3,
-      "created_at": "2026-11-25T01:15:00.000Z",
-      "started_at": "2026-11-25T01:16:00.000Z",
-      "finished_at": "2026-11-25T01:17:00.000Z"
+      "created_at": "2026-11-25T00:56:00.000Z",
+      "started_at": "2026-11-25T00:57:00.000Z",
+      "finished_at": "2026-11-25T00:58:00.000Z"
     },
     "err_code": 0,
     "message": "ok",

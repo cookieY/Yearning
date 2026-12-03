@@ -10,6 +10,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/cookieY/YearningX/backend/internal/crypto"
 	"github.com/cookieY/YearningX/backend/internal/review/agent"
@@ -449,7 +450,7 @@ func TestStageEvidenceStore_PrehydrateAndSingleflightDeduplication(t *testing.T)
 	store := newStageEvidenceStore(runner, "run-1", snap, target, binding, mapper, scope, agent.DefaultRuntimeBudget())
 
 	// 1. Pre-hydrate once.
-	if err := store.prehydrate(context.Background(), nil, nil); err != nil {
+	if err := store.prehydrate(context.Background(), time.Time{}); err != nil {
 		t.Fatalf("prehydrate failed: %v", err)
 	}
 	if schemaCalls.Load() != 1 || factOpenCount.Load() != 1 {

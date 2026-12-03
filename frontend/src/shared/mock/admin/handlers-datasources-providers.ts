@@ -1,11 +1,12 @@
 import { HttpResponse, http } from "msw";
 import type { HttpHandler } from "msw";
-import type { AiProvider, Datasource } from "@/api/generated/client/yearningV4HTTPAPI.schemas";
+import type { Datasource } from "@/api/generated/client/yearningV4HTTPAPI.schemas";
 import { apiRoute } from "@/shared/mock/api-route";
 import { fixtureUuid as uuid, nowIsoSeconds as now } from "@/shared/mock/kit";
 import {
   applyCredentialReplacement,
   datasourceView,
+  normalizeMockProviderConfiguration,
   providerConfigurationError,
   providerView,
   testPurposeOfWrite,
@@ -255,7 +256,7 @@ export function adminDatasourcesProvidersHandlers(): HttpHandler[] {
         body.configuration !== null &&
         typeof body.configuration === "object" &&
         !Array.isArray(body.configuration)
-          ? { configuration: { ...(body.configuration as NonNullable<AiProvider["configuration"]>) } }
+          ? { configuration: normalizeMockProviderConfiguration(body.configuration) }
           : {}),
         version: 1,
         created_at: ts,
@@ -307,7 +308,7 @@ export function adminDatasourcesProvidersHandlers(): HttpHandler[] {
       ) {
         const preservedMode = provider.configuration?.structured_output_mode;
         provider.configuration = {
-          ...(body.configuration as NonNullable<AiProvider["configuration"]>),
+          ...normalizeMockProviderConfiguration(body.configuration),
           ...(preservedMode !== undefined ? { structured_output_mode: preservedMode } : {}),
         };
       }

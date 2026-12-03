@@ -1,7 +1,7 @@
 {
   "contract_version": 1,
-  "openapi_sha": "d093a5fb3bde5df417746336adc995181c34ed6d35c651a982c93d3dc939c06b",
-  "zod_runtime_sha256": "32b72a82897ae698b7566aad9821c07cf5194173a3dc69adfb00a8f00f04a446",
+  "openapi_sha": "15ef2bfde4c2d867ce3d95c600b69035dc1d94f09b935352d16b7a2fa5ee1aba",
+  "zod_runtime_sha256": "3e9acbacbe499e107d510d3d45a0441d8dfc36c21e5b939a536285b30da183a4",
   "operation_id": "listReviewRunFindings",
   "case_id": "f12 void order",
   "http_status": 200,
@@ -15,9 +15,21 @@
           "fingerprint_group_id": "00000000-0000-4000-8000-000000000037",
           "category": "governance",
           "severity": "info",
-          "title": "建表语句缺少表和列注释，增加字段含义确认与数据治理成本",
-          "message": "从语句形态看，该建表仅定义了两个字段，未包含表注释或列注释；后续确认字段含义可能需要额外查代码。",
-          "suggestion": "在 DDL 中补充 `COMMENT ON TABLE` 和 `COMMENT ON COLUMN`，说明表用途及两个字段的业务含义。",
+          "title": "建表语句未定义表与列注释，后续数据字典和排障缺少字段含义说明",
+          "message": "从本次提交的建表语句看，表本身和两个字段都没有可读注释。缺少注释会让后续使用者在查阅数据字典或排查数据问题时难以判断字段用途与取值范围。",
+          "suggestion": "在建表语句之后补充 `COMMENT ON TABLE` 与 `COMMENT ON COLUMN`，分别说明表的业务用途和各字段含义。",
+          "model_confidence": null,
+          "evidence_ids": []
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000038",
+          "stage_position": 1,
+          "fingerprint_group_id": "00000000-0000-4000-8000-000000000037",
+          "category": "correctness",
+          "severity": "low",
+          "title": "第二个字段未声明 `NOT NULL` 且无默认值，写入时可能静默落成 `NULL`",
+          "message": "从提交的建表语句看，该字段仅声明为 `text` 类型，既未加非空约束也没有默认值。应用侧一旦漏传该字段，数据库会直接写入 `NULL` 而不报错，后续查询与统计都需要额外处理空值。",
+          "suggestion": "若该字段在业务上必须有值，请在建表语句中为其加上 `NOT NULL`，并按需提供 `DEFAULT`；如果确实允许为空，可保留现状并补充列注释说明空值语义。",
           "model_confidence": null,
           "evidence_ids": []
         }

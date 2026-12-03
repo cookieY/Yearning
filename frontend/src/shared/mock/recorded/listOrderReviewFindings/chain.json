@@ -1,7 +1,7 @@
 {
   "contract_version": 1,
-  "openapi_sha": "d093a5fb3bde5df417746336adc995181c34ed6d35c651a982c93d3dc939c06b",
-  "zod_runtime_sha256": "32b72a82897ae698b7566aad9821c07cf5194173a3dc69adfb00a8f00f04a446",
+  "openapi_sha": "15ef2bfde4c2d867ce3d95c600b69035dc1d94f09b935352d16b7a2fa5ee1aba",
+  "zod_runtime_sha256": "3e9acbacbe499e107d510d3d45a0441d8dfc36c21e5b939a536285b30da183a4",
   "operation_id": "listOrderReviewFindings",
   "case_id": "chain",
   "http_status": 200,
@@ -13,27 +13,27 @@
           "id": "00000000-0000-4000-8000-000000000010",
           "stage_position": 1,
           "fingerprint_group_id": "00000000-0000-4000-8000-000000000011",
-          "category": "correctness",
-          "severity": "low",
-          "title": "`IF NOT EXISTS` 使同名表已存在时建表静默跳过，可能导致实际表结构与预期不一致",
-          "message": "语句以 `IF NOT EXISTS` 形式创建 `f12_contract_b2_5db5deee`，而该表当前在 `public` 中并不存在；一旦部署到已有同名但结构不同的表的环境，语句会返回成功却不创建预期结构，后续读写可能因列缺失或类型不符而失败。",
-          "suggestion": "如果期望命名冲突时直接报错以暴露结构差异，请去掉 `IF NOT EXISTS`；如果确实需要幂等建表，请在发布前核对目标环境中已存在表的列定义与本语句一致。",
-          "model_confidence": null,
-          "evidence_ids": [
-            "00000000-0000-4000-8000-000000000012"
-          ]
-        },
-        {
-          "id": "00000000-0000-4000-8000-000000000013",
-          "stage_position": 1,
-          "fingerprint_group_id": "00000000-0000-4000-8000-000000000011",
           "category": "governance",
           "severity": "info",
-          "title": "新建表与列均未填写注释，字段语义在缺少文档时难以被后续维护者识别",
-          "message": "从建表语句看，`f12_contract_b2_5db5deee` 及其 `id`、`note` 都没有注释定义；在没有外部文档的情况下，使用方难以判断文本列承载的业务含义，后续变更与排障沟通成本会上升。",
-          "suggestion": "如团队有注释规范，建议在建表语句中补充 `COMMENT ON TABLE`/`COMMENT ON COLUMN`，或在发布前确认已有等效的字段说明文档。",
+          "title": "新表创建未包含表与列注释，后续数据字典与变更追溯将缺少语义说明",
+          "message": "从语句可见建表定义中未附带任何表注释或列注释；新建对象一旦落地，字段含义只能依赖外部文档，排查与治理成本会上升。",
+          "suggestion": "建议在建表语句中为表与各字段补充注释，或在建表后立即执行对应的注释语句，使注释与表结构在同一次变更中生效。",
           "model_confidence": null,
           "evidence_ids": []
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000012",
+          "stage_position": 1,
+          "fingerprint_group_id": "00000000-0000-4000-8000-000000000011",
+          "category": "correctness",
+          "severity": "low",
+          "title": "`IF NOT EXISTS` 在同名表已存在时会静默跳过创建，实际结构与预期不一致也不会报错",
+          "message": "已确认目标表当前不存在，本语句会正常建表；但若同名表已存在且字段定义不同，该语句只发通知而不校验或修正结构，调用方可能误以为变更已生效。",
+          "suggestion": "若目标是保证字段定义与本次设计一致，可在创建前先读取既有表结构并做差异比对，再决定是否执行建表或改表；若仅需幂等创建且接受已存在即跳过，则可保留现状并明确写入变更说明。",
+          "model_confidence": null,
+          "evidence_ids": [
+            "00000000-0000-4000-8000-000000000013"
+          ]
         }
       ],
       "page": {

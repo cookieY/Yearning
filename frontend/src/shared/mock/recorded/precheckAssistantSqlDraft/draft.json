@@ -1,7 +1,7 @@
 {
   "contract_version": 1,
-  "openapi_sha": "d093a5fb3bde5df417746336adc995181c34ed6d35c651a982c93d3dc939c06b",
-  "zod_runtime_sha256": "32b72a82897ae698b7566aad9821c07cf5194173a3dc69adfb00a8f00f04a446",
+  "openapi_sha": "15ef2bfde4c2d867ce3d95c600b69035dc1d94f09b935352d16b7a2fa5ee1aba",
+  "zod_runtime_sha256": "3e9acbacbe499e107d510d3d45a0441d8dfc36c21e5b939a536285b30da183a4",
   "operation_id": "precheckAssistantSqlDraft",
   "case_id": "draft",
   "http_status": 200,
@@ -9,9 +9,9 @@
   "response": {
     "data": {
       "draft": {
-        "id": "00000000-0000-4000-8000-000000000110",
-        "session_id": "00000000-0000-4000-8000-000000000109",
-        "message_id": "00000000-0000-4000-8000-000000000112",
+        "id": "00000000-0000-4000-8000-000000000096",
+        "session_id": "00000000-0000-4000-8000-000000000095",
+        "message_id": "00000000-0000-4000-8000-000000000098",
         "revision": 1,
         "datasource_id": "00000000-0000-4000-8000-000000000009",
         "datasource_name": "f12-pg-target",
@@ -20,36 +20,34 @@
         "schema_name": "public",
         "statement_kind": "update",
         "risk_category": "dml",
-        "sql_text": "UPDATE \"public\".\"f12_demo\" SET \"note\" = 'b6-draft' WHERE \"id\" = 9001 AND \"note\" IS DISTINCT FROM 'b6-draft'",
-        "sql_hmac": "bd80dbd3b7572f20cf0e970394aaca10f3f6536fa26786c0dc1551d39cd53f26",
+        "sql_text": "UPDATE \"public\".\"f12_demo\" SET \"note\" = 'b6-draft' WHERE \"id\" = 9001 RETURNING \"id\"",
+        "sql_hmac": "e40af07d3974db996c5e87251756cd5b331166820970054bf1b4ffc9f37c49ca",
         "assumptions": [
-          "id 上的 f12_demo_pkey 是唯一索引，因此该 WHERE 条件最多命中一行",
-          "绑定参数 b6-draft 按 text 传入，不需要隐式类型转换",
-          "语句以自动提交或单条事务执行，不含跨语句批量循环"
+          "假设 f12_demo_pkey 在目标库中真实存在且有效，WHERE 条件可命中该索引",
+          "假设 9001 对应的是唯一索引的等值查询，预期只影响 1 行"
         ],
         "next_steps": [
-          "在测试库分别对原语句与改写语句执行 EXPLAIN (ANALYZE, BUFFERS)，比对实际扫描行数与 shared hit 变化",
-          "确认业务代码是否依赖受影响行数判断执行结果；若依赖，请保留原语句或改为显式 RETURNING",
-          "检查 f12_demo 的历史死元组比例，必要时手动执行一次 VACUUM (ANALYZE) 回收空间"
+          "在测试库对该语句执行 EXPLAIN (ANALYZE, BUFFERS) 确认走 Index Scan 且实际行数为 1",
+          "若为批量更新场景，先检查目标表的 autovacuum 配置与近期 dead tuple 比例",
+          "执行前准备好回滚用的前镜像，必要时开启回滚保护以保留自动回滚 SQL"
         ],
         "semantic_warnings": [
-          "改写后当 note 已等于新值时受影响行数为 0，RETURNING 不返回任何行，依赖 rowcount 的调用方会被判为失败",
-          "空更新被跳过时，UPDATE 触发器和自动维护的 updated_at 字段都不会被触发，审计类逻辑可能因此漏记",
-          "原语句在列值本就相等时仍会生成新行版本，长期高频执行会让表膨胀并拖慢后续查询"
+          "追加 RETURNING 不改变写入语义，但会多返回结果集，客户端需能处理",
+          "如果改用 IS DISTINCT FROM 做空更新过滤，影响行数会由 1 变为 0，会改变工单侧的行数校验结果"
         ],
         "referenced_tables": [
           "f12_demo"
         ],
         "submission_state": "precheck_running",
-        "ephemeral_run_id": "00000000-0000-4000-8000-000000000113",
+        "ephemeral_run_id": "00000000-0000-4000-8000-000000000099",
         "submitted_order_id": null,
         "submitted_order_display_no": null,
         "version": 2,
-        "created_at": "2026-11-25T01:23:00.000Z",
-        "updated_at": "2026-11-25T01:24:00.000Z"
+        "created_at": "2026-11-25T01:04:00.000Z",
+        "updated_at": "2026-11-25T01:05:00.000Z"
       },
-      "ephemeral_run_id": "00000000-0000-4000-8000-000000000113",
-      "result_ref": "/review-runs/00000000-0000-4000-8000-000000000113"
+      "ephemeral_run_id": "00000000-0000-4000-8000-000000000099",
+      "result_ref": "/review-runs/00000000-0000-4000-8000-000000000099"
     },
     "err_code": 0,
     "message": "ok",

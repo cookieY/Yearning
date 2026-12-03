@@ -106,6 +106,8 @@ func providerFailedError(err error, fallbackDetail string) error {
 	if err != nil {
 		msg := strings.ToLower(err.Error())
 		switch {
+		case strings.Contains(msg, "no active provider for head"):
+			detail = "No enabled AI provider supports the requested task head"
 		case strings.Contains(msg, "no active provider"),
 			strings.Contains(msg, "empty provider chain"),
 			strings.Contains(msg, "provider chain unavailable"):
@@ -165,7 +167,7 @@ func (s *Services) OptimizePromptToolPrompt(ctx context.Context, in OptimizeProm
 		"knowledge_text":        rawText,
 	})
 
-	rawResp, err := s.callActiveProviderJSON(ctx, sysPrompt, string(userPayload))
+	rawResp, err := s.callActiveProviderJSONForHead(ctx, provider.HeadPromptToolAI, sysPrompt, string(userPayload))
 	if err != nil {
 		return nil, providerFailedError(err, "AI provider request failed during prompt optimization")
 	}
@@ -200,7 +202,9 @@ func (s *Services) OptimizePromptToolPrompt(ctx context.Context, in OptimizeProm
 // GeneratePromptToolTestCases generates 10 SQL test cases (5 expected compliant, 5 expected non-compliant)
 // using the active AI provider chain, failing closed with 2011 AI_PROVIDER_FAILED when unavailable or invalid.
 func (s *Services) GeneratePromptToolTestCases(ctx context.Context, in GeneratePromptToolTestCasesInput) (*GeneratePromptToolTestCasesOutput, error) {
-	return generatePromptToolTestCases(ctx, in, s.callActiveProviderJSON)
+	return generatePromptToolTestCases(ctx, in, func(callCtx context.Context, sysPrompt, userContent string) (string, error) {
+		return s.callActiveProviderJSONForHead(callCtx, provider.HeadPromptToolAI, sysPrompt, userContent)
+	})
 }
 
 func generatePromptToolTestCases(
@@ -359,7 +363,7 @@ func (s *Services) RunPromptToolTest(ctx context.Context, in RunPromptToolTestIn
 		"cases":         evalInputs,
 	})
 
-	rawResp, err := s.callActiveProviderJSON(ctx, sysPrompt, string(userPayload))
+	rawResp, err := s.callActiveProviderJSONForHead(ctx, provider.HeadPromptToolAI, sysPrompt, string(userPayload))
 	if err != nil {
 		return nil, providerFailedError(err, "AI provider request failed during skill evaluation")
 	}
@@ -434,10 +438,17 @@ func (s *Services) CallActiveProviderJSON(ctx context.Context, sysPrompt, userCo
 }
 
 func (s *Services) callActiveProviderJSON(ctx context.Context, sysPrompt, userContent string) (string, error) {
-	content, _, err := s.CallActiveProviderJSONPerEndpoint(ctx, func(_ provider.Endpoint) (string, string, error) {
+	return s.callActiveProviderJSONForHead(ctx, "", sysPrompt, userContent)
+}
+
+func (s *Services) callActiveProviderJSONForHead(ctx context.Context, head, sysPrompt, userContent string) (string, error) {
+	res, err := s.CallActiveProviderJSONWithMetaPerEndpointForHead(ctx, head, func(_ provider.Endpoint) (string, string, error) {
 		return sysPrompt, userContent, nil
 	})
-	return content, err
+	if err != nil {
+		return "", err
+	}
+	return res.Content, nil
 }
 
 // CallActiveProviderJSONPerEndpoint invokes the active AI provider chain, constructing prompts/payloads
@@ -459,19 +470,31 @@ func (s *Services) CallActiveProviderJSONWithMetaPerEndpoint(
 	ctx context.Context,
 	build func(ep provider.Endpoint) (sysPrompt string, userContent string, err error),
 ) (*ProviderJSONResult, error) {
+	return s.CallActiveProviderJSONWithMetaPerEndpointForHead(ctx, "", build)
+}
+
+// CallActiveProviderJSONWithMetaPerEndpointForHead invokes the active AI provider chain filtered for head.
+func (s *Services) CallActiveProviderJSONWithMetaPerEndpointForHead(
+	ctx context.Context,
+	head string,
+	build func(ep provider.Endpoint) (sysPrompt string, userContent string, err error),
+) (*ProviderJSONResult, error) {
 	if s == nil || s.DB == nil || s.Crypter == nil {
 		return nil, errors.New("review: provider chain unavailable")
 	}
 	if build == nil {
 		return nil, errors.New("review: nil endpoint prompt builder")
 	}
-	chain, err := s.LoadProviderChain(ctx, s.DB, func(ep provider.Endpoint) (provider.Client, error) {
+	chain, err := s.LoadProviderChainForHead(ctx, s.DB, head, func(ep provider.Endpoint) (provider.Client, error) {
 		return provider.NewOpenAIAdapter(ep, nil)
 	})
 	if err != nil || chain == nil {
+		if errors.Is(err, provider.ErrNoProvider) && strings.TrimSpace(head) != "" {
+			return nil, fmt.Errorf("review: no active provider for head %q", head)
+		}
 		return nil, errors.New("review: no active provider")
 	}
-	return callEndpointsJSONWithMeta(ctx, provider.NewHTTPClient(), chain.Endpoints, build)
+	return callEndpointsJSONWithMetaForHead(ctx, provider.NewHTTPClient(), chain.Endpoints, head, build)
 }
 
 func callEndpointsJSON(
@@ -493,11 +516,25 @@ func callEndpointsJSONWithMeta(
 	eps []provider.Endpoint,
 	build func(ep provider.Endpoint) (sysPrompt string, userContent string, err error),
 ) (*ProviderJSONResult, error) {
+	return callEndpointsJSONWithMetaForHead(ctx, hc, eps, "", build)
+}
+
+func callEndpointsJSONWithMetaForHead(
+	ctx context.Context,
+	hc *provider.HTTPClient,
+	eps []provider.Endpoint,
+	head string,
+	build func(ep provider.Endpoint) (sysPrompt string, userContent string, err error),
+) (*ProviderJSONResult, error) {
 	if len(eps) == 0 {
 		return nil, errors.New("review: empty provider chain")
 	}
 	if build == nil {
 		return nil, errors.New("review: nil endpoint prompt builder")
+	}
+	eps = provider.FilterEndpointsForHead(eps, head)
+	if len(eps) == 0 {
+		return nil, fmt.Errorf("review: no active provider for head %q", head)
 	}
 	if hc == nil {
 		hc = provider.NewHTTPClient()
@@ -563,10 +600,7 @@ func callEndpointJSONWithMeta(ctx context.Context, hc *provider.HTTPClient, ep p
 	if err := json.Unmarshal(body, &parsed); err != nil || len(parsed.Choices) == 0 {
 		return nil, errors.New("review: invalid completion response")
 	}
-	content := strings.TrimSpace(parsed.Choices[0].Message.Content)
-	content = strings.TrimPrefix(content, "```json")
-	content = strings.TrimPrefix(content, "```")
-	content = strings.TrimSuffix(content, "```")
+	content := string(provider.UnwrapJSONEnvelope([]byte(parsed.Choices[0].Message.Content)))
 	return &ProviderJSONResult{
 		Content:      strings.TrimSpace(content),
 		InputTokens:  parsed.Usage.PromptTokens,

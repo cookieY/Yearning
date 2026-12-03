@@ -182,6 +182,25 @@ export function migrationRunView(run: FixtureMigrationRun): LegacyMigrationRun {
   };
 }
 
+const VALID_ALLOWED_HEADS = ["ai-review", "ai-assistant", "ai-diagnose", "prompttool_ai"] as const;
+const VALID_ALLOWED_HEAD_SET = new Set<string>(VALID_ALLOWED_HEADS);
+
+export function normalizeMockProviderConfiguration(
+  raw: NonNullable<AiProvider["configuration"]>,
+): NonNullable<AiProvider["configuration"]> {
+  const out = { ...raw };
+  if (Array.isArray(out.allowed_heads)) {
+    const picked = new Set<string>(out.allowed_heads);
+    const normalized = VALID_ALLOWED_HEADS.filter((head) => picked.has(head));
+    if (normalized.length === 0) {
+      delete out.allowed_heads;
+    } else {
+      out.allowed_heads = normalized;
+    }
+  }
+  return out;
+}
+
 export function providerConfigurationError(configuration: unknown): HttpResponse<DefaultBodyType> | null {
   if (configuration === undefined || configuration === null) return null;
   if (typeof configuration !== "object" || Array.isArray(configuration)) {
@@ -223,10 +242,21 @@ export function providerConfigurationError(configuration: unknown): HttpResponse
           fields: { system_prompt_profile: ["must be one of default, san"] },
         });
       }
+    } else if (key === "allowed_heads") {
+      if (!Array.isArray(value) || value.some((item) => typeof item !== "string" || !VALID_ALLOWED_HEAD_SET.has(item))) {
+        return businessError(1001, "VALIDATION_FAILED", {
+          detail: "allowed_heads must be an array of head names (ai-review, ai-assistant, ai-diagnose, prompttool_ai)",
+          fields: {
+            allowed_heads: [
+              "allowed_heads must be an array of head names (ai-review, ai-assistant, ai-diagnose, prompttool_ai)",
+            ],
+          },
+        });
+      }
     } else {
       return businessError(1001, "VALIDATION_FAILED", {
-        detail: `unknown configuration key "${key}" (allowed: max_tokens, context_window, temperature, reasoning_effort, system_prompt_profile)`,
-        fields: { [key]: ["unknown configuration key (allowed: max_tokens, context_window, temperature, reasoning_effort, system_prompt_profile)"] },
+        detail: `unknown configuration key "${key}" (allowed: max_tokens, context_window, temperature, reasoning_effort, system_prompt_profile, allowed_heads)`,
+        fields: { [key]: ["unknown configuration key (allowed: max_tokens, context_window, temperature, reasoning_effort, system_prompt_profile, allowed_heads)"] },
       });
     }
   }

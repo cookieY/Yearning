@@ -1,11 +1,34 @@
 import type {
   AiProvider,
+  AiProviderConfigurationAllowedHeadsItem,
   AiProviderWrite,
 } from "@/api/generated/client/yearningV4HTTPAPI.schemas";
 import {
   resolvePromptProfile,
   type PromptProfileSetting,
 } from "@/features/admin/prompt-profile";
+
+export const AI_PROVIDER_TASK_HEADS: readonly AiProviderConfigurationAllowedHeadsItem[] = [
+  "ai-review",
+  "ai-assistant",
+  "ai-diagnose",
+  "prompttool_ai",
+] as const;
+
+export function normalizeAllowedHeads(
+  heads: readonly AiProviderConfigurationAllowedHeadsItem[] | undefined,
+): AiProviderConfigurationAllowedHeadsItem[] {
+  if (!heads || heads.length === 0) return [];
+  const picked = new Set<AiProviderConfigurationAllowedHeadsItem>(heads);
+  return AI_PROVIDER_TASK_HEADS.filter((head) => picked.has(head));
+}
+
+export function allowedHeadsEqual(
+  a: readonly AiProviderConfigurationAllowedHeadsItem[],
+  b: readonly AiProviderConfigurationAllowedHeadsItem[],
+): boolean {
+  return a.length === b.length && a.every((head, idx) => head === b[idx]);
+}
 
 export interface ProviderFormState {
   name: string;
@@ -22,6 +45,7 @@ export interface ProviderFormState {
   maxTokens: string;
   contextWindow: string;
   temperature: string;
+  allowedHeads: AiProviderConfigurationAllowedHeadsItem[];
   /** Initial parameter snapshot: per-field undo (Revert Changes) restores to this; separated from "Use Provider Default"
       (clearing the value) semantics (deliverable: separate reverting edits from using provider defaults). */
   initialParams: {
@@ -30,6 +54,7 @@ export interface ProviderFormState {
     maxTokens: string;
     contextWindow: string;
     temperature: string;
+    allowedHeads: AiProviderConfigurationAllowedHeadsItem[];
   };
 }
 
@@ -93,12 +118,14 @@ export function emptyProviderForm(): ProviderFormState {
     maxTokens: PROFILE_DEFAULT_PARAMS.default.maxTokens,
     contextWindow: PROFILE_DEFAULT_PARAMS.default.contextWindow,
     temperature: "",
+    allowedHeads: [],
     initialParams: {
       systemPromptProfile: "",
       reasoningEffort: "",
       maxTokens: PROFILE_DEFAULT_PARAMS.default.maxTokens,
       contextWindow: PROFILE_DEFAULT_PARAMS.default.contextWindow,
       temperature: "",
+      allowedHeads: [],
     },
   };
 }
@@ -114,20 +141,24 @@ export function configurationWrite(form: ProviderFormState, isCreate: boolean): 
   const initial = form.initialParams;
   const effectiveProfile = resolvePromptProfile(form.modelName, form.systemPromptProfile).profile;
   const effectiveReasoningEffort = effectiveProfile === "san" ? "" : form.reasoningEffort;
+  const allowedHeads = normalizeAllowedHeads(form.allowedHeads);
+  const initialAllowedHeads = normalizeAllowedHeads(initial.allowedHeads);
   const hasCreateValues =
     isCreate &&
     (form.systemPromptProfile !== "" ||
       effectiveReasoningEffort !== "" ||
       form.maxTokens !== "" ||
       form.contextWindow !== "" ||
-      form.temperature !== "");
+      form.temperature !== "" ||
+      allowedHeads.length > 0);
   const touched =
     hasCreateValues ||
     form.systemPromptProfile !== initial.systemPromptProfile ||
     effectiveReasoningEffort !== initial.reasoningEffort ||
     form.maxTokens !== initial.maxTokens ||
     form.contextWindow !== initial.contextWindow ||
-    form.temperature !== initial.temperature;
+    form.temperature !== initial.temperature ||
+    !allowedHeadsEqual(allowedHeads, initialAllowedHeads);
   if (!touched) return undefined;
   const configuration: NonNullable<AiProviderWrite["configuration"]> = {};
   if (form.systemPromptProfile !== "") configuration.system_prompt_profile = form.systemPromptProfile;
@@ -143,6 +174,9 @@ export function configurationWrite(form: ProviderFormState, isCreate: boolean): 
   if (form.temperature !== "") {
     const parsed = Number(form.temperature);
     if (Number.isFinite(parsed) && form.temperature.trim() !== "") configuration.temperature = parsed;
+  }
+  if (allowedHeads.length > 0) {
+    configuration.allowed_heads = allowedHeads;
   }
   return configuration;
 }
@@ -179,6 +213,7 @@ export function paramFieldErrors(form: ProviderFormState): {
 }
 
 export function providerFormForEdit(provider: AiProvider): ProviderFormState {
+  const initialAllowedHeads = normalizeAllowedHeads(provider.configuration?.allowed_heads);
   return {
     name: provider.name,
     providerKind: provider.provider_kind,
@@ -195,12 +230,14 @@ export function providerFormForEdit(provider: AiProvider): ProviderFormState {
     maxTokens: provider.configuration?.max_tokens != null ? String(provider.configuration.max_tokens) : "",
     contextWindow: provider.configuration?.context_window != null ? String(provider.configuration.context_window) : "",
     temperature: provider.configuration?.temperature != null ? String(provider.configuration.temperature) : "",
+    allowedHeads: initialAllowedHeads,
     initialParams: {
       systemPromptProfile: provider.configuration?.system_prompt_profile ?? "",
       reasoningEffort: provider.configuration?.reasoning_effort ?? "",
       maxTokens: provider.configuration?.max_tokens != null ? String(provider.configuration.max_tokens) : "",
       contextWindow: provider.configuration?.context_window != null ? String(provider.configuration.context_window) : "",
       temperature: provider.configuration?.temperature != null ? String(provider.configuration.temperature) : "",
+      allowedHeads: initialAllowedHeads,
     },
   };
 }

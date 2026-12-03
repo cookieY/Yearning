@@ -387,6 +387,73 @@ describe("admin ai providers", () => {
     expect(body.err_code).toBe(0);
     expect((body.data).ok).toBe(true);
   });
+
+  it("validates, persists, deduplicates, and clears allowed_heads configuration", async () => {
+    setAuth("admin");
+    const badType = await jsonRequest(
+      "/admin/ai-providers",
+      request("POST", {
+        name: "bad-heads-type",
+        provider_kind: "openai_compatible",
+        base_url: "https://x.test/v1",
+        model_name: "m",
+        enabled: true,
+        selection_priority: 30,
+        api_key: { value: "k" },
+        configuration: { allowed_heads: "ai-review" },
+      }),
+    );
+    expect(badType.body.err_code).toBe(1001);
+    expect((badType.body.meta as { fields?: Record<string, string[]> } | undefined)?.fields?.allowed_heads?.length).toBeGreaterThan(0);
+
+    const badHead = await jsonRequest(
+      "/admin/ai-providers",
+      request("POST", {
+        name: "bad-heads-entry",
+        provider_kind: "openai_compatible",
+        base_url: "https://x.test/v1",
+        model_name: "m",
+        enabled: true,
+        selection_priority: 31,
+        api_key: { value: "k" },
+        configuration: { allowed_heads: ["ai-review", "unknown-head"] },
+      }),
+    );
+    expect(badHead.body.err_code).toBe(1001);
+
+    const created = await jsonRequest(
+      "/admin/ai-providers",
+      request("POST", {
+        name: "san-heads-only",
+        provider_kind: "openai_compatible",
+        base_url: "https://x.test/v1",
+        model_name: "san-4b",
+        enabled: true,
+        selection_priority: 32,
+        api_key: { value: "k" },
+        configuration: { allowed_heads: ["ai-diagnose", "ai-review", "ai-review"] },
+      }),
+    );
+    expect(created.body.err_code).toBe(0);
+    const createdData = created.body.data as { id: string; version: number; configuration?: { allowed_heads?: string[] } };
+    expect(createdData.configuration?.allowed_heads).toEqual(["ai-review", "ai-diagnose"]);
+
+    const cleared = await jsonRequest(
+      `/admin/ai-providers/${createdData.id}`,
+      request("PUT", {
+        name: "san-heads-only",
+        provider_kind: "openai_compatible",
+        base_url: "https://x.test/v1",
+        model_name: "san-4b",
+        enabled: true,
+        selection_priority: 32,
+        configuration: { allowed_heads: [] },
+      }, ifMatch(createdData.version)),
+    );
+    expect(cleared.body.err_code).toBe(0);
+    const clearedData = cleared.body.data as { configuration?: { allowed_heads?: string[] } };
+    expect(clearedData.configuration?.allowed_heads).toBeUndefined();
+  });
 });
 
 // ---- settings ----------------------------------------------------------------

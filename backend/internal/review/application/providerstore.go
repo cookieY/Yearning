@@ -74,6 +74,7 @@ type AIProviderConfigurationView struct {
 	Temperature          *float64 `json:"temperature,omitempty"`
 	StructuredOutputMode string   `json:"structured_output_mode,omitempty"`
 	SystemPromptProfile  *string  `json:"system_prompt_profile,omitempty"`
+	AllowedHeads         []string `json:"allowed_heads,omitempty"`
 }
 
 // configurationView folds the row's configuration jsonb into the strongly-typed read view (stored values
@@ -121,6 +122,10 @@ func configurationView(raw []byte) *AIProviderConfigurationView {
 			hasUserKey = true
 		}
 	}
+	if heads := provider.AllowedHeads(cfg); len(heads) > 0 {
+		out.AllowedHeads = heads
+		hasUserKey = true
+	}
 	if !hasUserKey && out.StructuredOutputMode == "" {
 		return nil
 	}
@@ -135,6 +140,15 @@ func sanitizeProviderConfiguration(cfg map[string]any) map[string]any {
 	for k, v := range cfg {
 		if v == nil {
 			continue
+		}
+		if k == provider.ConfigKeyAllowedHeads {
+			if heads, err := provider.ValidateAllowedHeadsValue(v); err == nil {
+				if len(heads) == 0 {
+					continue
+				}
+				out[k] = heads
+				continue
+			}
 		}
 		out[k] = v
 	}

@@ -1,7 +1,7 @@
 {
   "contract_version": 1,
-  "openapi_sha": "d093a5fb3bde5df417746336adc995181c34ed6d35c651a982c93d3dc939c06b",
-  "zod_runtime_sha256": "32b72a82897ae698b7566aad9821c07cf5194173a3dc69adfb00a8f00f04a446",
+  "openapi_sha": "15ef2bfde4c2d867ce3d95c600b69035dc1d94f09b935352d16b7a2fa5ee1aba",
+  "zod_runtime_sha256": "3e9acbacbe499e107d510d3d45a0441d8dfc36c21e5b939a536285b30da183a4",
   "operation_id": "listReviewRunFindings",
   "case_id": "f12 copy source",
   "http_status": 200,
@@ -10,18 +10,28 @@
     "data": {
       "items": [
         {
-          "id": "00000000-0000-4000-8000-000000000041",
+          "id": "00000000-0000-4000-8000-000000000042",
           "stage_position": 1,
-          "fingerprint_group_id": "00000000-0000-4000-8000-000000000042",
-          "category": "operability",
+          "fingerprint_group_id": "00000000-0000-4000-8000-000000000043",
+          "category": "governance",
           "severity": "low",
-          "title": "`IF NOT EXISTS` 会静默跳过已存在的同名表，重放脚本时结构差异无法暴露",
-          "message": "目标表当前不存在，本次执行可正常建表；但若同一脚本在已存在该表的环境重放，语句不会比对列定义与主键差异，结构不一致将被静默忽略。",
-          "suggestion": "若该建表脚本需要在多个环境重复执行，建议在发布流程中增加表结构校验或改用版本化迁移，而不要仅以 `IF NOT EXISTS` 作为结构一致性的保障。",
+          "title": "新建表与两个列均无注释，后续数据字典与协作维护缺少语义说明",
+          "message": "该建表语句未声明表注释，两个列也没有列注释，表与字段的业务含义只存在于外部文档中。长期演进后容易出现字段误用和口径歧义。",
+          "suggestion": "在建表语句中或建表后立即通过 `COMMENT ON TABLE` 与 `COMMENT ON COLUMN` 补充表用途及 `id`、`note` 的业务含义说明。",
           "model_confidence": null,
-          "evidence_ids": [
-            "00000000-0000-4000-8000-000000000043"
-          ]
+          "evidence_ids": []
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000044",
+          "stage_position": 1,
+          "fingerprint_group_id": "00000000-0000-4000-8000-000000000043",
+          "category": "governance",
+          "severity": "info",
+          "title": "除主键外无 NOT NULL 约束且未预留创建/更新时间字段，历史数据追溯与空值治理受限",
+          "message": "`note` 为 text 且可空、无默认值，其余仅有一个 bigint 主键列，表中也没有创建时间和更新时间字段。写入侧一旦遗漏赋值，将留下难以区分的空值，且后续无法判定行的产生与变更时间。",
+          "suggestion": "若 `note` 在业务上必填，建议在建表时声明 `NOT NULL`；同时按需增加 `created_at`、`updated_at` 等时间戳列（可配合默认值）以支持追溯。",
+          "model_confidence": null,
+          "evidence_ids": []
         }
       ],
       "page": {

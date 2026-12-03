@@ -2043,3 +2043,145 @@ describe("provider context_window configuration", () => {
     }
   });
 });
+
+describe("provider allowed_heads task-head routing configuration", () => {
+  it("creates with allowed_heads, preserves it across unrelated param edits, supports revert/clear, and shows card badge", async () => {
+    const requests: Array<{ method: string; body: Record<string, unknown> }> = [];
+    server.events.on("request:start", async ({ request }) => {
+      if ((request.method === "POST" || request.method === "PUT") && request.url.includes("/admin/ai-providers")) {
+        const body = (await request.clone().json().catch(() => null)) as Record<string, unknown> | null;
+        if (body !== null) requests.push({ method: request.method, body });
+      }
+    });
+
+    try {
+      renderPage(<AdminProvidersPage />);
+      await userEvent.click(await screen.findByTestId("provider-create"));
+      let dialog = await screen.findByRole("dialog");
+
+      await userEvent.type(within(dialog).getByTestId("provider-name"), "san-review-only");
+      await userEvent.type(within(dialog).getByTestId("provider-base-url"), "https://api.san.test/v1");
+      await userEvent.type(within(dialog).getByTestId("provider-api-key"), "sk-san-heads");
+      await userEvent.type(within(dialog).getByTestId("provider-model"), "san-4b");
+
+      await userEvent.click(within(dialog).getByTestId("provider-tab-generation"));
+      expect(within(dialog).getByTestId("provider-gen-allowed-heads-status").textContent).toMatch(/all task heads|\u5168\u90e8\u4efb\u52a1\u5934/);
+
+      await userEvent.click(within(dialog).getByTestId("provider-gen-allowed-head-ai-review"));
+      expect(within(dialog).getByTestId("provider-gen-allowed-head-ai-review")).toHaveAttribute("aria-checked", "true");
+      expect(within(dialog).getByTestId("provider-gen-allowed-heads-status").textContent).toContain("1/4");
+
+      await userEvent.click(within(dialog).getByTestId("provider-submit"));
+      await waitFor(() => {
+        expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+      });
+
+      expect(requests).toHaveLength(1);
+      const createdReq = requests[0];
+      expect(createdReq?.method).toBe("POST");
+      const createdCfg = createdReq?.body.configuration as Record<string, unknown> | undefined;
+      expect(createdCfg?.allowed_heads).toEqual(["ai-review"]);
+
+      const headsBadge = await screen.findByText("ai-review");
+      const rowEl = headsBadge.closest("[data-row-key]");
+      expect(rowEl).not.toBeNull();
+      const createdId = rowEl?.getAttribute("data-row-key") ?? "";
+      expect(screen.getByTestId(`provider-heads-${createdId}`)).toHaveTextContent("ai-review");
+
+      // Edit an unrelated generation parameter (context_window) and verify allowed_heads is preserved in PUT.
+      await openRowActions(`provider-actions-${createdId}`);
+      await userEvent.click(screen.getByTestId(`provider-edit-${createdId}`));
+      dialog = await screen.findByRole("dialog");
+      await userEvent.click(within(dialog).getByTestId("provider-tab-generation"));
+
+      expect(within(dialog).getByTestId("provider-gen-allowed-head-ai-review")).toHaveAttribute("aria-checked", "true");
+      expect(within(dialog).getByTestId("provider-gen-allowed-head-ai-assistant")).toHaveAttribute("aria-checked", "false");
+      expect(within(dialog).getByTestId("provider-gen-allowed-head-ai-diagnose")).toHaveAttribute("aria-checked", "false");
+      expect(within(dialog).getByTestId("provider-gen-allowed-head-prompttool_ai")).toHaveAttribute("aria-checked", "false");
+
+      fireEvent.change(within(dialog).getByTestId("provider-gen-context-window"), { target: { value: "16384" } });
+      await userEvent.click(within(dialog).getByTestId("provider-submit"));
+      await waitFor(() => {
+        expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+      });
+
+      expect(requests).toHaveLength(2);
+      expect(requests[1]?.method).toBe("PUT");
+      expect(requests[1]?.body.configuration).toEqual({
+        max_tokens: 4096,
+        context_window: 16384,
+        allowed_heads: ["ai-review"],
+      });
+
+      // Re-open edit: test revert and clear-to-unrestricted.
+      await openRowActions(`provider-actions-${createdId}`);
+      await userEvent.click(screen.getByTestId(`provider-edit-${createdId}`));
+      dialog = await screen.findByRole("dialog");
+      await userEvent.click(within(dialog).getByTestId("provider-tab-generation"));
+
+      await userEvent.click(within(dialog).getByTestId("provider-gen-allowed-head-ai-diagnose"));
+      expect(within(dialog).getByTestId("provider-gen-allowed-heads-status").textContent).toContain("2/4");
+      await userEvent.click(within(dialog).getByTestId("provider-gen-allowed-heads-revert"));
+      expect(within(dialog).getByTestId("provider-gen-allowed-head-ai-diagnose")).toHaveAttribute("aria-checked", "false");
+      expect(within(dialog).getByTestId("provider-gen-allowed-head-ai-review")).toHaveAttribute("aria-checked", "true");
+      expect(within(dialog).getByTestId("provider-gen-allowed-heads-status").textContent).toContain("1/4");
+
+      await userEvent.click(within(dialog).getByTestId("provider-gen-allowed-heads-clear"));
+      expect(within(dialog).getByTestId("provider-gen-allowed-head-ai-review")).toHaveAttribute("aria-checked", "false");
+      expect(within(dialog).getByTestId("provider-gen-allowed-heads-status").textContent).toMatch(/all task heads|\u5168\u90e8\u4efb\u52a1\u5934/);
+
+      await userEvent.click(within(dialog).getByTestId("provider-submit"));
+      await waitFor(() => {
+        expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+      });
+
+      expect(requests).toHaveLength(3);
+      const clearedReq = requests[2];
+      const clearedCfg = (clearedReq?.body.configuration as Record<string, unknown> | undefined) ?? {};
+      expect("allowed_heads" in clearedCfg).toBe(false);
+      await waitFor(() => {
+        expect(screen.queryByTestId(`provider-heads-${createdId}`)).not.toBeInTheDocument();
+      });
+    } finally {
+      server.events.removeAllListeners();
+    }
+  });
+
+  it("places server 1001 meta.fields.allowed_heads rejection next to the allowed_heads group and clears on change", async () => {
+    server.use(
+      http.put(apiRoute("/admin/ai-providers/:providerId"), () =>
+        HttpResponse.json({
+          err_code: 1001,
+          message: "VALIDATION_FAILED",
+          data: null,
+          request_id: "req-heads-1",
+          retryable: false,
+          meta: {
+            detail: "allowed_heads must be an array of head names",
+            fields: {
+              allowed_heads: ["unknown allowed_heads entry"],
+            },
+          },
+        }),
+      ),
+    );
+    renderPage(<AdminProvidersPage />);
+    await screen.findByTestId(`provider-row-${ADMIN_FIXTURE_PROVIDER_PRIMARY_ID}`);
+    await openRowActions(`provider-actions-${ADMIN_FIXTURE_PROVIDER_PRIMARY_ID}`);
+    await userEvent.click(screen.getByTestId(`provider-edit-${ADMIN_FIXTURE_PROVIDER_PRIMARY_ID}`));
+    const dialog = await screen.findByRole("dialog");
+    await userEvent.click(within(dialog).getByTestId("provider-tab-generation"));
+    await userEvent.click(within(dialog).getByTestId("provider-submit"));
+
+    await waitFor(() => {
+      expect(within(dialog).getByTestId("provider-gen-allowed-heads")).toHaveAttribute("aria-invalid", "true");
+    });
+    expect(within(dialog).getByTestId("provider-gen-allowed-heads-error").textContent).toContain(
+      "unknown allowed_heads entry",
+    );
+
+    await userEvent.click(within(dialog).getByTestId("provider-gen-allowed-head-ai-review"));
+    expect(within(dialog).getByTestId("provider-gen-allowed-heads")).toHaveAttribute("aria-invalid", "false");
+    expect(within(dialog).queryByTestId("provider-gen-allowed-heads-error")).not.toBeInTheDocument();
+  });
+});

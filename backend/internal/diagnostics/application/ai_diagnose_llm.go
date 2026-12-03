@@ -519,7 +519,7 @@ func (s *Services) invokeLLMDiagnosisWithReportID(
 	}
 
 	var lastEP provider.Endpoint
-	res, err := s.Review.CallActiveProviderJSONWithMetaPerEndpoint(ctx, func(ep provider.Endpoint) (string, string, error) {
+	res, err := s.Review.CallActiveProviderJSONWithMetaPerEndpointForHead(ctx, provider.HeadAIDiagnose, func(ep provider.Endpoint) (string, string, error) {
 		lastEP = ep
 		return buildDiagnoseMessagesForEndpoint(
 			ep, priv, ds, desensitized, windowLabel, coverageMode,
@@ -573,6 +573,9 @@ func mapLLMInvocationError(err error) error {
 		return domain.ErrAIProviderFailed("AI provider returned an empty response")
 	}
 	msg := strings.ToLower(err.Error())
+	if strings.Contains(msg, "no active provider for head") {
+		return domain.ErrAIProviderFailed("No enabled AI provider supports head ai-diagnose")
+	}
 	if strings.Contains(msg, "no active provider") ||
 		strings.Contains(msg, "empty provider chain") ||
 		strings.Contains(msg, "provider chain unavailable") {

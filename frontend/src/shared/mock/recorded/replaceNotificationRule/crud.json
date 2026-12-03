@@ -1,24 +1,24 @@
 {
   "contract_version": 1,
-  "openapi_sha": "d093a5fb3bde5df417746336adc995181c34ed6d35c651a982c93d3dc939c06b",
-  "zod_runtime_sha256": "32b72a82897ae698b7566aad9821c07cf5194173a3dc69adfb00a8f00f04a446",
+  "openapi_sha": "15ef2bfde4c2d867ce3d95c600b69035dc1d94f09b935352d16b7a2fa5ee1aba",
+  "zod_runtime_sha256": "3e9acbacbe499e107d510d3d45a0441d8dfc36c21e5b939a536285b30da183a4",
   "operation_id": "replaceNotificationRule",
   "case_id": "crud",
   "http_status": 200,
   "err_code": 0,
   "response": {
     "data": {
-      "id": "00000000-0000-4000-8000-000000000102",
-      "name": "b6-rule-updated-885bd331",
+      "id": "00000000-0000-4000-8000-000000000088",
+      "name": "b6-rule-updated-58f96bcf",
       "enabled": false,
       "flow_id": null,
       "event_type": "execution.failed",
       "target_kind": "order_submitter",
-      "channel_id": "00000000-0000-4000-8000-000000000080",
+      "channel_id": "00000000-0000-4000-8000-000000000066",
       "message_template": "Order {{order_display_number}} failed.",
       "version": 2,
-      "created_at": "2026-11-25T01:13:00.000Z",
-      "updated_at": "2026-11-25T01:13:00.000Z"
+      "created_at": "2026-11-25T00:54:00.000Z",
+      "updated_at": "2026-11-25T00:54:00.000Z"
     },
     "err_code": 0,
     "message": "ok",

@@ -1,7 +1,7 @@
 {
   "contract_version": 1,
-  "openapi_sha": "d093a5fb3bde5df417746336adc995181c34ed6d35c651a982c93d3dc939c06b",
-  "zod_runtime_sha256": "32b72a82897ae698b7566aad9821c07cf5194173a3dc69adfb00a8f00f04a446",
+  "openapi_sha": "15ef2bfde4c2d867ce3d95c600b69035dc1d94f09b935352d16b7a2fa5ee1aba",
+  "zod_runtime_sha256": "3e9acbacbe499e107d510d3d45a0441d8dfc36c21e5b939a536285b30da183a4",
   "operation_id": "listSettingsRevisions",
   "case_id": "branding-face",
   "http_status": 200,
@@ -11,81 +11,9 @@
       "items": [
         {
           "namespace": "branding",
-          "version": 8,
-          "changed_by": "00000000-0000-4000-8000-000000000018",
-          "changed_at": "2026-11-25T05:13:00.000Z",
-          "changed_paths": [],
-          "impact_summary": {
-            "level": "low",
-            "changed_paths": [],
-            "effects": []
-          }
-        },
-        {
-          "namespace": "branding",
-          "version": 7,
-          "changed_by": "00000000-0000-4000-8000-000000000018",
-          "changed_at": "2026-11-25T05:14:00.000Z",
-          "changed_paths": [],
-          "impact_summary": {
-            "level": "low",
-            "changed_paths": [],
-            "effects": []
-          }
-        },
-        {
-          "namespace": "branding",
-          "version": 6,
-          "changed_by": "00000000-0000-4000-8000-000000000018",
-          "changed_at": "2026-11-25T05:15:00.000Z",
-          "changed_paths": [],
-          "impact_summary": {
-            "level": "low",
-            "changed_paths": [],
-            "effects": []
-          }
-        },
-        {
-          "namespace": "branding",
-          "version": 5,
-          "changed_by": "00000000-0000-4000-8000-000000000018",
-          "changed_at": "2026-11-25T05:16:00.000Z",
-          "changed_paths": [],
-          "impact_summary": {
-            "level": "low",
-            "changed_paths": [],
-            "effects": []
-          }
-        },
-        {
-          "namespace": "branding",
-          "version": 4,
-          "changed_by": "00000000-0000-4000-8000-000000000018",
-          "changed_at": "2026-11-25T05:17:00.000Z",
-          "changed_paths": [],
-          "impact_summary": {
-            "level": "low",
-            "changed_paths": [],
-            "effects": []
-          }
-        },
-        {
-          "namespace": "branding",
-          "version": 3,
-          "changed_by": "00000000-0000-4000-8000-000000000018",
-          "changed_at": "2026-11-25T05:18:00.000Z",
-          "changed_paths": [],
-          "impact_summary": {
-            "level": "low",
-            "changed_paths": [],
-            "effects": []
-          }
-        },
-        {
-          "namespace": "branding",
           "version": 2,
-          "changed_by": "00000000-0000-4000-8000-000000000018",
-          "changed_at": "2026-11-25T05:19:00.000Z",
+          "changed_by": "00000000-0000-4000-8000-000000000174",
+          "changed_at": "2026-11-25T02:02:00.000Z",
           "changed_paths": [],
           "impact_summary": {
             "level": "low",
