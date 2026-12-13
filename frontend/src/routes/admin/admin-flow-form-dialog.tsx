@@ -35,7 +35,7 @@ import {
   DialogTitle,
 } from "@/shared/components/ui/dialog";
 import { Input } from "@/shared/components/ui/input";
-import { Label } from "@/shared/components/ui/label";
+import { FieldError, RequiredLabel } from "@/shared/components/form-field";
 import { ScrollArea } from "@/shared/components/ui/scroll-area";
 import {
   Select,
@@ -66,6 +66,7 @@ export function FlowFormDialog({
 
   const [form, setForm] = useState<FlowFormState>(() => initialFlowForm(editing));
   const [errorText, setErrorText] = useState<string | null>(null);
+  const [attemptedSubmit, setAttemptedSubmit] = useState(false);
   const [queryDsSearch, setQueryDsSearch] = useState("");
   const [stageDsSearchByIndex, setStageDsSearchByIndex] = useState<Record<number, string>>({});
 
@@ -170,6 +171,10 @@ export function FlowFormDialog({
 
   const submit = async () => {
     setErrorText(null);
+    if (!valid) {
+      setAttemptedSubmit(true);
+      return;
+    }
     const body =
       flowType === "change_review"
         ? {
@@ -239,17 +244,20 @@ export function FlowFormDialog({
 
         <div className="flex flex-col gap-4">
           <div className="flex flex-col gap-2">
-            <Label htmlFor="flow-name">
-              {t("adminFlows.column.name")}
-              <span className="text-destructive" aria-hidden>*</span>
-            </Label>
+            <RequiredLabel htmlFor="flow-name">{t("adminFlows.column.name")}</RequiredLabel>
             <Input
               id="flow-name"
               value={form.name}
               onChange={(event) => { setForm({ ...form, name: event.target.value }); }}
               maxLength={128}
+              required
               aria-required="true"
+              aria-invalid={attemptedSubmit && form.name.trim() === ""}
               data-testid="flow-name"
+            />
+            <FieldError
+              message={attemptedSubmit && form.name.trim() === "" ? t("validation.required", { field: t("adminFlows.column.name") }) : null}
+              testId="flow-name-error"
             />
           </div>
           <label className="flex cursor-pointer items-center gap-2 text-sm">
@@ -264,10 +272,7 @@ export function FlowFormDialog({
           {flowType === "change_review" ? (
             <>
               <div className="flex flex-col gap-2">
-                <Label>
-                  {t("adminFlows.ruleSet")}
-                  <span className="text-destructive" aria-hidden>*</span>
-                </Label>
+                <RequiredLabel>{t("adminFlows.ruleSet")}</RequiredLabel>
                 {/* §18.59: Base UI Select (owner ruling "must use UI components"). */}
                 <Select
                   value={form.ruleSetId === "" ? null : form.ruleSetId}
@@ -278,6 +283,7 @@ export function FlowFormDialog({
                     className="h-9 w-full text-sm"
                     aria-label={t("adminFlows.ruleSet")}
                     aria-required="true"
+                    aria-invalid={attemptedSubmit && form.ruleSetId === ""}
                     data-testid="flow-rule-set"
                   >
                     <SelectValue placeholder={t("adminFlows.noRuleSet")} />
@@ -293,6 +299,10 @@ export function FlowFormDialog({
                 <p className="text-muted-foreground text-xs" data-testid="flow-rule-set-hint">
                   {t("adminFlows.ruleSetHint")}
                 </p>
+                <FieldError
+                  message={attemptedSubmit && form.ruleSetId === "" ? t("validation.selectRequired", { field: t("adminFlows.ruleSet") }) : null}
+                  testId="flow-rule-set-error"
+                />
                 {!ruleSetsQuery.isPending && ruleSets.length === 0 && (
                   <Alert variant="destructive" data-testid="flow-rule-set-empty-warning">
                     <AlertDescription className="flex flex-wrap items-center justify-between gap-2">
@@ -320,12 +330,13 @@ export function FlowFormDialog({
                 stageDsSearchByIndex={stageDsSearchByIndex}
                 setStageDsSearchByIndex={setStageDsSearchByIndex}
                 setForm={setForm}
+                attemptedSubmit={attemptedSubmit}
               />
             </>
           ) : (
             <>
               <div className="flex flex-col gap-2">
-                <Label>{t("adminFlows.queryDatasources")}</Label>
+                <RequiredLabel>{t("adminFlows.queryDatasources")}</RequiredLabel>
                 <p className="text-muted-foreground text-xs">{t("adminFlows.queryDatasourcesHint")}</p>
                 <div className="flex flex-col gap-1.5 rounded-md border p-2">
                   <Input
@@ -399,10 +410,24 @@ export function FlowFormDialog({
                     </div>
                   </ScrollArea>
                 </div>
+                <FieldError
+                  message={
+                    attemptedSubmit && form.queryCapabilities.length < 1
+                      ? t("adminFlows.missingQueryDatasources")
+                      : null
+                  }
+                  testId="flow-query-ds-error"
+                />
               </div>
               <ApprovalStepsEditor
                 steps={form.approvalSteps}
                 users={users}
+                error={
+                  attemptedSubmit &&
+                  (form.approvalSteps.length < 1 || form.approvalSteps.some((step) => step.actorIds.length < 1))
+                    ? t("adminFlows.missingQueryApprovalSteps")
+                    : null
+                }
                 onChange={(steps) => { setForm({ ...form, approvalSteps: steps }); }}
                 testIdPrefix="flow-query"
               />
@@ -416,7 +441,7 @@ export function FlowFormDialog({
               <AlertDescription>{errorText}</AlertDescription>
             </Alert>
           )}
-          {!valid && missingFlowItems.length > 0 && (
+          {attemptedSubmit && !valid && missingFlowItems.length > 0 && (
             <p className="text-destructive text-xs font-medium" data-testid="flow-form-invalid-hint">
               {t("adminFlows.formMissingSummary", { items: missingFlowItems.join(", ") })}
             </p>
@@ -434,7 +459,6 @@ export function FlowFormDialog({
           )}
           <PendingButton
             pending={createFlow.isPending || replaceFlow.isPending}
-            disabled={!valid}
             onClick={() => void submit()}
             data-testid="flow-form-submit"
           >

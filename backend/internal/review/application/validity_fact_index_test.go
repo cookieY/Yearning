@@ -712,3 +712,45 @@ func TestValidityIdentityBindingsDoNotRetainRawNames(t *testing.T) {
 		}
 	}
 }
+
+func TestValidityIndexTokensAcceptsNilIncludedColumnsForAddIndex(t *testing.T) {
+	table := validityIndexTable("schema_1", "table_1")
+	idx := fingerprint.ValidityObject{
+		Kind: fingerprint.ValidityObjectIndex, SchemaToken: "schema_1",
+		ParentToken: "table_1", Token: "idx_new",
+	}
+	program := ValidityProgram{
+		Complete: true,
+		Statements: []StatementValidityAtOrdinal{
+			validityIndexStatement(1, []fingerprint.ValidityRequirement{
+				requireValidityObject(table, fingerprint.ValidityRequirementPresent),
+				requireValidityObject(idx, fingerprint.ValidityRequirementAbsent),
+			}, []fingerprint.ValidityEffect{
+				{Action: fingerprint.ValidityEffectCreate, Object: idx, Condition: fingerprint.ValidityConditionNone},
+			}),
+		},
+	}
+	refs := []provider.NormalizedEvidenceRef{{
+		EvidenceID: "ev-idx",
+		FactKind:   tool.NameIndexMetadata,
+		Fact: map[string]any{
+			"schema": "schema_1", "table": "table_1", "existence": "present",
+			"index_count": 1,
+			"indexes": []any{map[string]any{
+				"index_name":          "idx_primary",
+				"columns":             []any{"col_1"},
+				"included_columns":    nil,
+				"expression_count":    0,
+				"has_expression":      false,
+				"prefix_column_count": 0,
+				"has_prefix":          false,
+			}},
+			"fact_schema_version": tool.FactSchemaVersion,
+			"metadata_complete":   true, "truncated": false,
+		},
+	}}
+	got := validityFactIndex(program, refs)
+	if fact, ok := got[idx]; !ok || fact.State != ValidityFactAbsent || !fact.Complete {
+		t.Fatalf("new index fact = %+v, ok=%v, want complete absent", fact, ok)
+	}
+}

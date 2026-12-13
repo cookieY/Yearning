@@ -71,6 +71,8 @@ var (
 	bypassTestOverride       atomic.Pointer[bool]
 	allowLoopbackDatasource  atomic.Bool
 	allowLoopbackDSOverride  atomic.Pointer[bool]
+	allowedHosts             atomic.Pointer[map[string]struct{}]
+	allowedHostsOverride     atomic.Pointer[map[string]struct{}]
 	dialerResolverForTestPtr atomic.Pointer[net.Resolver]
 )
 
@@ -121,11 +123,15 @@ var (
 // always rejected. CGNAT (except 100.100.100.200) and ULA (except fd00:ec2::254 and fd20:ce::254)
 // are permitted. Loopback is permitted under dev bypass or (for datasource/OSC only) allow_loopback_datasource.
 func ValidateIPFor(purpose Purpose, ip net.IP) error {
+	return validateIPFor(purpose, ip, false)
+}
+
+func validateIPFor(purpose Purpose, ip net.IP, hostAllowed bool) error {
 	if ip == nil {
 		return forbiddenIP{ErrAddressForbidden, "unparsable address"}
 	}
 	if embedded, ok := unwrapNAT64(ip); ok {
-		return ValidateIPFor(purpose, embedded)
+		return validateIPFor(purpose, embedded, hostAllowed)
 	}
 	v4 := ip.To4()
 	if ip.IsLinkLocalUnicast() {
@@ -138,16 +144,7 @@ func ValidateIPFor(purpose Purpose, ip net.IP) error {
 		return forbiddenIP{ErrCloudMetadataForbidden, "cloud metadata address rejected"}
 	}
 	if ip.IsLoopback() {
-		if loopbackBypassEnabled() {
-			return nil
-		}
-		if (purpose == PurposeDatasource || purpose == PurposeOSC) && allowLoopbackDatasourceEnabled() {
-			return nil
-		}
-		if purpose == PurposeDatasource || purpose == PurposeOSC {
-			return forbiddenIP{ErrLoopbackForbidden, "loopback address rejected (enable outbound.allow_loopback_datasource for local datasource targets)"}
-		}
-		return forbiddenIP{ErrLoopbackForbidden, "loopback address rejected"}
+		return validateLoopbackFor(purpose)
 	}
 	if ip.IsUnspecified() {
 		return forbiddenIP{ErrReservedAddressForbidden, "unspecified address rejected"}
@@ -162,12 +159,7 @@ func ValidateIPFor(purpose Purpose, ip net.IP) error {
 		return forbiddenIP{ErrReservedAddressForbidden, "broadcast address rejected"}
 	}
 	if v4 != nil {
-		for _, r := range []*net.IPNet{v4ThisNetRange, v4IETFProtoRange, v4BenchmarkRange, v4ReservedRange} {
-			if r.Contains(v4) {
-				return forbiddenIP{ErrReservedAddressForbidden, "reserved IPv4 address rejected"}
-			}
-		}
-		return nil
+		return validateIPv4Reserved(v4, hostAllowed)
 	}
 	for _, r := range []*net.IPNet{
 		v6CompatRange, v6DiscardRange, v6SiteLocalRange,
@@ -175,6 +167,33 @@ func ValidateIPFor(purpose Purpose, ip net.IP) error {
 	} {
 		if r.Contains(ip) {
 			return forbiddenIP{ErrReservedAddressForbidden, "reserved IPv6 address rejected"}
+		}
+	}
+	return nil
+}
+
+func validateLoopbackFor(purpose Purpose) error {
+	if loopbackBypassEnabled() {
+		return nil
+	}
+	if (purpose == PurposeDatasource || purpose == PurposeOSC) && allowLoopbackDatasourceEnabled() {
+		return nil
+	}
+	if purpose == PurposeDatasource || purpose == PurposeOSC {
+		return forbiddenIP{ErrLoopbackForbidden, "loopback address rejected (enable outbound.allow_loopback_datasource for local datasource targets)"}
+	}
+	return forbiddenIP{ErrLoopbackForbidden, "loopback address rejected"}
+}
+
+func validateIPv4Reserved(v4 net.IP, hostAllowed bool) error {
+	for _, r := range []*net.IPNet{v4ThisNetRange, v4IETFProtoRange, v4BenchmarkRange, v4ReservedRange} {
+		if hostAllowed && r == v4BenchmarkRange {
+			// Explicitly allowlisted hostnames may resolve to 198.18.0.0/15 (ZTNA/gateway proxy IPs),
+			// while all other reserved ranges, cloud metadata, loopback, and SelfGuard stay enforced.
+			continue
+		}
+		if r.Contains(v4) {
+			return forbiddenIP{ErrReservedAddressForbidden, "reserved IPv4 address rejected"}
 		}
 	}
 	return nil
@@ -239,8 +258,9 @@ func ResolvePinned(ctx context.Context, purpose Purpose, host string, port int, 
 		return nil, forbiddenIP{ErrAddressForbidden, "hostname resolution failed"}
 	}
 	var firstV4, firstAny net.IP
+	hostAllowed := IsAllowedHost(host)
 	for _, ip := range ips {
-		if verr := ValidateIPFor(purpose, ip); verr != nil {
+		if verr := validateIPFor(purpose, ip, hostAllowed); verr != nil {
 			return nil, verr
 		}
 		if serr := CheckSelfTargetFor(purpose, ip, port, targetDBName); serr != nil {

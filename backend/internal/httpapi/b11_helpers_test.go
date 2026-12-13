@@ -61,10 +61,7 @@ func newB11Fixture(t *testing.T) *b11Fixture {
 	fx := &b11Fixture{b10Fixture: base, q: q}
 	fx.qTargetPG = resolveB11TargetPG(t, base)
 	fx.requester = testClient{t: t, engine: fx.engine, cookies: map[string]string{}}
-	fx.requesterID = fx.adminCreateUserB6(t, "quser1", "quser1-pass-123")
-	if _, body, _ := fx.requester.login("quser1", "quser1-pass-123"); errCode(body) != 0 {
-		t.Fatal("quser1 login failed")
-	}
+	fx.requesterID = seedTestUserWithSession(t, fx.db, fx.deps.Sessions, &fx.requester, "quser1", "quser1", "user", "quser1-pass-123", false)
 	fx.qSchema = "qtarget"
 	fx.b11EnsureQueryTarget(t)
 	fx.qDsID = fx.b11QueryDatasource(t)

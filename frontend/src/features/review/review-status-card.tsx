@@ -228,6 +228,12 @@ export function knownFailureKey(code: string): string {
     case "REVIEW_COVERAGE_INCOMPLETE":
     case "coverage_incomplete":
       return "coverage_incomplete";
+    case "prehydrate_deadline_exceeded":
+    case "model_turn_limit_reached":
+    case "tool_loop_stalled":
+    case "model_returned_partial":
+    case "tool_execution_failed":
+      return code;
     case "risk_blocked":
     case "REVIEW_BLOCKED_BY_RISK":
       return "risk_blocked";

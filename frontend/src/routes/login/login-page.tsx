@@ -28,7 +28,7 @@ import { ShineBorder } from "@/shared/components/ui/shine-border";
 import { BrandTypewriter } from "./brand-typewriter";
 import { Input } from "@/shared/components/ui/input";
 import { PasswordInput } from "@/shared/components/ui/password-input";
-import { Label } from "@/shared/components/ui/label";
+import { FieldError, RequiredLabel } from "@/shared/components/form-field";
 import { ShieldAlert } from "lucide-react";
 import { BrandLogo } from "@/app/shell/brand-logo";
 import { FOOTER_TEXT } from "@/app/shell/app-footer";
@@ -68,6 +68,7 @@ export default function LoginPage() {
   const [mode, setMode] = useState<LoginMode>("local");
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
+  const [attemptedSubmit, setAttemptedSubmit] = useState(false);
 
   const branding = usePublicBranding();
   const providersQuery = useQuery({
@@ -111,14 +112,25 @@ export default function LoginPage() {
     },
   });
 
+  const usernameError =
+    attemptedSubmit && username.trim() === ""
+      ? t("validation.required", { field: t("login.username") })
+      : null;
+  const passwordError =
+    attemptedSubmit && password === ""
+      ? t("validation.required", { field: t("login.password") })
+      : null;
+
   const handleSubmit = (event: SyntheticEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (loginMutation.isPending) return;
+    setAttemptedSubmit(true);
+    if (loginMutation.isPending || username.trim() === "" || password === "") return;
     loginMutation.mutate({ username, password });
   };
 
   const switchMode = (next: LoginMode) => {
     setMode(next);
+    setAttemptedSubmit(false);
     // A previous failure belongs to the previous method; drop it.
     loginMutation.reset();
   };
@@ -258,7 +270,7 @@ export default function LoginPage() {
                 </div>
               )}
               <div className="grid gap-2">
-                <Label htmlFor="username">{t("login.username")}</Label>
+                <RequiredLabel htmlFor="username" required>{t("login.username")}</RequiredLabel>
                 <Input
                   id="username"
                   name="username"
@@ -269,11 +281,13 @@ export default function LoginPage() {
                     setUsername(event.target.value);
                   }}
                   placeholder={t("login.placeholder.username")}
+                  aria-invalid={usernameError !== null}
                   required
                 />
+                <FieldError message={usernameError} testId="login-username-error" />
               </div>
               <div className="grid gap-2">
-                <Label htmlFor="password">{t("login.password")}</Label>
+                <RequiredLabel htmlFor="password" required>{t("login.password")}</RequiredLabel>
                 <PasswordInput
                   id="password"
                   groupClassName="h-9 rounded-md shadow-none"
@@ -284,8 +298,10 @@ export default function LoginPage() {
                     setPassword(event.target.value);
                   }}
                   placeholder={t("login.placeholder.password")}
+                  aria-invalid={passwordError !== null}
                   required
                 />
+                <FieldError message={passwordError} testId="login-password-error" />
               </div>
               {error != null &&
                 errorDisplay !== null &&
@@ -305,7 +321,7 @@ export default function LoginPage() {
                 type="submit"
                 className="h-9 w-full rounded-md shadow-none"
                 pending={loginMutation.isPending}
-                disabled={loginMutation.isPending || username === "" || password === ""}
+                disabled={loginMutation.isPending}
               >
                 {t("login.submit")}
               </PendingButton>

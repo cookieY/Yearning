@@ -445,11 +445,13 @@ describe("execution run interactions", () => {
       },
       { timeout: 5_000 },
     );
-    expect(screen.getByTestId("verification-submit")).toBeDisabled();
+    expect(screen.getByTestId("verification-submit")).toBeEnabled();
+    await user.click(screen.getByTestId("verification-submit"));
+    expect(await screen.findByTestId("verification-result-error")).toBeVisible();
+    expect(screen.getByTestId("verification-reason-error")).toBeVisible();
+    expect(screen.getByTestId("verification-evidence-error")).toBeVisible();
     await user.click(screen.getByTestId("verification-result-confirmed_succeeded"));
-    expect(screen.getByTestId("verification-submit")).toBeDisabled();
     await user.type(screen.getByTestId("verification-reason"), "\u4ece\u5e93\u590d\u5236\u65e0\u5ef6\u8fdf\uff0c\u884c\u6570\u4e00\u81f4");
-    expect(screen.getByTestId("verification-submit")).toBeDisabled();
     await user.type(screen.getByTestId("verification-evidence-content-0"), "SELECT COUNT(*) \u590d\u6838\u901a\u8fc7");
     expect(screen.getByTestId("verification-submit")).toBeEnabled();
     await user.click(screen.getByTestId("verification-submit"));
@@ -535,7 +537,8 @@ describe("execution cancellation and recovery paths", () => {
     }, { timeout: 5_000 });
     await user.click(screen.getByTestId("execution-cancel"));
     expect(screen.getByTestId("execution-cancel-dialog")).toBeVisible();
-    expect(screen.getByTestId("execution-cancel-confirm")).toBeDisabled();
+    await user.click(screen.getByTestId("execution-cancel-confirm"));
+    expect(await screen.findByTestId("execution-cancel-reason-error")).toBeVisible();
     await user.type(screen.getByTestId("execution-cancel-reason"), "\u4e1a\u52a1\u7a97\u53e3\u5173\u95ed");
     await user.click(screen.getByTestId("execution-cancel-confirm"));
 
@@ -762,7 +765,8 @@ describe("execution schedule prefill (§18.56 ruling B)", () => {
     });
     expect(screen.getByTestId("execution-schedule-input").textContent).not.toMatch(/\d{4}-\d{2}-\d{2}/);
     expect(screen.queryByTestId("execution-schedule-prefilled")).toBeNull();
-    expect(screen.getByTestId("execution-schedule-submit")).toBeDisabled();
+    fireEvent.click(screen.getByTestId("execution-schedule-submit"));
+    expect(await screen.findByTestId("execution-schedule-error")).toBeVisible();
   });
 });
 
@@ -796,10 +800,11 @@ describe("execution schedule interactions (UX-004 / BUG-006)", () => {
       expect(screen.getByTestId("execution-action-card")).toBeVisible();
     });
 
-    // <= 5 minutes: show explicit hint and keep the schedule button disabled (UX-004) instead of silently swallowing clicks.
+    // <= 5 minutes: show explicit hint and block submit with inline error instead of calling the API.
     pickSlot(new Date(Date.now() + 3 * 60 * 1000));
     expect(screen.getByTestId("execution-schedule-note")).toHaveTextContent(/\u81f3\u5c11 5 \u5206\u949f/);
-    expect(screen.getByTestId("execution-schedule-submit")).toBeDisabled();
+    await user.click(screen.getByTestId("execution-schedule-submit"));
+    expect(await screen.findByTestId("execution-schedule-error")).toBeVisible();
 
     // Within window (> 5 minutes): hint disappears and button is enabled; when the success receipt scheduled_for is
     // null, display "—" (timestamp placeholder branch).
@@ -824,7 +829,8 @@ describe("execution schedule interactions (UX-004 / BUG-006)", () => {
     pickSlot(new Date(Date.now() + 10 * 60 * 1000));
     fireEvent.click(screen.getByTestId("execution-schedule-input-clear"));
     expect(screen.queryByTestId("execution-schedule-note")).toBeNull();
-    expect(screen.getByTestId("execution-schedule-submit")).toBeDisabled();
+    await user.click(screen.getByTestId("execution-schedule-submit"));
+    expect(await screen.findByTestId("execution-schedule-error")).toBeVisible();
   }, 20_000);
 
   it("surfaces the schedule rejection detail verbatim from meta.detail", async () => {
@@ -1016,14 +1022,18 @@ describe("copy-to-draft dialog branches (E004)", () => {
     await waitFor(() => {
       expect(flowsCalls).toBe(1);
     });
-    // Empty catalog: no selectable flow, confirm stays disabled (empty items[0] fallback branch).
-    expect(screen.getByTestId("copy-draft-confirm")).toBeDisabled();
+    // Empty catalog: no selectable flow, confirm shows inline flow error instead of calling API.
+    expect(screen.getByTestId("copy-draft-confirm")).toBeEnabled();
+    await user.click(screen.getByTestId("copy-draft-confirm"));
+    expect(await screen.findByTestId("copy-draft-flow-error")).toBeVisible();
     await user.click(screen.getByTestId("copy-draft-cancel"));
     await user.click(screen.getByTestId("copy-draft-open"));
     expect(screen.getByTestId("copy-draft-dialog")).toBeVisible();
     // Reuse loaded catalog: reopening does not fetch again (flowsLoaded early-return branch).
     expect(flowsCalls).toBe(1);
-    expect(screen.getByTestId("copy-draft-confirm")).toBeDisabled();
+    expect(screen.queryByTestId("copy-draft-flow-error")).toBeNull();
+    await user.click(screen.getByTestId("copy-draft-confirm"));
+    expect(await screen.findByTestId("copy-draft-flow-error")).toBeVisible();
   }, 15_000);
 
   it("surfaces the draft-copy rejection inside the dialog and closes on escape", async () => {

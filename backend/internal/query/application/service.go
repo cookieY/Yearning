@@ -20,6 +20,7 @@ import (
 	"github.com/cookieY/YearningX/backend/internal/crypto"
 	"github.com/cookieY/YearningX/backend/internal/platform/txutil"
 	"github.com/cookieY/YearningX/backend/internal/query/domain"
+	"github.com/cookieY/YearningX/backend/internal/settings"
 )
 
 // Actor represents the command initiator (session identity snapshot).
@@ -183,7 +184,7 @@ type querySettings struct {
 // loadQuerySettings loads query namespace settings (returning defaults when missing or failing safe to defaults on corruption).
 func (s *Services) loadQuerySettings(ctx context.Context, db *gorm.DB) querySettings {
 	q := querySettings{
-		ApprovalEnabled:                true,
+		ApprovalEnabled:                settings.DefaultQueryApprovalEnabled,
 		DefaultTimeoutMS:               30000,
 		MaximumApprovedDurationMinutes: 43200,
 		MaxResultRows:                  1000,
@@ -193,17 +194,14 @@ func (s *Services) loadQuerySettings(ctx context.Context, db *gorm.DB) querySett
 		`select settings::text from system_settings where namespace = 'query'`).Scan(&raw).Error; err != nil || raw == "" {
 		return q
 	}
+	q.ApprovalEnabled = settings.ParseQueryApprovalEnabled([]byte(raw))
 	var parsed struct {
-		ApprovalEnabled                *bool `json:"approval_enabled"`
-		DefaultTimeoutMS               *int  `json:"default_timeout_ms"`
-		MaximumApprovedDurationMinutes *int  `json:"maximum_approved_access_duration_minutes"`
-		MaxResultRows                  *int  `json:"max_result_rows"`
+		DefaultTimeoutMS               *int `json:"default_timeout_ms"`
+		MaximumApprovedDurationMinutes *int `json:"maximum_approved_access_duration_minutes"`
+		MaxResultRows                  *int `json:"max_result_rows"`
 	}
 	if err := json.Unmarshal([]byte(raw), &parsed); err != nil {
 		return q
-	}
-	if parsed.ApprovalEnabled != nil {
-		q.ApprovalEnabled = *parsed.ApprovalEnabled
 	}
 	if parsed.DefaultTimeoutMS != nil && *parsed.DefaultTimeoutMS >= 1 && *parsed.DefaultTimeoutMS <= 300000 {
 		q.DefaultTimeoutMS = *parsed.DefaultTimeoutMS

@@ -88,7 +88,7 @@ type walkResult struct {
 var statementKindHeads = map[string]string{
 	"select": "select", "insert": "insert", "update": "update", "delete": "delete",
 	"replace": "replace", "merge": "merge", "create": "create", "alter": "alter",
-	"drop": "drop", "truncate": "truncate", "rename": "rename", "with": "with",
+	"drop": "drop", "truncate": "truncate", "rename": "rename", "comment": "comment", "with": "with",
 }
 
 // walker is a token-cursor-based clause-level classifier.
@@ -181,7 +181,7 @@ func (w *walker) parseWithCTEs() string {
 		return ""
 	}
 	kind, ok := statementKindHeads[t.Text]
-	if !ok || kind == "with" {
+	if !ok || kind == "with" || kind == "comment" {
 		return ""
 	}
 	w.pos++

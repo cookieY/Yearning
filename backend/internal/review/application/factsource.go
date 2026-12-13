@@ -286,7 +286,11 @@ func (f *factSource) TableMetadata(ctx context.Context, schema, table string) (m
 	}
 	projected, total, complete := metadataColumnFacts(columns)
 	truncated := len(columns) > maxTableMetadataColumns
-	return map[string]any{
+	constraints, constraintsSupported, cerr := database.ListConstraints(ctx, f.adapter, f.pool, schema, table)
+	if cerr != nil {
+		return nil, cerr
+	}
+	out := map[string]any{
 		"schema":                schema,
 		"table":                 table,
 		"existence":             "present",
@@ -296,7 +300,20 @@ func (f *factSource) TableMetadata(ctx context.Context, schema, table string) (m
 		"metadata_complete":     complete,
 		"truncated":             truncated,
 		"estimate":              false,
-	}, nil
+	}
+	if constraintsSupported {
+		projectedCons, conTotal, conComplete := metadataConstraintFacts(constraints)
+		if !conComplete {
+			complete = false
+			truncated = true
+		}
+		out["constraints"] = projectedCons
+		out["constraint_count"] = conTotal
+		out["returned_constraint_count"] = len(projectedCons)
+		out["metadata_complete"] = complete
+		out["truncated"] = truncated
+	}
+	return out, nil
 }
 
 func (f *factSource) TableStatistics(ctx context.Context, schema, table string) (map[string]any, error) {
@@ -386,14 +403,16 @@ func (f *factSource) IndexMetadata(ctx context.Context, schema, table string) (m
 			keyLimit = remainingColumns
 			columnsTruncated = true
 		}
-		columns := append([]string(nil), ix.ColumnNames[:keyLimit]...)
+		columns := make([]string, keyLimit)
+		copy(columns, ix.ColumnNames[:keyLimit])
 		remainingColumns -= keyLimit
 		includeLimit := len(ix.IncludedColumns)
 		if includeLimit > remainingColumns {
 			includeLimit = remainingColumns
 			columnsTruncated = true
 		}
-		included := append([]string(nil), ix.IncludedColumns[:includeLimit]...)
+		included := make([]string, includeLimit)
+		copy(included, ix.IncludedColumns[:includeLimit])
 		remainingColumns -= includeLimit
 		expressionCount := ix.ExpressionCount
 		if expressionCount > remainingColumns {

@@ -5293,6 +5293,14 @@
                     "ordinal_position": 14,
                     "default_expression": "''::text",
                     "primary_key_position": 0
+                },
+                {
+                    "column": "i18n",
+                    "nullable": false,
+                    "database_type": "jsonb",
+                    "ordinal_position": 15,
+                    "default_expression": "'{}'::jsonb",
+                    "primary_key_position": 0
                 }
             ]
         },
@@ -7995,7 +8003,7 @@
         }
     ],
     "table_count": 93,
-    "column_count": 1056,
+    "column_count": 1057,
     "contract_version": 1,
     "postgresql_version": "18.6 (Debian 18.6-1.pgdg13+2)"
 }

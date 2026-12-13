@@ -44,7 +44,8 @@ func extractStatementValidity(
 	switch b.out.Operation {
 	case ValidityOperationSelect, ValidityOperationInsert,
 		ValidityOperationUpdate, ValidityOperationDelete,
-		ValidityOperationMerge, ValidityOperationTruncate:
+		ValidityOperationMerge, ValidityOperationTruncate,
+		ValidityOperationComment:
 		b.addObjectRequirements(0, len(toks), false)
 	case ValidityOperationCreate:
 		if err := b.parseCreate(); err != nil {
@@ -133,6 +134,9 @@ func ValidityConditionSupported(
 			return operation == ValidityOperationAlter &&
 				(condition == ValidityConditionIfNotExists ||
 					condition == ValidityConditionIfExists)
+		case ValidityObjectConstraint:
+			return operation == ValidityOperationAlter &&
+				condition == ValidityConditionIfExists
 		}
 	}
 	return false
@@ -163,6 +167,8 @@ func (b *validityBuilder) objectAt(pos int) (ValidityObject, bool) {
 		kind = ValidityObjectColumn
 	case privacy.KindIndex:
 		kind = ValidityObjectIndex
+	case privacy.KindConstraint:
+		kind = ValidityObjectConstraint
 	default:
 		return ValidityObject{}, false
 	}
@@ -182,6 +188,13 @@ func (b *validityBuilder) objectAt(pos int) (ValidityObject, bool) {
 		return object, true
 	}
 	if role.parent.name == "" {
+		if role.parent.schema.name != "" {
+			schema, err := identityToken(b.mapper, role.parent.schema)
+			if err != nil {
+				return ValidityObject{}, false
+			}
+			object.SchemaToken = schema
+		}
 		return object, true
 	}
 	parent, err := tableToken(b.mapper, role.parent)
@@ -302,6 +315,14 @@ func (b *validityBuilder) parseCreate() error {
 	case "index":
 		return b.parseCreateIndex(subtypePos + 1)
 	case "view", "materialized":
+		if targets := b.rolePositions(subtypePos+1, len(b.toks), privacy.KindTable, RelationDefine); len(targets) > 0 {
+			if target, ok := b.objectAt(targets[0]); ok {
+				b.out.Effects = append(b.out.Effects, ValidityEffect{
+					Action: ValidityEffectCreate, Object: target, Condition: conditionFromPosition(b.toks, subtypePos+1),
+				})
+			}
+		}
+		b.addObjectRequirements(subtypePos+1, len(b.toks), true)
 		b.invalidate("unsupported_view")
 		return nil
 	case "schema", "database":
@@ -456,16 +477,57 @@ func (b *validityBuilder) parseAlter() error {
 	})
 
 	spans := topLevelSpans(b.toks, targetPos+1)
-	if len(spans) != 1 {
-		b.invalidate("unsupported_sequential_alter_actions")
+	if len(spans) == 0 {
+		b.invalidate("unsupported_alter_action")
 		return nil
 	}
-	for _, span := range spans {
+	mutatedObjects := map[ValidityObject]bool{}
+	for idx, span := range spans {
+		reqStart := len(b.out.Requirements)
+		effStart := len(b.out.Effects)
 		if err := b.parseAlterAction(target, span.start, span.end); err != nil {
 			return err
 		}
+		if idx > 0 && alterSpanTouchesMutatedObject(mutatedObjects, b.out.Requirements[reqStart:], b.out.Effects[effStart:]) {
+			b.invalidate("unsupported_sequential_alter_actions")
+			return nil
+		}
+		recordMutatedAlterObjects(mutatedObjects, b.out.Effects[effStart:])
 	}
 	return nil
+}
+
+func alterSpanTouchesMutatedObject(
+	mutated map[ValidityObject]bool,
+	reqs []ValidityRequirement,
+	effs []ValidityEffect,
+) bool {
+	if len(mutated) == 0 {
+		return false
+	}
+	for _, r := range reqs {
+		if mutated[r.Object] {
+			return true
+		}
+	}
+	for _, e := range effs {
+		if mutated[e.Object] || (e.Replacement != nil && mutated[*e.Replacement]) {
+			return true
+		}
+	}
+	return false
+}
+
+func recordMutatedAlterObjects(mutated map[ValidityObject]bool, effs []ValidityEffect) {
+	for _, e := range effs {
+		if e.Object.Kind == ValidityObjectTable {
+			continue
+		}
+		mutated[e.Object] = true
+		if e.Replacement != nil && e.Replacement.Kind != ValidityObjectTable {
+			mutated[*e.Replacement] = true
+		}
+	}
 }
 
 func (b *validityBuilder) parseAlterRename(

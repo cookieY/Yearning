@@ -259,6 +259,24 @@ func bindValidityChildObject(
 	binding *stageSchemaBinding,
 	mapper *privacy.RunMapper,
 ) (fingerprint.ValidityObject, bool) {
+	if object.Kind == fingerprint.ValidityObjectIndex && object.ParentToken == "" && object.SchemaToken != "" && binding != nil && binding.postgres != nil {
+		if !canonicalValidityPhysicalObjectToken(object.Token, privacy.KindIndex, mapper) {
+			return object, false
+		}
+		if !binding.postgresAllowsSchemaToken(mapper, object.SchemaToken) {
+			return object, false
+		}
+		_, original, found := mapper.Original(object.SchemaToken)
+		if !found {
+			return object, false
+		}
+		token, ok := canonicalValidityPhysicalSchemaToken(original, mapper)
+		if !ok {
+			return object, false
+		}
+		object.SchemaToken = token
+		return object, true
+	}
 	if !parentKnown || object.ParentToken == "" || object.Token == "" {
 		return object, false
 	}
@@ -271,6 +289,8 @@ func bindValidityChildObject(
 		want = privacy.KindColumn
 	case fingerprint.ValidityObjectIndex:
 		want = privacy.KindIndex
+	case fingerprint.ValidityObjectConstraint:
+		want = privacy.KindConstraint
 	default:
 		return object, false
 	}

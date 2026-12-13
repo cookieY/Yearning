@@ -486,28 +486,117 @@ func TestValidityMultiActionAlterIsConservativelyIncomplete(t *testing.T) {
 	}
 }
 
-func TestValidityAlterConstraintsAreConservativelyIncomplete(t *testing.T) {
-	tests := []struct {
-		name string
-		sql  string
-	}{
-		{
-			name: "add",
-			sql:  "ALTER TABLE app.orders ADD CONSTRAINT fk_orders FOREIGN KEY (id) REFERENCES app.incoming(id)",
-		},
-		{
-			name: "drop",
-			sql:  "ALTER TABLE app.orders DROP CONSTRAINT IF EXISTS fk_orders",
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			_, facts := analyzeValidityWithEngine(t, "postgresql", tt.sql)
-			if facts.Complete || facts.Unsupported != "unsupported_alter_constraint" {
-				t.Fatalf("constraint ALTER validity = %+v, want conservative unknown", facts)
+func TestValidityAlterConstraintsModelConstraintObjects(t *testing.T) {
+	t.Run("add named fk constraint", func(t *testing.T) {
+		_, facts := analyzeValidityWithEngine(t, "postgresql",
+			"ALTER TABLE app.orders ADD CONSTRAINT fk_orders FOREIGN KEY (id) REFERENCES app.incoming(id)")
+		if !facts.Complete || facts.Unsupported != "" {
+			t.Fatalf("ADD CONSTRAINT validity = %+v, want complete", facts)
+		}
+		var sawConstraintReq, sawRefTable, sawEffect bool
+		for _, req := range facts.Requirements {
+			if req.Object.Kind == ValidityObjectConstraint && req.State == ValidityRequirementAbsent {
+				sawConstraintReq = true
 			}
-		})
-	}
+			if req.Object.Kind == ValidityObjectTable && req.State == ValidityRequirementPresent {
+				sawRefTable = true
+			}
+		}
+		for _, eff := range facts.Effects {
+			if eff.Action == ValidityEffectCreate && eff.Object.Kind == ValidityObjectConstraint {
+				sawEffect = true
+			}
+		}
+		if !sawConstraintReq || !sawRefTable || !sawEffect {
+			t.Fatalf("missing constraint/table reqs or effect: %+v", facts)
+		}
+	})
+	t.Run("drop named constraint if exists", func(t *testing.T) {
+		_, facts := analyzeValidityWithEngine(t, "postgresql",
+			"ALTER TABLE app.orders DROP CONSTRAINT IF EXISTS fk_orders")
+		if !facts.Complete || facts.Unsupported != "" {
+			t.Fatalf("DROP CONSTRAINT IF EXISTS validity = %+v, want complete", facts)
+		}
+		var sawConstraintReq, sawEffect bool
+		for _, req := range facts.Requirements {
+			if req.Object.Kind == ValidityObjectConstraint && req.State == ValidityRequirementPresent && req.Condition == ValidityConditionIfExists {
+				sawConstraintReq = true
+			}
+		}
+		for _, eff := range facts.Effects {
+			if eff.Action == ValidityEffectDrop && eff.Object.Kind == ValidityObjectConstraint && eff.Condition == ValidityConditionIfExists {
+				sawEffect = true
+			}
+		}
+		if !sawConstraintReq || !sawEffect {
+			t.Fatalf("missing constraint drop req or effect: %+v", facts)
+		}
+	})
+	t.Run("drop primary key stays unmodeled syntax skip", func(t *testing.T) {
+		_, facts := analyzeValidityWithEngine(t, "mysql", "ALTER TABLE app.orders DROP PRIMARY KEY")
+		if facts.Complete || facts.Unsupported != "unsupported_alter_constraint" || !facts.IsUnmodeledSyntax() {
+			t.Fatalf("DROP PRIMARY KEY validity = %+v, want unmodeled syntax skip", facts)
+		}
+		if len(facts.Requirements) != 1 || facts.Requirements[0].Object.Kind != ValidityObjectTable {
+			t.Fatalf("DROP PRIMARY KEY must retain table presence requirement: %+v", facts.Requirements)
+		}
+	})
+}
+
+func TestValidityIndependentMultiActionAlterChangeOptionsAndPartition(t *testing.T) {
+	t.Run("independent multi-action alter", func(t *testing.T) {
+		_, facts := analyzeValidityWithEngine(t, "mysql",
+			"ALTER TABLE app.orders ADD COLUMN note1 VARCHAR(32) NOT NULL, ADD COLUMN note2 VARCHAR(32) NOT NULL, COMMENT='v2'")
+		if !facts.Complete || facts.Unsupported != "" || len(facts.Effects) != 2 {
+			t.Fatalf("independent multi-action ALTER validity = %+v", facts)
+		}
+	})
+	t.Run("mysql change column rename and same-name modify", func(t *testing.T) {
+		_, renameFacts := analyzeValidityWithEngine(t, "mysql",
+			"ALTER TABLE app.orders CHANGE COLUMN extra extra_v2 VARCHAR(64) NOT NULL")
+		if !renameFacts.Complete || len(renameFacts.Effects) != 1 || renameFacts.Effects[0].Action != ValidityEffectRename {
+			t.Fatalf("CHANGE COLUMN rename validity = %+v", renameFacts)
+		}
+		_, sameFacts := analyzeValidityWithEngine(t, "mysql",
+			"ALTER TABLE app.orders CHANGE COLUMN extra extra BIGINT NOT NULL")
+		if !sameFacts.Complete || len(sameFacts.Effects) != 0 || len(sameFacts.Requirements) != 2 {
+			t.Fatalf("CHANGE COLUMN same-name validity = %+v", sameFacts)
+		}
+	})
+	t.Run("alter table options keep complete", func(t *testing.T) {
+		_, facts := analyzeValidityWithEngine(t, "mysql",
+			"ALTER TABLE app.orders ENGINE=InnoDB, AUTO_INCREMENT=10, COMMENT='ok'")
+		if !facts.Complete || facts.Unsupported != "" {
+			t.Fatalf("table option ALTER validity = %+v", facts)
+		}
+	})
+	t.Run("create table partition by keeps complete", func(t *testing.T) {
+		res, facts := analyzeValidityWithEngine(t, "postgresql",
+			"CREATE TABLE app.t_part (id BIGINT NOT NULL PRIMARY KEY, code VARCHAR(32) NOT NULL DEFAULT '') PARTITION BY RANGE (id)")
+		if !res.MetadataContextComplete || !facts.Complete || !facts.DefinitionsComplete {
+			t.Fatalf("PARTITION BY complete=%v/%v defComplete=%v res=%+v",
+				res.MetadataContextComplete, facts.Complete, facts.DefinitionsComplete, facts)
+		}
+	})
+	t.Run("pg standalone drop index carries schema token", func(t *testing.T) {
+		res, facts := analyzeValidityWithEngine(t, "postgresql", "DROP INDEX app.idx_orders_status")
+		if !facts.Complete || len(facts.Requirements) != 1 {
+			t.Fatalf("standalone DROP INDEX validity = %+v", facts)
+		}
+		reqObj := facts.Requirements[0].Object
+		if reqObj.Kind != ValidityObjectIndex || reqObj.SchemaToken == "" || reqObj.ParentToken != "" {
+			t.Fatalf("standalone DROP INDEX req object = %+v", reqObj)
+		}
+		foundIdxSchema := false
+		for _, obj := range res.Objects {
+			if obj.Kind == "index" && obj.SchemaToken != "" {
+				foundIdxSchema = true
+			}
+		}
+		if !foundIdxSchema {
+			t.Fatalf("standalone DROP INDEX objects = %+v, want index with SchemaToken", res.Objects)
+		}
+	})
 }
 
 func TestValidityEngineSpecificConditionalDDL(t *testing.T) {
@@ -730,5 +819,145 @@ func TestValidityFactsContainOnlyAnonymousIdentifiers(t *testing.T) {
 		if strings.Contains(string(raw), secret) {
 			t.Fatalf("validity facts leak %q: %s", secret, raw)
 		}
+	}
+}
+
+func TestValidityForeignKeyReferencesBindParentToReferencedTable(t *testing.T) {
+	mapper := privacy.NewRunMapper()
+	sql := "CREATE TABLE order_detail_archive (uid VARCHAR(64), acct_id INT, PRIMARY KEY (uid), FOREIGN KEY (acct_id) REFERENCES accounts(id))"
+	res := analyzeObjects(t, sql, mapper)
+	accountsTok, err := mapper.Token(privacy.KindTable, "accounts")
+	if err != nil {
+		t.Fatalf("mapper token accounts: %v", err)
+	}
+	idTok, err := mapper.Token(privacy.KindColumn, "id")
+	if err != nil {
+		t.Fatalf("mapper token id: %v", err)
+	}
+	found := false
+	for _, req := range res.Validity.Requirements {
+		if req.Object.Kind == ValidityObjectColumn && req.Object.Token == idTok {
+			if req.Object.ParentToken != accountsTok {
+				t.Fatalf("referenced column id ParentToken = %q, want %q (accounts)", req.Object.ParentToken, accountsTok)
+			}
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("expected ValidityRequirement for referenced column id (%s), got %+v", idTok, res.Validity.Requirements)
+	}
+}
+
+func TestCommentOnParsingAndValidity(t *testing.T) {
+	e := testEngine(t)
+	pgProfile := Profile{Engine: "postgresql", Mode: "postgresql"}
+
+	t.Run("table_and_column_comments_complete", func(t *testing.T) {
+		mapper := privacy.NewRunMapper()
+		sqls := []struct {
+			sql      string
+			wantCols int
+		}{
+			{"COMMENT ON TABLE demo.t_pg IS 'orders table'", 0},
+			{"COMMENT ON TABLE t_pg IS NULL", 0},
+			{"COMMENT ON COLUMN t_pg.id IS 'primary key'", 1},
+			{"COMMENT ON COLUMN demo.t_pg.name IS 'display name'", 1},
+		}
+		for _, tc := range sqls {
+			res, err := e.Analyze(pgProfile, []byte(tc.sql), mapper)
+			if err != nil {
+				t.Fatalf("Analyze(%q): %v", tc.sql, err)
+			}
+			if res.Quality != QualityExact {
+				t.Fatalf("Analyze(%q) quality = %q, want %q", tc.sql, res.Quality, QualityExact)
+			}
+			if res.StatementKind != "comment" {
+				t.Fatalf("Analyze(%q) kind = %q, want comment", tc.sql, res.StatementKind)
+			}
+			if !res.MetadataContextComplete {
+				t.Fatalf("Analyze(%q) MetadataContextComplete = false, want true", tc.sql)
+			}
+			if !res.Validity.Complete || res.Validity.Operation != ValidityOperationComment {
+				t.Fatalf("Analyze(%q) validity = %+v", tc.sql, res.Validity)
+			}
+			if len(res.Validity.Effects) != 0 {
+				t.Fatalf("Analyze(%q) expected zero effects, got %+v", tc.sql, res.Validity.Effects)
+			}
+			tableReqs, colReqs := 0, 0
+			for _, req := range res.Validity.Requirements {
+				if req.State != ValidityRequirementPresent {
+					t.Fatalf("Analyze(%q) unexpected requirement state %+v", tc.sql, req)
+				}
+				switch req.Object.Kind {
+				case ValidityObjectTable:
+					tableReqs++
+				case ValidityObjectColumn:
+					colReqs++
+					if req.Object.ParentToken == "" {
+						t.Fatalf("Analyze(%q) column requirement missing ParentToken: %+v", tc.sql, req)
+					}
+				}
+			}
+			if tableReqs != 1 || colReqs != tc.wantCols {
+				t.Fatalf("Analyze(%q) reqs table=%d col=%d, want 1/%d", tc.sql, tableReqs, colReqs, tc.wantCols)
+			}
+		}
+	})
+
+	t.Run("unsupported_comment_on_fails_closed", func(t *testing.T) {
+		res, err := e.Analyze(pgProfile, []byte("COMMENT ON FUNCTION demo.fn() IS 'nope'"), privacy.NewRunMapper())
+		if err != nil {
+			t.Fatalf("Analyze unexpected err: %v", err)
+		}
+		if res.Quality == QualityExact || res.Validity.Complete {
+			t.Fatalf("unsupported COMMENT ON FUNCTION must fail closed, got quality=%q validity=%+v", res.Quality, res.Validity)
+		}
+	})
+}
+
+func TestValidityPostgresOnConflictExcludedPseudoTable(t *testing.T) {
+	e := testEngine(t)
+	pgProfile := Profile{Engine: "postgresql", Mode: "postgresql"}
+	for _, tc := range []struct {
+		name string
+		sql  string
+	}{
+		{
+			name: "uppercase_EXCLUDED",
+			sql:  "INSERT INTO demo.items (id, label) VALUES (105, 'upsert_ok') ON CONFLICT (id) DO UPDATE SET label = EXCLUDED.label;",
+		},
+		{
+			name: "lowercase_excluded",
+			sql:  "INSERT INTO demo.items (id, label) VALUES (105, 'upsert_ok') ON CONFLICT (id) DO UPDATE SET label = excluded.label;",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mapper := privacy.NewRunMapper()
+			res, err := e.Analyze(pgProfile, []byte(tc.sql), mapper)
+			if err != nil {
+				t.Fatalf("Analyze(%q): %v", tc.sql, err)
+			}
+			if res.Quality != QualityExact || !res.Validity.Complete {
+				t.Fatalf("unexpected quality/validity: quality=%q validity=%+v", res.Quality, res.Validity)
+			}
+			for _, obj := range res.Objects {
+				_, orig, _ := mapper.Original(obj.Token)
+				if strings.EqualFold(orig, "excluded") && obj.Kind != string(privacy.KindAlias) {
+					t.Fatalf("EXCLUDED pseudo-table must resolve as alias, got obj=%+v orig=%q", obj, orig)
+				}
+			}
+			for _, req := range res.Validity.Requirements {
+				_, orig, _ := mapper.Original(req.Object.Token)
+				if req.Object.Kind == ValidityObjectTable && strings.EqualFold(orig, "excluded") {
+					t.Fatalf("EXCLUDED pseudo-table leaked into table requirement: req=%+v", req)
+				}
+				if req.Object.Kind == ValidityObjectColumn {
+					_, parentOrig, _ := mapper.Original(req.Object.ParentToken)
+					if parentOrig != "items" {
+						t.Fatalf("column %q parent = %q, want items", orig, parentOrig)
+					}
+				}
+			}
+		})
 	}
 }

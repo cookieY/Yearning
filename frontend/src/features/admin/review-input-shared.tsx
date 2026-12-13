@@ -98,6 +98,7 @@ export function ReviewInputDialogFrame({
   editorDisabled,
   editorHeaderAction,
   editorMode = "skill",
+  knowledgeTextError = null,
   submitDisabled = false,
   errorKey,
   errorRequestId,
@@ -116,6 +117,7 @@ export function ReviewInputDialogFrame({
   editorDisabled?: boolean;
   editorHeaderAction?: ReactNode;
   editorMode?: "skill" | "knowledge";
+  knowledgeTextError?: string | null;
   submitDisabled?: boolean;
   errorKey: string | null;
   errorRequestId: string | null;
@@ -158,6 +160,7 @@ export function ReviewInputDialogFrame({
             disabled={editorDisabled}
             headerAction={editorHeaderAction}
             mode={editorMode}
+            knowledgeTextError={knowledgeTextError}
           />
           {errorKey !== null ? (
             <Alert variant="destructive" data-testid="review-input-error">

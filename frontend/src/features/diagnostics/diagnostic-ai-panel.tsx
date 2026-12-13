@@ -31,6 +31,7 @@ import {
   CodeBlockCopyButton,
 } from "@/shared/components/ui/code-block";
 import { Input } from "@/shared/components/ui/input";
+import { FieldError, RequiredLabel } from "@/shared/components/form-field";
 import { Label } from "@/shared/components/ui/label";
 import { PendingButton } from "@/shared/components/pending-button";
 import { ScrollArea } from "@/shared/components/ui/scroll-area";
@@ -92,6 +93,8 @@ export function DiagnosticAiPanel({
     () => `SQL Optimization: ${readableStatementTitle}`,
   );
   const [orderRemark, setOrderRemark] = useState<string>("");
+  const [attemptedPrecheck, setAttemptedPrecheck] = useState(false);
+  const [attemptedSubmit, setAttemptedSubmit] = useState(false);
   const [submissionError, setSubmissionError] = useState<string | null>(null);
 
   const handleRunAiDiagnosis = async () => {
@@ -114,7 +117,18 @@ export function DiagnosticAiPanel({
     }
   };
 
+  const flowError =
+    (attemptedPrecheck || attemptedSubmit) && !effectiveFlowId
+      ? t("validation.selectRequired", { field: t("diagnostics.ai.selectFlowLabel") })
+      : null;
+  const titleError =
+    attemptedSubmit && !orderTitle.trim()
+      ? t("validation.required", { field: t("diagnostics.ai.orderTitleLabel") })
+      : null;
+
   const handlePrecheck = async (report: DiagnosticAiReport) => {
+    setAttemptedPrecheck(true);
+    if (!effectiveFlowId || !effectiveCandidateSql.trim()) return;
     setSubmissionError(null);
     try {
       const res = await precheckDraft.mutateAsync({
@@ -138,6 +152,8 @@ export function DiagnosticAiPanel({
   };
 
   const handleSubmitOrder = async (report: DiagnosticAiReport) => {
+    setAttemptedSubmit(true);
+    if (!effectiveFlowId || !orderTitle.trim() || !report.ephemeral_run_id) return;
     setSubmissionError(null);
     try {
       const res = await submitOrder.mutateAsync({
@@ -146,7 +162,7 @@ export function DiagnosticAiPanel({
         reportId: report.report_id,
         body: {
           flow_id: effectiveFlowId,
-          ephemeral_run_id: report.ephemeral_run_id ?? "",
+          ephemeral_run_id: report.ephemeral_run_id,
           title: orderTitle.trim(),
           remark: orderRemark.trim() || null,
         },
@@ -339,9 +355,9 @@ export function DiagnosticAiPanel({
 
                 <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
                   <div className="flex flex-col gap-1">
-                    <Label htmlFor="diag-order-flow-select">
+                    <RequiredLabel htmlFor="diag-order-flow-select" required>
                       {t("diagnostics.ai.selectFlowLabel")}
-                    </Label>
+                    </RequiredLabel>
                     <Select
                       items={eligibleFlowSelectItems}
                       value={effectiveFlowId}
@@ -351,6 +367,7 @@ export function DiagnosticAiPanel({
                     >
                       <SelectTrigger
                         id="diag-order-flow-select"
+                        aria-invalid={flowError !== null}
                         data-testid="diag-order-flow-select"
                       >
                         <SelectValue
@@ -368,20 +385,24 @@ export function DiagnosticAiPanel({
                         ))}
                       </SelectContent>
                     </Select>
+                    <FieldError message={flowError} testId="diag-order-flow-error" />
                   </div>
 
                   <div className="flex flex-col gap-1">
-                    <Label htmlFor="diag-order-title-input">
+                    <RequiredLabel htmlFor="diag-order-title-input" required>
                       {t("diagnostics.ai.orderTitleLabel")}
-                    </Label>
+                    </RequiredLabel>
                     <Input
                       id="diag-order-title-input"
                       value={orderTitle}
                       onChange={(e) => {
                         setOrderTitle(e.target.value);
                       }}
+                      required
+                      aria-invalid={titleError !== null}
                       data-testid="diag-order-title-input"
                     />
+                    <FieldError message={titleError} testId="diag-order-title-error" />
                   </div>
                 </div>
 
@@ -457,10 +478,8 @@ export function DiagnosticAiPanel({
                     <PendingButton
                       pending={submitOrder.isPending}
                       disabled={
-                        !effectiveFlowId ||
                         activeReport.submission_state !== "prechecked" ||
-                        !activeReport.ephemeral_run_id ||
-                        !orderTitle.trim()
+                        !activeReport.ephemeral_run_id
                       }
                       onClick={() => void handleSubmitOrder(activeReport)}
                       data-testid="diag-submit-order-btn"

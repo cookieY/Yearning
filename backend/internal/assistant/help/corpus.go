@@ -332,9 +332,14 @@ func localizedArticleTitle(art Article) string {
 	return art.Title
 }
 
-// ResolveCitations filters and maps model-returned cited_article_ids into authorized CitationView items.
-func ResolveCitations(actor domain.Actor, citedIDs []string, fallbackQuestion string) []domain.CitationView {
-	return ResolveCitationsWithLocale(actor, citedIDs, fallbackQuestion, "zh-CN")
+func articleCitation(art Article) domain.CitationView {
+	rp := art.RoutePath
+	return domain.CitationView{
+		CitationID: art.ID,
+		Title:      localizedArticleTitle(art),
+		SourceRef:  art.SourceRef,
+		RoutePath:  &rp,
+	}
 }
 
 // ResolveCitationsWithLocale filters and maps model-returned cited_article_ids into authorized CitationView items for the active locale.
@@ -350,20 +355,19 @@ func ResolveCitationsWithLocale(actor domain.Actor, citedIDs []string, fallbackQ
 		id = strings.TrimSpace(id)
 		if art, ok := byID[id]; ok && !seen[id] {
 			seen[id] = true
-			rp := art.RoutePath
-			out = append(out, domain.CitationView{
-				CitationID: art.ID,
-				Title:      localizedArticleTitle(art),
-				SourceRef:  art.SourceRef,
-				RoutePath:  &rp,
-			})
+			out = append(out, articleCitation(art))
 		}
 	}
 	if len(out) > 0 {
 		return out
 	}
-	_, fallback := AnswerPlatformHelpWithLocale(actor, fallbackQuestion, outputLocale)
-	return fallback
+	for _, art := range RetrieveRelevantArticles(actor, fallbackQuestion, "", 3) {
+		if !art.PrimaryMatch {
+			continue
+		}
+		out = append(out, articleCitation(art))
+	}
+	return out
 }
 
 // BuildScopeGateSystemPrompt constructs the English system prompt for the Database AI Assistant.
@@ -498,28 +502,6 @@ Return ONLY a valid JSON object (do not wrap in Markdown code fences and do not 
 }`, outputLanguageInstruction, actorRoleContext, hasMetadata, catalogIndex.String(), detailedSection.String(), string(capability))
 }
 
-// nonDatabaseOutOfScopeSignals simulates the system prompt scope gate in offline unit tests where no external LLM provider is configured.
-var nonDatabaseOutOfScopeSignals = []string{
-	"weather", "stock price", "recipe", "horoscope", "write a poem", "poem",
-}
-
-// IsOutOfScope evaluates whether a prompt is outside the database domain for the offline deterministic test stub.
-func IsOutOfScope(prompt string, requestedCapability string) bool {
-	if requestedCapability == string(domain.CapabilityOutOfScope) {
-		return true
-	}
-	low := strings.ToLower(strings.TrimSpace(prompt))
-	if low == "" {
-		return false
-	}
-	for _, kw := range nonDatabaseOutOfScopeSignals {
-		if strings.Contains(low, kw) {
-			return true
-		}
-	}
-	return false
-}
-
 // ClassifyCapability determines the initial capability context from the user's explicit hint and whether input SQL is present.
 func ClassifyCapability(prompt string, hint string, hasInputSQL bool) domain.Capability {
 	if hint == string(domain.CapabilityOutOfScope) {
@@ -547,90 +529,4 @@ func ClassifyCapability(prompt string, hint string, hasInputSQL bool) domain.Cap
 		return domain.CapabilitySQLGenerate
 	}
 	return domain.CapabilityPlatformHelp
-}
-
-// AnswerPlatformHelp retrieves curated v4.0.0 platform help entries filtered by actor role and builds a structured fallback reply with citations.
-func AnswerPlatformHelp(actor domain.Actor, question string) (string, []domain.CitationView) {
-	return AnswerPlatformHelpWithLocale(actor, question, "en-US")
-}
-
-// AnswerPlatformHelpWithLocale retrieves curated v4.0.0 platform help entries filtered by actor role and builds a structured fallback reply in the requested locale.
-func AnswerPlatformHelpWithLocale(actor domain.Actor, question string, outputLocale string) (string, []domain.CitationView) {
-	low := strings.ToLower(strings.TrimSpace(question))
-
-	type scored struct {
-		idx   int
-		art   Article
-		score int
-	}
-	var matches []scored
-	var adminRestrictedHit bool
-
-	for idx, art := range curatedArticles {
-		score := scoreArticleRelevance(art, low)
-		if score > 0 {
-			if art.AdminOnly && !actor.IsBuiltinAdmin {
-				adminRestrictedHit = true
-				continue
-			}
-			matches = append(matches, scored{idx: idx, art: art, score: score})
-		}
-	}
-
-	sort.SliceStable(matches, func(i, j int) bool {
-		if matches[i].score != matches[j].score {
-			return matches[i].score > matches[j].score
-		}
-		return matches[i].idx < matches[j].idx
-	})
-
-	// Fall back to the top 3 general core guides (query, change orders, precheck) when no keyword is matched.
-	if len(matches) == 0 {
-		for idx, art := range curatedArticles {
-			if art.AdminOnly && !actor.IsBuiltinAdmin {
-				continue
-			}
-			matches = append(matches, scored{idx: idx, art: art, score: 1})
-			if len(matches) >= 3 {
-				break
-			}
-		}
-	}
-
-	var b strings.Builder
-	var citations []domain.CitationView
-
-	if adminRestrictedHit && !actor.IsBuiltinAdmin {
-		b.WriteString("Note: Part of your inquiry involves platform administrator (`builtin_admin`) configuration (such as Datasource Management, SQL Performance Diagnostics, Review Rules, Notifications, Flows, or AI Budget settings). Your current account is a standard user; please contact a platform administrator for assistance.\n\n")
-	}
-
-	b.WriteString("Here are the matching YearningX v4.0.0 operational guides:\n")
-	for idx, m := range matches {
-		if idx >= 3 {
-			break
-		}
-		art := m.art
-		locTitle := localizedArticleTitle(art)
-		b.WriteString("\n### ")
-		b.WriteString(locTitle)
-		b.WriteString("\n")
-		b.WriteString(art.SummaryEN)
-		b.WriteString("\n")
-		for stepIdx, step := range art.StepsEN {
-			fmt.Fprintf(&b, "- **Step %d**: %s\n", stepIdx+1, step)
-		}
-		b.WriteString("- **Route Entry**: `")
-		b.WriteString(art.RoutePath)
-		b.WriteString("`\n")
-
-		rp := art.RoutePath
-		citations = append(citations, domain.CitationView{
-			CitationID: art.ID,
-			Title:      locTitle,
-			SourceRef:  art.SourceRef,
-			RoutePath:  &rp,
-		})
-	}
-
-	return strings.TrimSpace(b.String()), citations
 }

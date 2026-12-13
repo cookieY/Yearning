@@ -30,6 +30,19 @@ export function allowedHeadsEqual(
   return a.length === b.length && a.every((head, idx) => head === b[idx]);
 }
 
+export function isAllAllowedHeads(
+  heads: readonly AiProviderConfigurationAllowedHeadsItem[],
+): boolean {
+  return heads.length === AI_PROVIDER_TASK_HEADS.length;
+}
+
+export function formAllowedHeadsFromApi(
+  heads: readonly AiProviderConfigurationAllowedHeadsItem[] | undefined,
+): AiProviderConfigurationAllowedHeadsItem[] {
+  const normalized = normalizeAllowedHeads(heads);
+  return normalized.length === 0 ? [...AI_PROVIDER_TASK_HEADS] : normalized;
+}
+
 export interface ProviderFormState {
   name: string;
   providerKind: string;
@@ -58,49 +71,21 @@ export interface ProviderFormState {
   };
 }
 
-const PROFILE_DEFAULT_PARAMS: Record<"default" | "san", { maxTokens: string; contextWindow: string }> = {
-  default: { maxTokens: "4096", contextWindow: "128000" },
-  san: { maxTokens: "4096", contextWindow: "8192" },
-};
+export const DEFAULT_GENERATION_PARAMS = {
+  maxTokens: "8192",
+  contextWindow: "32768",
+  temperature: "0",
+} as const;
 
 export function applyProfileTransition(
   prev: ProviderFormState,
   nextModelName: string,
   nextProfileSetting: PromptProfileSetting,
-  isCreate: boolean,
 ): ProviderFormState {
-  const prevProfile = resolvePromptProfile(prev.modelName, prev.systemPromptProfile).profile;
-  const nextProfile = resolvePromptProfile(nextModelName, nextProfileSetting).profile;
-  if (prevProfile === nextProfile) {
-    return { ...prev, modelName: nextModelName, systemPromptProfile: nextProfileSetting };
-  }
-  const prevDefaults = PROFILE_DEFAULT_PARAMS[prevProfile];
-  const nextDefaults = PROFILE_DEFAULT_PARAMS[nextProfile];
-  const fallback = isCreate
-    ? PROFILE_DEFAULT_PARAMS.default
-    : { maxTokens: prev.initialParams.maxTokens, contextWindow: prev.initialParams.contextWindow };
-
-  const resolveField = (currentValue: string, prevDefault: string, nextDefault: string, revertValue: string): string => {
-    if (nextProfile === "san") {
-      return currentValue === "" || currentValue === prevDefault ? nextDefault : currentValue;
-    }
-    if (currentValue === prevDefault || (isCreate && currentValue === "")) {
-      return revertValue;
-    }
-    return currentValue;
-  };
-
   return {
     ...prev,
     modelName: nextModelName,
     systemPromptProfile: nextProfileSetting,
-    maxTokens: resolveField(prev.maxTokens, prevDefaults.maxTokens, nextDefaults.maxTokens, fallback.maxTokens),
-    contextWindow: resolveField(
-      prev.contextWindow,
-      prevDefaults.contextWindow,
-      nextDefaults.contextWindow,
-      fallback.contextWindow,
-    ),
   };
 }
 
@@ -115,17 +100,17 @@ export function emptyProviderForm(): ProviderFormState {
     apiKey: "",
     systemPromptProfile: "",
     reasoningEffort: "",
-    maxTokens: PROFILE_DEFAULT_PARAMS.default.maxTokens,
-    contextWindow: PROFILE_DEFAULT_PARAMS.default.contextWindow,
-    temperature: "",
-    allowedHeads: [],
+    maxTokens: DEFAULT_GENERATION_PARAMS.maxTokens,
+    contextWindow: DEFAULT_GENERATION_PARAMS.contextWindow,
+    temperature: DEFAULT_GENERATION_PARAMS.temperature,
+    allowedHeads: [...AI_PROVIDER_TASK_HEADS],
     initialParams: {
       systemPromptProfile: "",
       reasoningEffort: "",
-      maxTokens: PROFILE_DEFAULT_PARAMS.default.maxTokens,
-      contextWindow: PROFILE_DEFAULT_PARAMS.default.contextWindow,
-      temperature: "",
-      allowedHeads: [],
+      maxTokens: DEFAULT_GENERATION_PARAMS.maxTokens,
+      contextWindow: DEFAULT_GENERATION_PARAMS.contextWindow,
+      temperature: DEFAULT_GENERATION_PARAMS.temperature,
+      allowedHeads: [...AI_PROVIDER_TASK_HEADS],
     },
   };
 }
@@ -143,6 +128,7 @@ export function configurationWrite(form: ProviderFormState, isCreate: boolean): 
   const effectiveReasoningEffort = effectiveProfile === "san" ? "" : form.reasoningEffort;
   const allowedHeads = normalizeAllowedHeads(form.allowedHeads);
   const initialAllowedHeads = normalizeAllowedHeads(initial.allowedHeads);
+  const isRestricted = allowedHeads.length > 0 && !isAllAllowedHeads(allowedHeads);
   const hasCreateValues =
     isCreate &&
     (form.systemPromptProfile !== "" ||
@@ -150,7 +136,7 @@ export function configurationWrite(form: ProviderFormState, isCreate: boolean): 
       form.maxTokens !== "" ||
       form.contextWindow !== "" ||
       form.temperature !== "" ||
-      allowedHeads.length > 0);
+      isRestricted);
   const touched =
     hasCreateValues ||
     form.systemPromptProfile !== initial.systemPromptProfile ||
@@ -175,7 +161,7 @@ export function configurationWrite(form: ProviderFormState, isCreate: boolean): 
     const parsed = Number(form.temperature);
     if (Number.isFinite(parsed) && form.temperature.trim() !== "") configuration.temperature = parsed;
   }
-  if (allowedHeads.length > 0) {
+  if (isRestricted) {
     configuration.allowed_heads = allowedHeads;
   }
   return configuration;
@@ -192,6 +178,7 @@ export function paramFieldErrors(form: ProviderFormState): {
   maxTokens: string | null;
   contextWindow: string | null;
   temperature: string | null;
+  allowedHeads: string | null;
 } {
   const parsedMax = form.maxTokens.trim() === "" ? null : Number(form.maxTokens);
   const parsedContext = form.contextWindow.trim() === "" ? null : Number(form.contextWindow);
@@ -209,11 +196,25 @@ export function paramFieldErrors(form: ProviderFormState): {
       parsedTemp === null || (Number.isFinite(parsedTemp) && parsedTemp >= 0 && parsedTemp <= 2)
         ? null
         : "admin.providers.gen.temperatureInvalid",
+    allowedHeads:
+      form.allowedHeads.length === 0 ? "admin.providers.gen.allowedHeadsRequired" : null,
   };
 }
 
 export function providerFormForEdit(provider: AiProvider): ProviderFormState {
-  const initialAllowedHeads = normalizeAllowedHeads(provider.configuration?.allowed_heads);
+  const initialAllowedHeads = formAllowedHeadsFromApi(provider.configuration?.allowed_heads);
+  const initialMaxTokens =
+    provider.configuration?.max_tokens != null
+      ? String(provider.configuration.max_tokens)
+      : DEFAULT_GENERATION_PARAMS.maxTokens;
+  const initialContextWindow =
+    provider.configuration?.context_window != null
+      ? String(provider.configuration.context_window)
+      : DEFAULT_GENERATION_PARAMS.contextWindow;
+  const initialTemperature =
+    provider.configuration?.temperature != null
+      ? String(provider.configuration.temperature)
+      : DEFAULT_GENERATION_PARAMS.temperature;
   return {
     name: provider.name,
     providerKind: provider.provider_kind,
@@ -224,20 +225,20 @@ export function providerFormForEdit(provider: AiProvider): ProviderFormState {
     // Never prefilled: an empty key field on edit means "keep the stored
     // key" (gate: Secrets are never prefilled).
     apiKey: "",
-    // S008 full parameter backfill: stored values take precedence, unconfigured = provider default / auto-detect (empty string).
+    // S008 full parameter backfill: stored values take precedence, unconfigured fields prefill unified defaults (8192 / 32768 / 0).
     systemPromptProfile: provider.configuration?.system_prompt_profile ?? "",
     reasoningEffort: provider.configuration?.reasoning_effort ?? "",
-    maxTokens: provider.configuration?.max_tokens != null ? String(provider.configuration.max_tokens) : "",
-    contextWindow: provider.configuration?.context_window != null ? String(provider.configuration.context_window) : "",
-    temperature: provider.configuration?.temperature != null ? String(provider.configuration.temperature) : "",
+    maxTokens: initialMaxTokens,
+    contextWindow: initialContextWindow,
+    temperature: initialTemperature,
     allowedHeads: initialAllowedHeads,
     initialParams: {
       systemPromptProfile: provider.configuration?.system_prompt_profile ?? "",
       reasoningEffort: provider.configuration?.reasoning_effort ?? "",
-      maxTokens: provider.configuration?.max_tokens != null ? String(provider.configuration.max_tokens) : "",
-      contextWindow: provider.configuration?.context_window != null ? String(provider.configuration.context_window) : "",
-      temperature: provider.configuration?.temperature != null ? String(provider.configuration.temperature) : "",
-      allowedHeads: initialAllowedHeads,
+      maxTokens: initialMaxTokens,
+      contextWindow: initialContextWindow,
+      temperature: initialTemperature,
+      allowedHeads: [...initialAllowedHeads],
     },
   };
 }

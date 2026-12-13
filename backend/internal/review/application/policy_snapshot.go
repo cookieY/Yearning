@@ -41,14 +41,15 @@ type FrozenReviewRuleSet struct {
 
 // FrozenPromptTool contains the exact enabled tool definition used by the Run.
 type FrozenPromptTool struct {
-	ID         string               `json:"id"`
-	Name       string               `json:"name"`
-	Engine     string               `json:"engine"`
-	Parameters map[string]any       `json:"parameters"`
-	Definition PromptToolDefinition `json:"definition"`
-	ConfigHash string               `json:"config_hash"`
-	FindingKey string               `json:"finding_key"`
-	Version    int64                `json:"version"`
+	ID         string                          `json:"id"`
+	Name       string                          `json:"name"`
+	Engine     string                          `json:"engine"`
+	Parameters map[string]any                  `json:"parameters"`
+	Definition PromptToolDefinition            `json:"definition"`
+	ConfigHash string                          `json:"config_hash"`
+	FindingKey string                          `json:"finding_key"`
+	Version    int64                           `json:"version"`
+	I18n       map[string]PromptToolLocaleCopy `json:"i18n,omitempty"`
 }
 
 // FrozenKnowledgeEntry contains an enabled knowledge candidate. Workers filter
@@ -119,6 +120,7 @@ func canonicalReviewPolicy(policy FrozenReviewPolicy) (FrozenReviewPolicy, error
 			return FrozenReviewPolicy{}, err
 		}
 		out.PromptTools[i].Parameters = deepCopyMap(out.PromptTools[i].Parameters)
+		out.PromptTools[i].I18n = clonePromptToolI18n(out.PromptTools[i].I18n)
 	}
 	sort.Slice(out.PromptTools, func(i, j int) bool {
 		return out.PromptTools[i].ID < out.PromptTools[j].ID
@@ -343,10 +345,11 @@ func loadFrozenPolicyRows(
 				ConfigHash string
 				FindingKey string
 				Version    int64
+				I18n       []byte
 			}
 			if err := db.WithContext(ctx).Raw(`
 				select t.id::text as id, t.name, coalesce(t.engine, 'all') as engine,
-				       t.parameters, t.definition, t.config_hash, t.finding_key, t.version
+				       t.parameters, t.definition, t.config_hash, t.finding_key, t.version, t.i18n
 				from rule_set_prompt_tools rt
 				join prompt_tools t on t.id = rt.prompt_tool_id
 				where rt.rule_set_id = ? and t.state = 'enabled'
@@ -369,7 +372,7 @@ func loadFrozenPolicyRows(
 					ID: raw.ID, Name: raw.Name, Engine: raw.Engine,
 					Parameters: normalizeParams(params), Definition: def,
 					ConfigHash: raw.ConfigHash, FindingKey: raw.FindingKey,
-					Version: raw.Version,
+					Version: raw.Version, I18n: parsePromptToolI18n(raw.I18n),
 				})
 			}
 		}

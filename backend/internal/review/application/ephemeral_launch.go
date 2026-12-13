@@ -155,8 +155,14 @@ func (st *EphemeralStore) enforceTerminalCapLocked(now time.Time) {
 	if len(term) <= capLimit {
 		return
 	}
-	// Evict oldest non-ready terminal runs first, then oldest ready terminal runs.
+	// Evict stale terminal runs (past the polling grace window) before freshly finished runs;
+	// within each bucket, evict non-ready before ready, then oldest finishedAt first.
 	sort.Slice(term, func(i, j int) bool {
+		iFresh := now.Sub(term[i].finishedAt) < ephemeralTerminalPollGrace
+		jFresh := now.Sub(term[j].finishedAt) < ephemeralTerminalPollGrace
+		if iFresh != jFresh {
+			return !iFresh
+		}
 		if term[i].ready != term[j].ready {
 			return !term[i].ready
 		}

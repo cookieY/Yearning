@@ -145,8 +145,25 @@ describe("settings bridge (§18.47)", () => {
     const saved = await putSettings("query", { approval_enabled: false }, "1");
     expect(saved.body.err_code).toBe(0);
 
-    // Approval off: the same attempt creates the session directly (Q002).
+    // Approval off: /users/me exposes query_approval_enabled=false, direct session succeeds (Q002),
+    // and access requests are rejected with 1010 query_approval_disabled.
     window.localStorage.setItem("yearning-mock-auth", "default");
+    const meOff = await call<{ query_approval_enabled?: boolean }>("/users/me", {
+      headers: { cookie: "yearning_session=mock-session-token" },
+    });
+    expect(meOff.body.err_code).toBe(0);
+    expect(meOff.body.data.query_approval_enabled).toBe(false);
+
+    const rejectedReq = await fetch("https://yearning.test/api/v4/query-access-requests", post({
+      flow_id: QUERY_FIXTURE_FLOW_ID,
+      datasource_ids: [QUERY_FIXTURE_DS_MYSQL_ID],
+      requested_until: "2026-12-31T23:59:00Z",
+      reason: "should fail when disabled",
+    }));
+    const rejectedPayload = (await rejectedReq.json()) as { err_code: number; meta?: { detail?: string } };
+    expect(rejectedPayload.err_code).toBe(1010);
+    expect(rejectedPayload.meta?.detail).toBe("query_approval_disabled");
+
     const direct = await call<{ id: string }>("/query-sessions", post(sessionBody));
     expect(direct.body.err_code).toBe(0);
     expect(direct.body.data.id).not.toBe("");

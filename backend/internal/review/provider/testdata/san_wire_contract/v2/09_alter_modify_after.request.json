@@ -7,8 +7,63 @@
       "group_id": "10000000-0000-4000-8000-000000000001",
       "representative_shape": "kind=ddl op=alter where=true",
       "representative_anonymized_sql": "ALTER TABLE shop.orders MODIFY COLUMN status VARCHAR(64) NOT NULL DEFAULT 'pending' AFTER customer_id",
-      "objects": [],
-      "metadata_context_complete": false,
+      "objects": [
+        {
+          "token": "shop",
+          "kind": "schema",
+          "relation": "reference",
+          "schema_token": "shop",
+          "statement_ordinal": 1,
+          "statement_ordinal_ranges": [
+            {
+              "start": 1,
+              "end": 1
+            }
+          ]
+        },
+        {
+          "token": "shop.orders",
+          "kind": "table",
+          "relation": "target",
+          "schema_token": "shop",
+          "statement_ordinal": 1,
+          "statement_ordinal_ranges": [
+            {
+              "start": 1,
+              "end": 1
+            }
+          ]
+        },
+        {
+          "token": "status",
+          "kind": "column",
+          "relation": "target",
+          "schema_token": "shop",
+          "parent_token": "shop.orders",
+          "statement_ordinal": 1,
+          "statement_ordinal_ranges": [
+            {
+              "start": 1,
+              "end": 1
+            }
+          ]
+        },
+        {
+          "token": "customer_id",
+          "kind": "column",
+          "relation": "reference",
+          "schema_token": "shop",
+          "parent_token": "shop.orders",
+          "statement_ordinal": 1,
+          "statement_ordinal_ranges": [
+            {
+              "start": 1,
+              "end": 1
+            }
+          ]
+        }
+      ],
+      "metadata_context_complete": true,
       "statement_count": 1,
       "statement_ordinal": 1,
       "statement_ordinal_ranges": [

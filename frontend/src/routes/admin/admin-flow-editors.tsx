@@ -14,6 +14,7 @@ import { Alert, AlertDescription } from "@/shared/components/ui/alert";
 import { Button } from "@/shared/components/ui/button";
 import { Checkbox } from "@/shared/components/ui/checkbox";
 import { Input } from "@/shared/components/ui/input";
+import { FieldError, RequiredLabel } from "@/shared/components/form-field";
 import { Label } from "@/shared/components/ui/label";
 import { ScrollArea } from "@/shared/components/ui/scroll-area";
 import { Textarea } from "@/shared/components/ui/textarea";
@@ -23,17 +24,19 @@ export function ApprovalStepsEditor({
   users,
   onChange,
   testIdPrefix,
+  error = null,
 }: {
   steps: { position: number; actorIds: string[] }[];
   users: User[];
   onChange: (steps: { position: number; actorIds: string[] }[]) => void;
   testIdPrefix: string;
+  error?: string | null;
 }) {
   const { t } = useTranslation();
   return (
     <div className="flex flex-col gap-2">
       <div className="flex items-center justify-between">
-        <Label>{t("adminFlows.approvalSteps")}</Label>
+        <RequiredLabel>{t("adminFlows.approvalSteps")}</RequiredLabel>
         {steps.length < 10 && (
           <Button
             size="sm"
@@ -114,6 +117,7 @@ export function ApprovalStepsEditor({
           />
         </div>
       ))}
+      <FieldError message={error} testId={`${testIdPrefix}-approval-error`} />
     </div>
   );
 }
@@ -191,18 +195,20 @@ export function ActorPicker({
   selected,
   onChange,
   testIdPrefix,
+  error = null,
 }: {
   label: string;
   users: User[];
   selected: string[];
   onChange: (ids: string[]) => void;
   testIdPrefix: string;
+  error?: string | null;
 }) {
   const { t } = useTranslation();
   return (
     <div className="flex flex-col gap-2">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <Label>{label}</Label>
+        <RequiredLabel>{label}</RequiredLabel>
         <label className="flex cursor-pointer items-center gap-1 text-xs text-muted-foreground">
           <Checkbox
             checked={selected.length > 0 && selected.length === users.length}
@@ -232,6 +238,7 @@ export function ActorPicker({
         }}
         testIdPrefix={testIdPrefix}
       />
+      <FieldError message={error} testId={`${testIdPrefix}-error`} />
     </div>
   );
 }

@@ -4,7 +4,7 @@ import { useNavigate, useParams } from "react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import { Ban, Copy, Database, Download, LogOut, Play, ShieldAlert, Table2 } from "lucide-react";
 import type { QueryGrant } from "@/api/generated/client/yearningV4HTTPAPI.schemas";
-import { useSession } from "@/features/auth/session-provider";
+import { SESSION_QUERY_KEY, useSession } from "@/features/auth/session-provider";
 import { describeQueryErrorText } from "@/features/query/query-error-text";
 import { pickWorkspaceActiveGrant, resolveStatementSchema } from "@/features/query/query-sql-utils";
 import {
@@ -28,7 +28,7 @@ import {
 } from "@/features/query/use-query-domain";
 import { useQueryExecutionTabs } from "@/features/query/use-query-execution-tabs";
 import { LazySqlEditorPanel } from "@/features/review/lazy-sql-editor-panel";
-import { describeError } from "@/shared/api/error-display";
+import { describeError, isBusinessErrorCode } from "@/shared/api/error-display";
 import { ContextMenu } from "@/shared/components/context-menu";
 import { PageHeader, PageLayout } from "@/shared/components/page-layout";
 import { PendingButton } from "@/shared/components/pending-button";
@@ -569,6 +569,9 @@ export default function QueryWorkspacePage() {
                 setRenewOpen(false);
               })
               .catch((error: unknown) => {
+                if (isBusinessErrorCode(error, "INVALID_STATE_TRANSITION")) {
+                  void queryClient.invalidateQueries({ queryKey: SESSION_QUERY_KEY });
+                }
                 const msg = describeQueryErrorText(describeError(error, "createQueryGrantRenewalRequest"));
                 setRenewError(msg);
                 toast.error(msg);

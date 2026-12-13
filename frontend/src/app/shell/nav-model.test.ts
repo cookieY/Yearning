@@ -13,7 +13,13 @@ describe("navigation IA baseline (spec §5.1)", () => {
     const adminItems = NAV_GROUPS.find((g) => g.labelKey === "nav.group.admin")?.items.map((i) => i.labelKey);
     expect(adminItems?.slice(0, 2)).toEqual(["nav.admin.diagnostics", "nav.admin.users"]);
     const reviewItems = NAV_GROUPS.find((g) => g.labelKey === "nav.group.reviewEngine")?.items.map((i) => i.labelKey);
-    expect(reviewItems?.slice(0, 2)).toEqual(["nav.reviewEngine.providers", "nav.reviewEngine.skills"]);
+    expect(reviewItems).toEqual([
+      "nav.reviewEngine.providers",
+      "nav.reviewEngine.aiBudget",
+      "nav.reviewEngine.skills",
+      "nav.reviewEngine.knowledge",
+      "nav.reviewEngine.ruleSets",
+    ]);
   });
 
   it("has no AI group and no chat route — v4 has no chat shell", () => {

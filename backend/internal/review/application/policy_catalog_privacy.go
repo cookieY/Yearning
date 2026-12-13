@@ -107,8 +107,24 @@ func exemptPolicyTextLexical(lexical []string, exempt map[string]struct{}) []str
 }
 
 func policyCatalogAuthorizedSchemas(binding *stageSchemaBinding) ([]string, error) {
-	if binding == nil || !binding.defensible {
+	if binding == nil {
 		return nil, ErrPolicyPrivacy
+	}
+	if !binding.defensible {
+		if len(binding.policySchemas) == 0 {
+			return nil, ErrPolicyPrivacy
+		}
+		out := make([]string, 0, len(binding.policySchemas))
+		for schema := range binding.policySchemas {
+			if schema != "" {
+				out = append(out, schema)
+			}
+		}
+		if len(out) == 0 {
+			return nil, ErrPolicyPrivacy
+		}
+		sort.Strings(out)
+		return out, nil
 	}
 	set := make(map[string]struct{}, len(binding.schemas))
 	for schema := range binding.schemas {

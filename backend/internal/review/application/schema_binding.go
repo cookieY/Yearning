@@ -67,6 +67,10 @@ type stageSchemaBinding struct {
 	postgres *frozenPostgresPathBinding
 	// unavailableReason records a privacy-safe machine code explaining why defensible=false.
 	unavailableReason string
+	// policySchemas holds verified non-blocking PostgreSQL schemas for PolicyCatalog
+	// checks when execution-validity binding is partial (e.g. CREATE VIEW) while
+	// search_path and callables remain safe.
+	policySchemas map[string]bool
 }
 
 type frozenFlowStageRow struct {
@@ -234,9 +238,26 @@ func resolvePostgresStageBinding(
 	}
 	binding, reason := openFrozenPostgresBindingFromContext(crypter, runID, row.Position, env)
 	if binding == nil || !binding.Complete || !binding.CallablesSafe {
-		return &stageSchemaBinding{
+		out := &stageSchemaBinding{
 			unavailableReason: reason,
 		}
+		if binding != nil && binding.CallablesSafe &&
+			binding.Path.Validate() == nil && !binding.Path.HasTemporarySchema() &&
+			!isBlockingPostgresContextStatus(reason) {
+			ps := make(map[string]bool, len(binding.Path.Explicit)+len(binding.ExplicitSchemas))
+			for _, schema := range binding.Path.Explicit {
+				ps[schema] = true
+			}
+			for _, schema := range binding.ExplicitSchemas {
+				if isValidPostgresExplicitSchema(schema) {
+					ps[schema] = true
+				}
+			}
+			if len(ps) > 0 {
+				out.policySchemas = ps
+			}
+		}
+		return out
 	}
 	pathSet := make(map[string]bool)
 	for _, schema := range binding.Path.Explicit {

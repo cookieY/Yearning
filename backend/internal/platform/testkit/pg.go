@@ -83,10 +83,15 @@ func AcquireNamedLock(t testing.TB, name string) {
 }
 
 // AcquireSharedLock acquires the canonical cross-package integration database flock
-// (`yearningx-itest-shared.lock`) so parallel package binaries cannot race on TRUNCATE.
+// (default `yearningx-itest-shared.lock`, overridable per worker via YEARNING_TEST_LOCK_NAME)
+// so parallel package binaries sharing a database do not race on TRUNCATE.
 func AcquireSharedLock(t testing.TB) {
 	t.Helper()
-	AcquireNamedLock(t, "shared")
+	name := os.Getenv("YEARNING_TEST_LOCK_NAME")
+	if name == "" {
+		name = "shared"
+	}
+	AcquireNamedLock(t, name)
 }
 
 // PGDSN resolves the metadata PostgreSQL libpq DSN via testenv.MetaDSN (failing closed

@@ -29,4 +29,26 @@ Yearning v4 ships as a single `yearning` binary with strict configuration preced
 | `YEARNING_LOGGING_LEVEL` / `FORMAT` | Structured logging level (`info`) and format (`json` / `console`) |
 | `YEARNING_OBSERVABILITY_SERVICE_NAME` / `DEPLOYMENT_ID` / `INSTANCE_ID` | Service telemetry identifiers |
 | `YEARNING_SCHEMA_MIGRATIONS_DIR` | Migration directory validated by `exact_schema_version` readiness probe |
+| `YEARNING_OUTBOUND_ALLOWED_HOSTS` | Comma-separated plain DNS hostnames (`outbound.allowed_hosts`) allowlisted for outbound SSRF relaxation; relaxes RFC 2544 `198.18.0.0/15` (including NAT64-wrapped) only while keeping cloud metadata, loopback, other reserved ranges, and SelfGuard unconditionally blocked |
+| `YEARNING_OUTBOUND_ALLOW_LOOPBACK_DATASOURCE` | Allow `datasource` and `osc` targets on loopback addresses (`outbound.allow_loopback_datasource`, default `false`) without relaxing AI, notification, OIDC, or LDAP egress |
+| `YEARNING_OUTBOUND_RELEASE_FEED_PROXY` | Dedicated `http://` or `https://` egress proxy URL used exclusively by `release_feed` (`outbound.release_feed_proxy`) |
 | `YEARNING_ALLOW_LOOPBACK_TARGETS` | Dev-only loopback target override (rejected at startup in `production`) |
+
+## Outbound SSRF Host Allowlist
+
+If internal AI gateways, OIDC/LDAP, or webhook endpoints sit behind an enterprise ZTNA/proxy hostname resolving to RFC 2544 `198.18.0.0/15`, allowlist the exact hostname via environment variable or `config.yaml`:
+
+```bash
+export YEARNING_OUTBOUND_ALLOWED_HOSTS="gateway.corp.example,llm-proxy.corp.example"
+```
+
+```yaml
+outbound:
+  allowed_hosts:
+    - gateway.corp.example
+    - llm-proxy.corp.example
+  allow_loopback_datasource: false
+  release_feed_proxy: ""
+```
+
+Security invariant: only plain DNS hostnames are accepted (IP literals, `*` wildcards, ports, and URLs are rejected by startup validation and runtime `addrguard`). Allowlisted hostnames only relax `198.18.0.0/15` (and NAT64-wrapped equivalent); cloud metadata (`169.254.0.0/16`, `100.100.100.200`, IMDSv6), loopback, other reserved ranges, and SelfGuard remain unconditionally denied.

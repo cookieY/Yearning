@@ -56,6 +56,11 @@ const mysqlTableExistenceFactsSQL = `SELECT
 const mysqlTableRowEstimateSQL = `SELECT table_rows FROM information_schema.tables
  WHERE table_schema = ? AND table_name = ? AND table_type = 'BASE TABLE'`
 
+const mysqlListConstraintsSQL = `SELECT constraint_name, constraint_type
+ FROM information_schema.table_constraints
+ WHERE table_schema = ? AND table_name = ?
+ ORDER BY constraint_name`
+
 const mysqlIdentitySQL = `SELECT version(), ifnull(@@server_uuid, ''), @@lower_case_table_names`
 
 const mysqlIdentityFallbackSQL = `SELECT version(), @@lower_case_table_names`
@@ -153,6 +158,20 @@ func isMySQLUnknownSystemVariable(err error) bool {
 		return true
 	}
 	return strings.Contains(strings.ToLower(err.Error()), "unknown system variable")
+}
+
+// isMySQLUnknownTable reports whether err indicates an absent table/system view (MySQL 1109 ER_UNKNOWN_TABLE
+// or 1146 ER_NO_SUCH_TABLE), such as information_schema.check_constraints on MySQL < 8.0.16 or PolarDB 5.7.
+func isMySQLUnknownTable(err error) bool {
+	if err == nil {
+		return false
+	}
+	var merr *mysql.MySQLError
+	if errors.As(err, &merr) && (merr.Number == 1109 || merr.Number == 1146) {
+		return true
+	}
+	lower := strings.ToLower(err.Error())
+	return strings.Contains(lower, "unknown table") || strings.Contains(lower, "doesn't exist")
 }
 
 // parseMySQLExplain parses EXPLAIN output across MySQL-compatible targets:

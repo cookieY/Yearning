@@ -16,9 +16,12 @@ import (
 	"encoding/json"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
 	"go.uber.org/zap"
 	"go.uber.org/zap/zapcore"
 	"go.uber.org/zap/zaptest/observer"
@@ -159,7 +162,7 @@ func observedLogger() (*zap.Logger, *observer.ObservedLogs) {
 
 func truncateAll(t *testing.T, db *gorm.DB) {
 	t.Helper()
-	for _, table := range []string{
+	optionalTables := []string{
 		"ai_assistant_sql_drafts", "ai_assistant_context_summaries",
 		"ai_assistant_messages", "ai_assistant_sessions",
 		"sql_diagnostics_finding_evidences", "sql_diagnostics_findings",
@@ -168,8 +171,13 @@ func truncateAll(t *testing.T, db *gorm.DB) {
 		"diagnostics_instance_leases", "notification_rules",
 		"in_app_notifications", "order_rollback_evidences",
 		"ai_call_usage", "ai_provider_rate_windows", "ai_provider_rate_policies",
-	} {
-		_ = db.Exec("truncate table " + table + " cascade").Error
+	}
+	var existingOptional []string
+	if err := db.Raw("SELECT tablename FROM pg_tables WHERE schemaname = 'public' AND tablename IN ?", optionalTables).
+		Scan(&existingOptional).Error; err == nil && len(existingOptional) > 0 {
+		if err := db.Exec("truncate table " + strings.Join(existingOptional, ", ") + " cascade").Error; err != nil {
+			t.Fatalf("truncate optional tables: %v", err)
+		}
 	}
 	tables := []string{
 		"audit_events", "domain_events", "outbox_events", "async_tasks",
@@ -191,11 +199,64 @@ func truncateAll(t *testing.T, db *gorm.DB) {
 		"announcement_revisions", "announcement_publication",
 		"notification_channels", "notification_deliveries",
 	}
-	for _, table := range tables {
-		if err := db.Exec("truncate table " + table + " cascade").Error; err != nil {
-			t.Fatalf("truncate %s: %v", table, err)
-		}
+	if err := db.Exec("truncate table " + strings.Join(tables, ", ") + " cascade").Error; err != nil {
+		t.Fatalf("truncate tables: %v", err)
 	}
+}
+
+var testPasswordHashCache sync.Map
+
+func cachedTestPasswordHash(t *testing.T, password string) string {
+	t.Helper()
+	if v, ok := testPasswordHashCache.Load(password); ok {
+		return v.(string)
+	}
+	h, err := identity.HashPassword(password)
+	if err != nil {
+		t.Fatalf("hash test password: %v", err)
+	}
+	actual, _ := testPasswordHashCache.LoadOrStore(password, h)
+	return actual.(string)
+}
+
+func seedTestUserWithSession(
+	t *testing.T,
+	db *gorm.DB,
+	sessions *identity.SessionStore,
+	client *testClient,
+	username, displayName, role, password string,
+	isBuiltinAdmin bool,
+) string {
+	t.Helper()
+	hash := cachedTestPasswordHash(t, password)
+	now := time.Now().UTC()
+	userID := uuid.NewString()
+	row := identity.UserModel{
+		ID:             userID,
+		Username:       username,
+		PasswordHash:   &hash,
+		DisplayName:    displayName,
+		IsBuiltinAdmin: isBuiltinAdmin,
+		Role:           role,
+		Version:        1,
+		CreatedAt:      now,
+		UpdatedAt:      now,
+	}
+	if err := db.Create(&row).Error; err != nil {
+		t.Fatalf("seed user %s: %v", username, err)
+	}
+	_, token, csrf, _, err := sessions.IssueSession(context.Background(), userID)
+	if err != nil {
+		t.Fatalf("issue session %s: %v", username, err)
+	}
+	if client != nil {
+		if client.cookies == nil {
+			client.cookies = map[string]string{}
+		}
+		client.cookies["yearning_session"] = token
+		client.cookies["yearning_csrf"] = csrf
+	}
+	return userID
 }
 
 func registerIntegrationDBCleanup(t *testing.T, db *gorm.DB) {

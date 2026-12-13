@@ -92,6 +92,32 @@ func TestValidateOutputKeywordNegatives(t *testing.T) {
 	}
 }
 
+func TestValidateOutputNormalizesUUIDCopyDrift(t *testing.T) {
+	want := "fb8e9e4a-1234-4abc-8def-111122223a75"
+
+	for _, drift := range []string{
+		"fb8e9e4a-1234-4abc-8def-111122223a76", // 1-char drift
+		"fb8e9e4a-1234-4abc-8def-111122223b76", // 2-char drift
+	} {
+		r := validResponse(drift)
+		if err := ValidateOutput(&r, want); err != nil {
+			t.Fatalf("expected 1-2 char UUID drift %q to normalize, got err: %v", drift, err)
+		}
+		if r.ReviewRunID != want {
+			t.Fatalf("normalized ReviewRunID = %q, want %q", r.ReviewRunID, want)
+		}
+	}
+
+	r3 := validResponse("fb8e9e4a-1234-4abc-8def-111122224b76") // 3-char drift
+	if err := ValidateOutput(&r3, want); err == nil {
+		t.Fatal("expected 3-char UUID drift to be rejected")
+	}
+	rNonUUID := validResponse("other-run")
+	if err := ValidateOutput(&rNonUUID, want); err == nil {
+		t.Fatal("expected non-UUID mismatch to be rejected")
+	}
+}
+
 // SQLFingerprintGroupModel corresponds to sql_fingerprint_groups (insert_only).
 func TestFakeAdapterRejectsUnknownFields(t *testing.T) {
 	adapter := NewLocalFakeAdapter(Endpoint{

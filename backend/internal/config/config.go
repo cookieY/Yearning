@@ -9,6 +9,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"net/url"
 	"os"
 	"strconv"
@@ -30,6 +31,16 @@ const (
 
 const EnvPrefix = "YEARNING"
 
+// DisableCSRFEnv is the development-only environment variable that disables CSRF validation for local testing.
+// Production config validation rejects a truthy value (fail-closed).
+const DisableCSRFEnv = "YEARNING_DISABLE_CSRF"
+
+// DisableCSRFEnabled reports whether the development-only CSRF bypass env var is truthy ("1" or "true").
+func DisableCSRFEnabled() bool {
+	v := strings.ToLower(strings.TrimSpace(os.Getenv(DisableCSRFEnv)))
+	return v == "1" || v == "true"
+}
+
 type Config struct {
 	Environment    string              `yaml:"environment"`
 	Server         ServerConfig        `yaml:"server"`
@@ -46,8 +57,9 @@ type Config struct {
 
 // OutboundConfig configures intranet-first SSRF and explicit egress proxy controls.
 type OutboundConfig struct {
-	AllowLoopbackDatasource bool   `yaml:"allow_loopback_datasource"`
-	ReleaseFeedProxy        string `yaml:"release_feed_proxy"`
+	AllowLoopbackDatasource bool     `yaml:"allow_loopback_datasource"`
+	AllowedHosts            []string `yaml:"allowed_hosts"`
+	ReleaseFeedProxy        string   `yaml:"release_feed_proxy"`
 }
 
 // RetentionConfig holds connection settings for retention cleanup (SEC-0040/NEW-QUERY-02).
@@ -298,6 +310,10 @@ func Validate(mode Mode, cfg Config) error {
 			add("environment production must not enable %s (addrguard loopback bypass is development-only)", addrguard.LoopbackBypassEnv)
 		}
 	}
+	// Development-only testing bypass: YEARNING_DISABLE_CSRF must be disabled in production (fail-closed).
+	if cfg.Environment == "production" && DisableCSRFEnabled() {
+		add("environment production must not enable %s (CSRF bypass is development-only)", DisableCSRFEnv)
+	}
 	if rawProxy := strings.TrimSpace(cfg.Outbound.ReleaseFeedProxy); rawProxy != "" {
 		u, perr := url.Parse(rawProxy)
 		scheme := ""
@@ -315,6 +331,19 @@ func Validate(mode Mode, cfg Config) error {
 			if verr := addrguard.ValidateHostFormFor(addrguard.PurposeReleaseFeed, u.Hostname()); verr != nil {
 				add("outbound.release_feed_proxy host forbidden: %v", verr)
 			}
+		}
+	}
+	for _, rawHost := range cfg.Outbound.AllowedHosts {
+		trimmed := strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(rawHost), "."))
+		hasCtrl := false
+		for _, r := range rawHost {
+			if r < 0x20 || r == 0x7f {
+				hasCtrl = true
+				break
+			}
+		}
+		if hasCtrl || trimmed == "" || strings.ContainsAny(trimmed, " \t\r\n*:/") || net.ParseIP(strings.Trim(trimmed, "[]")) != nil {
+			add("outbound.allowed_hosts entry %q must be a plain hostname (not an IP, URL, port, or wildcard)", rawHost)
 		}
 	}
 

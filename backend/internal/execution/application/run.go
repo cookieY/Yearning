@@ -9,12 +9,15 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"strings"
+
+	"go.uber.org/zap"
+
 	"github.com/cookieY/YearningX/backend/internal/crypto"
 	"github.com/cookieY/YearningX/backend/internal/database"
 	"github.com/cookieY/YearningX/backend/internal/execution/domain"
 	"github.com/cookieY/YearningX/backend/internal/execution/persistence"
 	"github.com/cookieY/YearningX/backend/internal/execution/rollback"
-	"strings"
 )
 
 // runDML E001: stage = single complete transaction; deterministic failure -> confirmed rollback -> failed;
@@ -172,6 +175,7 @@ func (r *Runner) runDML(ctx context.Context, in TaskInput, at *persistence.Execu
 				break
 			}
 			// Adapter error (non-statement outcome): treat as ambiguous.
+			s.logDMLAmbiguousError(in.AttemptID, in.OrderID, st.Ordinal, target.DS.Engine, rbCtx != nil && rbCtx.RollbackEnabled, eerr)
 			terminal, boundary = domain.AttemptResultUnknown, domain.BoundarySent
 			reasonCode, failureName = int(domain.CodeResultUnknown), "DML_EXECUTION_AMBIGUOUS"
 			break
@@ -299,6 +303,26 @@ func (r *Runner) runDML(ctx context.Context, in TaskInput, at *persistence.Execu
 		ReasonCode: reasonCode, FailureName: failureName,
 		Statements: facts, SkipSuffix: skipSuffix,
 	}, actor)
+}
+
+func (s *Services) logDMLAmbiguousError(attemptID, orderID string, ordinal int32, engine string, rollbackEnabled bool, err error) {
+	if s == nil || s.Logger == nil {
+		return
+	}
+	classified := database.ClassifyError(engine, err)
+	fields := []zap.Field{
+		zap.String("attempt_id", attemptID),
+		zap.String("order_id", orderID),
+		zap.Int64("statement_ordinal", int64(ordinal)),
+		zap.String("engine", engine),
+		zap.Bool("rollback_enabled", rollbackEnabled),
+		zap.String("error_class", string(classified.Class)),
+		zap.String("failure_name", classified.FailureName),
+	}
+	if code := database.SanitizedErrorCode(err); code != "" {
+		fields = append(fields, zap.String("engine_code", code))
+	}
+	s.Logger.Warn("dml_execution_ambiguous", fields...)
 }
 
 // runDDL E002: non-transactional serial execution; first error stops trailing statements (skipped)

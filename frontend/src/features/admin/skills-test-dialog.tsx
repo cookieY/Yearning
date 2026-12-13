@@ -25,6 +25,7 @@ import {
   DialogTitle,
 } from "@/shared/components/ui/dialog";
 import { Textarea } from "@/shared/components/ui/textarea";
+import { FieldError, RequiredLabel } from "@/shared/components/form-field";
 
 export function SkillTestDialog({
   name,
@@ -45,6 +46,7 @@ export function SkillTestDialog({
   const generateCases = useGeneratePromptToolTestCases();
   const runTest = useRunPromptToolTest();
   const [cases, setCases] = useState<PromptToolTestCase[]>([]);
+  const [caseErrors, setCaseErrors] = useState<Record<string, string>>({});
   const [testResult, setTestResult] = useState<RunPromptToolTestResponse | null>(null);
 
   const handleGenerate = () => {
@@ -59,6 +61,7 @@ export function SkillTestDialog({
       {
         onSuccess: (res) => {
           setCases(res.cases);
+          setCaseErrors({});
           setTestResult(null);
         },
         onError: (err) => {
@@ -70,6 +73,17 @@ export function SkillTestDialog({
   };
 
   const handleRunTest = () => {
+    const nextErrors: Record<string, string> = {};
+    for (const tc of cases) {
+      if (tc.sql.trim() === "") {
+        nextErrors[tc.id] = t("validation.required", { field: "SQL" });
+      }
+    }
+    if (Object.keys(nextErrors).length > 0) {
+      setCaseErrors(nextErrors);
+      return;
+    }
+    setCaseErrors({});
     runTest.mutate(
       {
         name: name.trim() || undefined,
@@ -178,18 +192,29 @@ export function SkillTestDialog({
                         </div>
                       ) : null}
                     </div>
+                    <RequiredLabel htmlFor={`skill-test-sql-${caseNumber}`} className="text-xs">
+                      SQL
+                    </RequiredLabel>
                     <Textarea
+                      id={`skill-test-sql-${caseNumber}`}
                       rows={2}
                       className="font-mono text-xs"
                       value={tc.sql}
                       onChange={(event) => {
                         const nextSql = event.target.value;
+                        setCaseErrors((prev) => {
+                          if (!(tc.id in prev)) return prev;
+                          return Object.fromEntries(Object.entries(prev).filter(([key]) => key !== tc.id));
+                        });
                         setCases((prev) =>
                           prev.map((item, idx) => (idx === index ? { ...item, sql: nextSql } : item)),
                         );
                       }}
+                      required
+                      aria-invalid={caseErrors[tc.id] !== undefined}
                       data-testid={`skill-test-sql-${caseNumber}`}
                     />
+                    <FieldError message={caseErrors[tc.id]} testId={`skill-test-sql-error-${caseNumber}`} />
                     <p className="text-muted-foreground text-xs">
                       <span className="font-medium">{t("admin.skills.testCaseRationale")}: </span>
                       {tc.rationale}

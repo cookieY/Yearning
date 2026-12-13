@@ -8,15 +8,13 @@ import (
 	"github.com/cookieY/YearningX/backend/internal/assistant/help"
 )
 
-func TestAnswerPlatformHelp_RoleFilteredAndNoInternalDocsLeaked(t *testing.T) {
+func TestResolveCitationsWithLocale_RoleFilteredAndNoInternalDocsLeaked(t *testing.T) {
 	normalUser := domain.Actor{UserID: "u-1", Username: "alice", IsBuiltinAdmin: false}
-	ans, citations := help.AnswerPlatformHelp(normalUser, "How do I submit a change order and pass AI review precheck?")
+	citations := help.ResolveCitationsWithLocale(normalUser, nil, "How do I submit a change order and pass AI review precheck?", "en-US")
 	if len(citations) == 0 {
 		t.Fatalf("expected non-empty citations")
 	}
-	if !strings.Contains(ans, "/orders/new") {
-		t.Fatalf("expected route /orders/new in answer, got: %s", ans)
-	}
+	foundOrdersNew := false
 	for _, c := range citations {
 		if strings.Contains(c.SourceRef, "AGENTS.md") || strings.Contains(c.SourceRef, "security-review") || strings.Contains(c.SourceRef, "docs/development") {
 			t.Fatalf("internal doc leaked in citation: %+v", c)
@@ -24,42 +22,51 @@ func TestAnswerPlatformHelp_RoleFilteredAndNoInternalDocsLeaked(t *testing.T) {
 		if c.RoutePath != nil && strings.HasPrefix(*c.RoutePath, "/admin") {
 			t.Fatalf("normal user should not receive /admin route citation: %+v", c)
 		}
+		if c.RoutePath != nil && *c.RoutePath == "/orders/new" {
+			foundOrdersNew = true
+		}
+	}
+	if !foundOrdersNew {
+		t.Fatalf("expected /orders/new citation, got: %+v", citations)
 	}
 
-	// When a non-admin user asks about admin-only topics, /admin entries are withheld and an admin contact notice is returned.
-	ansAdminTopic, citationsAdminTopic := help.AnswerPlatformHelp(normalUser, "How do I configure admin datasource governance and system settings?")
-	if !strings.Contains(ansAdminTopic, "builtin_admin") {
-		t.Fatalf("expected admin-only notice for normal user, got: %s", ansAdminTopic)
-	}
+	// Non-admin queries for admin-only topics must never yield /admin citations even as fallback.
+	citationsAdminTopic := help.ResolveCitationsWithLocale(normalUser, nil, "How do I configure admin datasource governance and system settings?", "en-US")
 	for _, c := range citationsAdminTopic {
 		if c.RoutePath != nil && strings.HasPrefix(*c.RoutePath, "/admin") {
 			t.Fatalf("normal user should not receive /admin citation: %+v", c)
 		}
 	}
 
-	// Built-in administrators can receive /admin/settings and /admin/diagnostics citations.
+	// Explicit cited admin article IDs must be filtered for normal users and allowed for builtin_admin.
 	adminUser := domain.Actor{UserID: "u-admin", Username: "admin", IsBuiltinAdmin: true}
-	_, adminCitations := help.AnswerPlatformHelp(adminUser, "How do I configure admin datasource governance and system settings?")
-	foundAdmin := false
+	adminCitations := help.ResolveCitationsWithLocale(adminUser, nil, "How do I configure admin datasource governance and system settings?", "en-US")
+	var adminSettingsID string
 	for _, c := range adminCitations {
 		if c.RoutePath != nil && *c.RoutePath == "/admin/settings" {
-			foundAdmin = true
+			adminSettingsID = c.CitationID
 		}
 	}
-	if !foundAdmin {
+	if adminSettingsID == "" {
 		t.Fatalf("expected builtin_admin to receive /admin/settings citation")
+	}
+	filteredForNormal := help.ResolveCitationsWithLocale(normalUser, []string{adminSettingsID}, "How do I configure admin datasource governance and system settings?", "en-US")
+	for _, c := range filteredForNormal {
+		if c.CitationID == adminSettingsID {
+			t.Fatalf("normal user received restricted admin citation %q", adminSettingsID)
+		}
 	}
 }
 
-func TestIsOutOfScope(t *testing.T) {
-	if !help.IsOutOfScope("What is the weather in Hangzhou today? Write a poem for me", "") {
-		t.Fatalf("expected weather/poem prompt to be out of scope")
+func TestClassifyCapability(t *testing.T) {
+	if got := help.ClassifyCapability("anything", string(domain.CapabilityOutOfScope), false); got != domain.CapabilityOutOfScope {
+		t.Fatalf("got %q, want out_of_scope", got)
 	}
-	if help.IsOutOfScope("Please insert a warehouse row into table C of database A and generate SQL", "sql_generate") {
-		t.Fatalf("expected SQL generation prompt to be in scope")
+	if got := help.ClassifyCapability("Please insert a warehouse row", "sql_generate", false); got != domain.CapabilitySQLGenerate {
+		t.Fatalf("got %q, want sql_generate", got)
 	}
-	if help.IsOutOfScope("Please analyze and optimize this slow query SELECT * FROM orders", "sql_optimize") {
-		t.Fatalf("expected SQL optimization prompt to be in scope")
+	if got := help.ClassifyCapability("Please analyze slow query SELECT * FROM orders", "sql_optimize", true); got != domain.CapabilitySQLOptimize {
+		t.Fatalf("got %q, want sql_optimize", got)
 	}
 }
 

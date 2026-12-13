@@ -215,6 +215,8 @@ export type CurrentUser = User & {
   auth_provider?: CurrentUserAuthProvider;
   /** Active platform display timezone configured under general settings (IANA timezone identifier, e.g. Asia/Shanghai or UTC). */
   system_timezone?: string;
+  /** Whether global query access approval is currently enabled (query.approval_enabled). Absent defaults to true for fail-closed compatibility. */
+  query_approval_enabled?: boolean;
 };
 
 export interface ChangeMyPasswordRequest {

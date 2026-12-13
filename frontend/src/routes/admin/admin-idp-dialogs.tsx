@@ -21,6 +21,7 @@ import {
   DialogTitle,
 } from "@/shared/components/ui/dialog";
 import { Input } from "@/shared/components/ui/input";
+import { FieldError, RequiredLabel } from "@/shared/components/form-field";
 import { Label } from "@/shared/components/ui/label";
 import { NumberInput } from "@/shared/components/ui/number-input";
 import { PasswordInput } from "@/shared/components/ui/password-input";
@@ -150,10 +151,53 @@ export function IdentityProviderFormDialog({
   const replaceProvider = useReplaceIdentityProvider();
   const [ldapDraft, setLdapDraft] = useState<LdapDraft>(() => initialLdapDraft(editing));
   const [oidcDraft, setOidcDraft] = useState<OidcDraft>(() => initialOidcDraft(editing));
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [errorText, setErrorText] = useState<string | null>(null);
+
+  const clearError = (key: string) => {
+    setFieldErrors((prev) => (key in prev ? Object.fromEntries(Object.entries(prev).filter(([k]) => k !== key)) : prev));
+  };
 
   const submit = async () => {
     setErrorText(null);
+    const errors: Record<string, string> = {};
+    const requireNonEmpty = (key: string, val: string, labelKey: string) => {
+      if (val.trim() === "") errors[key] = t("validation.required", { field: t(labelKey) });
+    };
+    if (kind === "ldap") {
+      requireNonEmpty("display_name", ldapDraft.display_name, "adminIdp.field.displayName");
+      requireNonEmpty("host", ldapDraft.host, "adminIdp.field.host");
+      if (!Number.isInteger(ldapDraft.port) || ldapDraft.port < 1 || ldapDraft.port > 65535) {
+        errors.port = t("validation.range", { field: t("adminIdp.field.port"), min: 1, max: 65535 });
+      }
+      requireNonEmpty("server_name", ldapDraft.server_name, "adminIdp.field.serverName");
+      requireNonEmpty("base_dn", ldapDraft.base_dn, "adminIdp.field.baseDn");
+      requireNonEmpty("user_filter", ldapDraft.user_filter, "adminIdp.field.userFilter");
+      requireNonEmpty("username_attribute", ldapDraft.username_attribute, "adminIdp.field.usernameAttribute");
+      requireNonEmpty("display_name_attribute", ldapDraft.display_name_attribute, "adminIdp.field.displayNameAttribute");
+      if (editing === null && ldapDraft.secret === "") {
+        errors.secret = t("validation.required", { field: t("adminIdp.field.secret") });
+      }
+    } else {
+      if (editing === null) {
+        requireNonEmpty("provider_key", oidcDraft.provider_key, "adminIdp.field.providerKey");
+      }
+      requireNonEmpty("display_name", oidcDraft.display_name, "adminIdp.field.displayName");
+      requireNonEmpty("issuer_url", oidcDraft.issuer_url, "adminIdp.field.issuerUrl");
+      requireNonEmpty("client_id", oidcDraft.client_id, "adminIdp.field.clientId");
+      if (oidcDraft.scopes.split(/\s+/).filter((s) => s !== "").length === 0) {
+        errors.scopes = t("validation.required", { field: t("adminIdp.field.scopes") });
+      }
+      requireNonEmpty("username_claim", oidcDraft.username_claim, "adminIdp.field.usernameClaim");
+      if (editing === null && oidcDraft.secret === "") {
+        errors.secret = t("validation.required", { field: t("adminIdp.field.secret") });
+      }
+    }
+    if (Object.keys(errors).length > 0) {
+      setFieldErrors(errors);
+      return;
+    }
+    setFieldErrors({});
     try {
       if (kind === "ldap") {
         const body = {
@@ -264,11 +308,12 @@ export function IdentityProviderFormDialog({
         <div className="flex flex-col gap-3">
           {kind === "ldap" ? (
             <>
-              <TextField label={t("adminIdp.field.displayName")} value={ldapDraft.display_name} onChange={(value) => { setLdapDraft({ ...ldapDraft, display_name: value }); }} testId="idp-ldap-display-name" />
-              <TextField label={t("adminIdp.field.host")} value={ldapDraft.host} onChange={(value) => { setLdapDraft({ ...ldapDraft, host: value }); }} testId="idp-ldap-host" />
+              <TextField label={t("adminIdp.field.displayName")} value={ldapDraft.display_name} required error={fieldErrors.display_name} onChange={(value) => { clearError("display_name"); setLdapDraft({ ...ldapDraft, display_name: value }); }} testId="idp-ldap-display-name" />
+              <TextField label={t("adminIdp.field.host")} value={ldapDraft.host} required error={fieldErrors.host} onChange={(value) => { clearError("host"); setLdapDraft({ ...ldapDraft, host: value }); }} testId="idp-ldap-host" />
               <div className="flex flex-col gap-2">
-                <Label htmlFor="idp-ldap-port">{t("adminIdp.field.port")}</Label>
-                <NumberInput id="idp-ldap-port" min={1} max={65535} value={ldapDraft.port} onChange={(event) => { setLdapDraft({ ...ldapDraft, port: Number(event.target.value) }); }} data-testid="idp-ldap-port" />
+                <RequiredLabel htmlFor="idp-ldap-port">{t("adminIdp.field.port")}</RequiredLabel>
+                <NumberInput id="idp-ldap-port" min={1} max={65535} value={ldapDraft.port} required aria-invalid={fieldErrors.port !== undefined} onChange={(event) => { clearError("port"); setLdapDraft({ ...ldapDraft, port: Number(event.target.value) }); }} data-testid="idp-ldap-port" />
+                <FieldError message={fieldErrors.port} testId="idp-ldap-port-error" />
               </div>
               <div className="flex flex-col gap-2">
                 <Label htmlFor="idp-ldap-transport">{t("adminIdp.field.transport")}</Label>
@@ -293,22 +338,22 @@ export function IdentityProviderFormDialog({
                 </Select>
                 <p className="text-muted-foreground text-xs">{t("adminIdp.field.transportHint")}</p>
               </div>
-              <TextField label={t("adminIdp.field.serverName")} value={ldapDraft.server_name} onChange={(value) => { setLdapDraft({ ...ldapDraft, server_name: value }); }} testId="idp-ldap-server-name" />
+              <TextField label={t("adminIdp.field.serverName")} value={ldapDraft.server_name} required error={fieldErrors.server_name} onChange={(value) => { clearError("server_name"); setLdapDraft({ ...ldapDraft, server_name: value }); }} testId="idp-ldap-server-name" />
               <TextField label={t("adminIdp.field.bindDn")} value={ldapDraft.bind_dn} onChange={(value) => { setLdapDraft({ ...ldapDraft, bind_dn: value }); }} testId="idp-ldap-bind-dn" />
-              <TextField label={t("adminIdp.field.baseDn")} value={ldapDraft.base_dn} onChange={(value) => { setLdapDraft({ ...ldapDraft, base_dn: value }); }} testId="idp-ldap-base-dn" />
-              <TextField label={t("adminIdp.field.userFilter")} value={ldapDraft.user_filter} onChange={(value) => { setLdapDraft({ ...ldapDraft, user_filter: value }); }} testId="idp-ldap-user-filter" />
-              <TextField label={t("adminIdp.field.usernameAttribute")} value={ldapDraft.username_attribute} onChange={(value) => { setLdapDraft({ ...ldapDraft, username_attribute: value }); }} testId="idp-ldap-username-attribute" />
-              <TextField label={t("adminIdp.field.displayNameAttribute")} value={ldapDraft.display_name_attribute} onChange={(value) => { setLdapDraft({ ...ldapDraft, display_name_attribute: value }); }} testId="idp-ldap-display-name-attribute" />
+              <TextField label={t("adminIdp.field.baseDn")} value={ldapDraft.base_dn} required error={fieldErrors.base_dn} onChange={(value) => { clearError("base_dn"); setLdapDraft({ ...ldapDraft, base_dn: value }); }} testId="idp-ldap-base-dn" />
+              <TextField label={t("adminIdp.field.userFilter")} value={ldapDraft.user_filter} required error={fieldErrors.user_filter} onChange={(value) => { clearError("user_filter"); setLdapDraft({ ...ldapDraft, user_filter: value }); }} testId="idp-ldap-user-filter" />
+              <TextField label={t("adminIdp.field.usernameAttribute")} value={ldapDraft.username_attribute} required error={fieldErrors.username_attribute} onChange={(value) => { clearError("username_attribute"); setLdapDraft({ ...ldapDraft, username_attribute: value }); }} testId="idp-ldap-username-attribute" />
+              <TextField label={t("adminIdp.field.displayNameAttribute")} value={ldapDraft.display_name_attribute} required error={fieldErrors.display_name_attribute} onChange={(value) => { clearError("display_name_attribute"); setLdapDraft({ ...ldapDraft, display_name_attribute: value }); }} testId="idp-ldap-display-name-attribute" />
               <TextField label={t("adminIdp.field.emailAttribute")} value={ldapDraft.email_attribute} onChange={(value) => { setLdapDraft({ ...ldapDraft, email_attribute: value }); }} testId="idp-ldap-email-attribute" />
             </>
           ) : (
             <>
-              <TextField label={t("adminIdp.field.providerKey")} value={oidcDraft.provider_key} onChange={(value) => { setOidcDraft({ ...oidcDraft, provider_key: value }); }} testId="idp-oidc-key" disabled={editing !== null} />
-              <TextField label={t("adminIdp.field.displayName")} value={oidcDraft.display_name} onChange={(value) => { setOidcDraft({ ...oidcDraft, display_name: value }); }} testId="idp-oidc-display-name" />
-              <TextField label={t("adminIdp.field.issuerUrl")} value={oidcDraft.issuer_url} onChange={(value) => { setOidcDraft({ ...oidcDraft, issuer_url: value }); }} testId="idp-oidc-issuer" />
-              <TextField label={t("adminIdp.field.clientId")} value={oidcDraft.client_id} onChange={(value) => { setOidcDraft({ ...oidcDraft, client_id: value }); }} testId="idp-oidc-client-id" />
-              <TextField label={t("adminIdp.field.scopes")} value={oidcDraft.scopes} onChange={(value) => { setOidcDraft({ ...oidcDraft, scopes: value }); }} testId="idp-oidc-scopes" />
-              <TextField label={t("adminIdp.field.usernameClaim")} value={oidcDraft.username_claim} onChange={(value) => { setOidcDraft({ ...oidcDraft, username_claim: value }); }} testId="idp-oidc-username-claim" />
+              <TextField label={t("adminIdp.field.providerKey")} value={oidcDraft.provider_key} required={editing === null} error={fieldErrors.provider_key} onChange={(value) => { clearError("provider_key"); setOidcDraft({ ...oidcDraft, provider_key: value }); }} testId="idp-oidc-key" disabled={editing !== null} />
+              <TextField label={t("adminIdp.field.displayName")} value={oidcDraft.display_name} required error={fieldErrors.display_name} onChange={(value) => { clearError("display_name"); setOidcDraft({ ...oidcDraft, display_name: value }); }} testId="idp-oidc-display-name" />
+              <TextField label={t("adminIdp.field.issuerUrl")} value={oidcDraft.issuer_url} required error={fieldErrors.issuer_url} onChange={(value) => { clearError("issuer_url"); setOidcDraft({ ...oidcDraft, issuer_url: value }); }} testId="idp-oidc-issuer" />
+              <TextField label={t("adminIdp.field.clientId")} value={oidcDraft.client_id} required error={fieldErrors.client_id} onChange={(value) => { clearError("client_id"); setOidcDraft({ ...oidcDraft, client_id: value }); }} testId="idp-oidc-client-id" />
+              <TextField label={t("adminIdp.field.scopes")} value={oidcDraft.scopes} required error={fieldErrors.scopes} onChange={(value) => { clearError("scopes"); setOidcDraft({ ...oidcDraft, scopes: value }); }} testId="idp-oidc-scopes" />
+              <TextField label={t("adminIdp.field.usernameClaim")} value={oidcDraft.username_claim} required error={fieldErrors.username_claim} onChange={(value) => { clearError("username_claim"); setOidcDraft({ ...oidcDraft, username_claim: value }); }} testId="idp-oidc-username-claim" />
               <TextField label={t("adminIdp.field.displayNameClaim")} value={oidcDraft.display_name_claim} onChange={(value) => { setOidcDraft({ ...oidcDraft, display_name_claim: value }); }} testId="idp-oidc-display-name-claim" />
               <TextField label={t("adminIdp.field.emailClaim")} value={oidcDraft.email_claim} onChange={(value) => { setOidcDraft({ ...oidcDraft, email_claim: value }); }} testId="idp-oidc-email-claim" />
               <p className="text-muted-foreground text-xs">{t("adminIdp.field.callbackNote")}</p>
@@ -334,14 +379,19 @@ export function IdentityProviderFormDialog({
           </div>
 
           <div className="flex flex-col gap-2">
-            <Label htmlFor="idp-secret">{t("adminIdp.field.secret")}</Label>
+            <RequiredLabel htmlFor="idp-secret" required={editing === null}>
+              {t("adminIdp.field.secret")}
+            </RequiredLabel>
             <PasswordInput
               id="idp-secret"
               value={kind === "ldap" ? ldapDraft.secret : oidcDraft.secret}
               onChange={(event) => {
+                clearError("secret");
                 if (kind === "ldap") setLdapDraft({ ...ldapDraft, secret: event.target.value });
                 else setOidcDraft({ ...oidcDraft, secret: event.target.value });
               }}
+              required={editing === null}
+              aria-invalid={fieldErrors.secret !== undefined}
               data-testid="idp-secret"
             />
             <p className="text-muted-foreground text-xs">
@@ -349,6 +399,7 @@ export function IdentityProviderFormDialog({
                 ? t("adminIdp.field.secretCreateHint")
                 : t("adminIdp.field.secretEditHint")}
             </p>
+            <FieldError message={fieldErrors.secret} testId="idp-secret-error" />
           </div>
 
           {errorText !== null && (
@@ -364,7 +415,6 @@ export function IdentityProviderFormDialog({
           </Button>
           <PendingButton
             pending={createProvider.isPending || replaceProvider.isPending}
-            disabled={editing === null && (kind === "ldap" ? ldapDraft.secret : oidcDraft.secret) === ""}
             onClick={() => void submit()}
             data-testid="idp-form-submit"
           >
@@ -382,17 +432,30 @@ function TextField({
   onChange,
   testId,
   disabled = false,
+  required = false,
+  error = null,
 }: {
   label: string;
   value: string;
   onChange: (value: string) => void;
   testId: string;
   disabled?: boolean;
+  required?: boolean;
+  error?: string | null;
 }) {
   return (
     <div className="flex flex-col gap-2">
-      <Label htmlFor={testId}>{label}</Label>
-      <Input id={testId} value={value} onChange={(event) => { onChange(event.target.value); }} data-testid={testId} disabled={disabled} />
+      <RequiredLabel htmlFor={testId} required={required}>{label}</RequiredLabel>
+      <Input
+        id={testId}
+        value={value}
+        onChange={(event) => { onChange(event.target.value); }}
+        data-testid={testId}
+        disabled={disabled}
+        required={required}
+        aria-invalid={error !== null}
+      />
+      <FieldError message={error} testId={`${testId}-error`} />
     </div>
   );
 }

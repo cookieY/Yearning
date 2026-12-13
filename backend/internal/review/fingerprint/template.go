@@ -415,13 +415,13 @@ func (c *objectCollector) addRole(role idRole, token string) error {
 			return err
 		}
 		object.ParentToken = parent
-		if object.SchemaToken == "" && role.parent.schema.name != "" {
-			schema, err := identityToken(c.mapper, role.parent.schema)
-			if err != nil {
-				return err
-			}
-			object.SchemaToken = schema
+	}
+	if object.SchemaToken == "" && role.parent.schema.name != "" {
+		schema, err := identityToken(c.mapper, role.parent.schema)
+		if err != nil {
+			return err
 		}
+		object.SchemaToken = schema
 	}
 	key := object.Token + "\x00" + object.Kind + "\x00" + string(object.Relation) +
 		"\x00" + object.SchemaToken + "\x00" + object.ParentToken

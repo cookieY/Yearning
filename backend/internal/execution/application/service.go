@@ -16,6 +16,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/google/uuid"
+	"go.uber.org/zap"
 
 	"github.com/cookieY/YearningX/backend/internal/authorization/auditlog"
 	"github.com/cookieY/YearningX/backend/internal/crypto"
@@ -64,6 +65,8 @@ type Services struct {
 	OscReplicaStatusProbe func(ctx context.Context, target *stageTarget) (*database.MySQLReplicaStatus, error)
 	// cancelDelayOverride injects the cancel watchdog delay for tests (0 = production 30s).
 	cancelDelayOverride time.Duration
+	// Logger records sanitized structured diagnostics without raw SQL or driver messages; nil disables logging.
+	Logger *zap.Logger
 	// instanceOwner identifies this process's execution worker (for lease ownership).
 	instance string
 }

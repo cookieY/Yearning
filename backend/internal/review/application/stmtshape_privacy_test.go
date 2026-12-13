@@ -248,3 +248,108 @@ func TestAlterTableRenameToKeepsAlterBranch(t *testing.T) {
 		})
 	}
 }
+
+func TestStmtShapeDialectAndBoundaryFixes(t *testing.T) {
+	t.Parallel()
+
+	t.Run("float double and postgres aliases", func(t *testing.T) {
+		for _, sql := range []string{
+			"CREATE TABLE t (id BIGINT PRIMARY KEY, price DOUBLE, tag CHAR(8));",
+			"CREATE TABLE t (id BIGINT PRIMARY KEY, price REAL, r2 DOUBLE PRECISION, f4 FLOAT4, f8 FLOAT8);",
+		} {
+			facts := extractStmtFacts([]byte(sql), "create", "ddl")
+			if facts.m["ddl_has_float_double"] != true {
+				t.Fatalf("expected ddl_has_float_double=true for %q, got %#v", sql, facts.m)
+			}
+		}
+	})
+
+	t.Run("postgres alter column type and position exclusions", func(t *testing.T) {
+		for _, sql := range []string{
+			"ALTER TABLE demo.items ALTER COLUMN label TYPE varchar(128);",
+			"ALTER TABLE demo.items ALTER label SET DATA TYPE text;",
+		} {
+			facts := extractStmtFacts([]byte(sql), "alter", "ddl")
+			if facts.m["ddl_alters_column_type"] != true {
+				t.Fatalf("expected ddl_alters_column_type=true for %q, got %#v", sql, facts.m)
+			}
+			if facts.m["ddl_changes_column_position"] != false {
+				t.Fatalf("expected ddl_changes_column_position=false for %q", sql)
+			}
+		}
+		for _, sql := range []string{
+			"ALTER TABLE demo.items ADD COLUMN first INT;",
+			"ALTER TABLE demo.items ADD COLUMN after INT;",
+			"ALTER TABLE demo.items RENAME COLUMN a TO first;",
+		} {
+			facts := extractStmtFacts([]byte(sql), "alter", "ddl")
+			if facts.m["ddl_changes_column_position"] != false {
+				t.Fatalf("false positive ddl_changes_column_position on %q: %#v", sql, facts.m)
+			}
+		}
+		mysqlPos := extractStmtFacts([]byte("ALTER TABLE accounts MODIFY COLUMN name VARCHAR(64) NOT NULL AFTER id;"), "alter", "ddl")
+		if mysqlPos.m["ddl_changes_column_position"] != true {
+			t.Fatalf("expected ddl_changes_column_position=true for MySQL AFTER, got %#v", mysqlPos.m)
+		}
+	})
+
+	t.Run("standalone create index and drop variants", func(t *testing.T) {
+		okIdx := extractStmtFacts([]byte("CREATE INDEX idx_items_label ON demo.items (label, id);"), "create", "ddl")
+		if okIdx.m["ddl_index_count"] != int64(1) || okIdx.m["ddl_index_unnamed_count"] != int64(0) ||
+			okIdx.m["ddl_index_prefix_conformant"] != true || okIdx.m["ddl_index_max_key_parts"] != int64(2) {
+			t.Fatalf("unexpected CREATE INDEX facts: %#v", okIdx.m)
+		}
+		unnamed := extractStmtFacts([]byte("CREATE INDEX ON demo.items (label);"), "create", "ddl")
+		if unnamed.m["ddl_index_unnamed_count"] != int64(1) {
+			t.Fatalf("expected unnamed CREATE INDEX, got %#v", unnamed.m)
+		}
+		badPrefix := extractStmtFacts([]byte("CREATE UNIQUE INDEX bad_uq ON demo.items USING btree (label);"), "create", "ddl")
+		if badPrefix.m["ddl_index_prefix_conformant"] != false || badPrefix.m["ddl_index_unnamed_count"] != int64(0) {
+			t.Fatalf("expected non-conformant index prefix, got %#v", badPrefix.m)
+		}
+		dropMatView := extractStmtFacts([]byte("DROP MATERIALIZED VIEW demo.mv_items;"), "drop", "ddl")
+		if dropMatView.m["ddl_drop_target"] != "view" {
+			t.Fatalf("expected drop_target=view, got %#v", dropMatView.m)
+		}
+		dropSeq := extractStmtFacts([]byte("DROP SEQUENCE demo.seq_id;"), "drop", "ddl")
+		if dropSeq.m["ddl_drop_target"] != "other" {
+			t.Fatalf("expected drop_target=other, got %#v", dropSeq.m)
+		}
+	})
+
+	t.Run("postgres inline serial pk and table option default exclusion", func(t *testing.T) {
+		pgFacts := extractStmtFacts([]byte("CREATE TABLE demo.t_pg (id BIGSERIAL PRIMARY KEY, name TEXT NOT NULL DEFAULT '', meta JSONB NOT NULL DEFAULT '{}');"), "create", "ddl")
+		if pgFacts.m["ddl_has_primary_key"] != true || pgFacts.m["ddl_pk_named_id"] != true || pgFacts.m["ddl_pk_is_integer"] != true {
+			t.Fatalf("expected PG inline BIGSERIAL PK recognition, got %#v", pgFacts.m)
+		}
+		if pgFacts.m["ddl_column_count"] != int64(3) || pgFacts.m["ddl_default_count"] != int64(2) {
+			t.Fatalf("expected 3 cols and 2 defaults, got %#v", pgFacts.m)
+		}
+		myFacts := extractStmtFacts([]byte("CREATE TABLE `t_orders` (id BIGINT AUTO_INCREMENT, code CHAR(4) NOT NULL DEFAULT '', PRIMARY KEY (id)) DEFAULT CHARSET=utf8mb4;"), "create", "ddl")
+		if myFacts.m["ddl_default_count"] != int64(1) {
+			t.Fatalf("table-level DEFAULT CHARSET must not inflate ddl_default_count: got %v", myFacts.m["ddl_default_count"])
+		}
+	})
+
+	t.Run("ast handles mysql unsigned comment bait, pg quoted keyword table, and pg unlogged table", func(t *testing.T) {
+		unsignedBaitSQL := "CREATE TABLE t_aisgn (id BIGINT NOT NULL AUTO_INCREMENT COMMENT 'pk', code VARCHAR(32) NOT NULL DEFAULT '' COMMENT 'code', PRIMARY KEY (id)) ENGINE=InnoDB AUTO_INCREMENT=1 DEFAULT CHARSET=utf8mb4 COMMENT='missing UNSIGNED test';"
+		fBait := extractStmtFacts([]byte(unsignedBaitSQL), "create", "ddl")
+		if fBait.m["ddl_has_auto_increment"] != true || fBait.m["ddl_autoincrement_unsigned"] != false {
+			t.Fatalf("COMMENT containing UNSIGNED must not mark column UNSIGNED: got %#v", fBait.m)
+		}
+
+		pgQuotedKeywordSQL := `CREATE TABLE demo."order" (id BIGSERIAL PRIMARY KEY, code VARCHAR(16) NOT NULL DEFAULT '');`
+		fQuoted := extractStmtFacts([]byte(pgQuotedKeywordSQL), "create", "ddl")
+		if fQuoted.m["ddl_table_name_length"] != int64(5) || fQuoted.m["ddl_table_identifier_not_keyword"] != false {
+			t.Fatalf("PG quoted keyword table must flag keyword=false len=5: got %#v", fQuoted.m)
+		}
+
+		pgUnloggedSQL := "CREATE UNLOGGED TABLE demo.t_unlog (id BIGSERIAL PRIMARY KEY, code VARCHAR(32) NOT NULL DEFAULT '');"
+		fUnlogged := extractStmtFacts([]byte(pgUnloggedSQL), "create", "ddl")
+		if fUnlogged.m["ddl_table_name_length"] != int64(7) || fUnlogged.m["ddl_pk_named_id"] != true ||
+			fUnlogged.m["ddl_column_count"] != int64(2) || fUnlogged.m["ddl_not_null_count"] != int64(1) ||
+			fUnlogged.m["ddl_default_count"] != int64(1) {
+			t.Fatalf("PG UNLOGGED TABLE stats mismatch: got %#v", fUnlogged.m)
+		}
+	})
+}

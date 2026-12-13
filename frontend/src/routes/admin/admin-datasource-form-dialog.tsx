@@ -32,6 +32,7 @@ import {
   DialogTitle,
 } from "@/shared/components/ui/dialog";
 import { Input } from "@/shared/components/ui/input";
+import { FieldError, RequiredLabel } from "@/shared/components/form-field";
 import { Label } from "@/shared/components/ui/label";
 import { NumberInput } from "@/shared/components/ui/number-input";
 import {
@@ -60,6 +61,7 @@ export function DatasourceFormDialog({
   const [errorKey, setErrorKey] = useState<string | null>(null);
   const [errorDetail, setErrorDetail] = useState<string | null>(null);
   const [errorRequestId, setErrorRequestId] = useState<string | null>(null);
+  const [attemptedSubmit, setAttemptedSubmit] = useState(false);
 
   const engineModes: string[] = [
     ...(ENGINE_OPTIONS.find((option) => option.value === form.engine)?.modes ?? ["mysql"]),
@@ -86,21 +88,21 @@ export function DatasourceFormDialog({
     const state = form.purposes[purpose];
     if (!state.included) return false;
     if (state.mode === "keep") return false;
-    if (state.mode === "reuse") return state.reuseSource === "" || state.username === "";
-    return state.username === "" || state.password === "";
+    if (state.mode === "reuse") return state.reuseSource === "" || state.username.trim() === "";
+    return state.username.trim() === "" || state.password === "";
   });
   // The port is minimum 1 / maximum 65535 (clearing it decodes to 0).
   const port = Number(form.port);
   const portInvalid = !Number.isInteger(port) || port < 1 || port > 65535;
   const basicsInvalid =
-    form.name === "" || form.host === "" || portInvalid;
+    form.name.trim() === "" || form.host.trim() === "" || portInvalid;
   const anyPurposeIncluded = CREDENTIAL_GROUPS.some((purpose) => form.purposes[purpose].included);
   const formValid =
     !tlsPairingBroken && !tlsEmpty && !purposeInvalid && !basicsInvalid && anyPurposeIncluded;
 
   const missingItems: string[] = [];
-  if (form.name === "") missingItems.push(t("admin.datasources.name"));
-  if (form.host === "") missingItems.push(t("admin.datasources.host"));
+  if (form.name.trim() === "") missingItems.push(t("admin.datasources.name"));
+  if (form.host.trim() === "") missingItems.push(t("admin.datasources.host"));
   if (portInvalid) missingItems.push(t("admin.datasources.port"));
   if (!anyPurposeIncluded) {
     missingItems.push(t("admin.datasources.missingPurpose"));
@@ -110,8 +112,8 @@ export function DatasourceFormDialog({
       if (!state.included || state.mode === "keep") continue;
       const invalid =
         state.mode === "reuse"
-          ? state.reuseSource === "" || state.username === ""
-          : state.username === "" || state.password === "";
+          ? state.reuseSource === "" || state.username.trim() === ""
+          : state.username.trim() === "" || state.password === "";
       if (invalid) {
         missingItems.push(
           t("admin.datasources.missingPurposeCredential", {
@@ -125,10 +127,27 @@ export function DatasourceFormDialog({
     missingItems.push(t("admin.datasources.missingTls"));
   }
 
+  const nameError =
+    attemptedSubmit && form.name.trim() === ""
+      ? t("validation.required", { field: t("admin.datasources.name") })
+      : null;
+  const hostError =
+    attemptedSubmit && form.host.trim() === ""
+      ? t("validation.required", { field: t("admin.datasources.host") })
+      : null;
+  const portError =
+    attemptedSubmit && portInvalid
+      ? t("validation.range", { field: t("admin.datasources.port"), min: 1, max: 65535 })
+      : null;
+
   const submit = () => {
     setErrorKey(null);
     setErrorDetail(null);
     setErrorRequestId(null);
+    if (!formValid) {
+      setAttemptedSubmit(true);
+      return;
+    }
     const credentials: CredentialWrite[] = [];
     const storedStatus = editing?.credential_status ?? null;
     const hasStoredReview = storedStatus?.review === true;
@@ -282,16 +301,16 @@ export function DatasourceFormDialog({
         <div className="flex flex-col gap-3">
           <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
             <div className="flex flex-col gap-1">
-              <Label htmlFor="ds-name">
-                {t("admin.datasources.name")}
-                <span className="text-destructive" aria-hidden>*</span>
-              </Label>
+              <RequiredLabel htmlFor="ds-name">{t("admin.datasources.name")}</RequiredLabel>
               <Input
                 id="ds-name"
                 value={form.name}
                 onChange={(event) => { setForm({ ...form, name: event.target.value }); }}
+                required
+                aria-invalid={nameError !== null}
                 data-testid="ds-name"
               />
+              <FieldError message={nameError} testId="ds-name-error" />
             </div>
             <div className="flex flex-col gap-1">
               <Label>{t("admin.datasources.engine")}</Label>
@@ -360,30 +379,30 @@ export function DatasourceFormDialog({
               </Select>
             </div>
             <div className="flex flex-col gap-1">
-              <Label htmlFor="ds-host">
-                {t("admin.datasources.host")}
-                <span className="text-destructive" aria-hidden>*</span>
-              </Label>
+              <RequiredLabel htmlFor="ds-host">{t("admin.datasources.host")}</RequiredLabel>
               <Input
                 id="ds-host"
                 value={form.host}
                 onChange={(event) => { setForm({ ...form, host: event.target.value }); }}
+                required
+                aria-invalid={hostError !== null}
                 data-testid="ds-host"
               />
+              <FieldError message={hostError} testId="ds-host-error" />
             </div>
             <div className="flex flex-col gap-1">
-              <Label htmlFor="ds-port">
-                {t("admin.datasources.port")}
-                <span className="text-destructive" aria-hidden>*</span>
-              </Label>
+              <RequiredLabel htmlFor="ds-port">{t("admin.datasources.port")}</RequiredLabel>
               <NumberInput
                 id="ds-port"
                 min={1}
                 max={65535}
                 value={form.port}
                 onChange={(event) => { setForm({ ...form, port: event.target.value }); }}
+                required
+                aria-invalid={portError !== null}
                 data-testid="ds-port"
               />
+              <FieldError message={portError} testId="ds-port-error" />
             </div>
             <div className="flex flex-col gap-1">
               <Label htmlFor="ds-database-name">{t("admin.datasources.databaseName")}</Label>
@@ -439,7 +458,7 @@ export function DatasourceFormDialog({
             <p className="text-muted-foreground text-xs">{t("admin.datasources.testPurposeHint")}</p>
           </div>
           <div className="flex flex-col gap-2">
-            <Label>{t("admin.datasources.credentialsTitle")}</Label>
+            <RequiredLabel>{t("admin.datasources.credentialsTitle")}</RequiredLabel>
             {/* §18.63: purpose row labels already include their Read-Only / Read-Write class (e.g. Review (Read-Only)),
                 so the section hint no longer interpolates the label. */}
             <p className="text-muted-foreground text-xs">
@@ -451,16 +470,21 @@ export function DatasourceFormDialog({
                 purpose={purpose}
                 state={form.purposes[purpose]}
                 storedStatus={editing !== null ? editing.credential_status : null}
+                attemptedSubmit={attemptedSubmit}
                 onChange={(next) => { setForm({ ...form, purposes: { ...form.purposes, [purpose]: next } }); }}
               />
             ))}
+            <FieldError
+              message={attemptedSubmit && !anyPurposeIncluded ? t("admin.datasources.missingPurpose") : null}
+              testId="ds-purposes-error"
+            />
           </div>
           <TLSMaterialSection
             state={form.tls}
             wasVerified={editing !== null && editing.tls_verified}
             onChange={(next) => { setForm({ ...form, tls: next }); }}
           />
-          {!formValid ? (
+          {attemptedSubmit && !formValid ? (
             <p className="text-destructive text-xs font-medium" data-testid="ds-form-invalid-hint">
               {missingItems.length > 0
                 ? t("admin.datasources.formMissingSummary", { items: missingItems.join(", ") })
@@ -486,7 +510,7 @@ export function DatasourceFormDialog({
             <Button variant="outline" onClick={onClose}>
               {t("common.cancel")}
             </Button>
-            <PendingButton pending={submitting} disabled={!formValid} onClick={submit} data-testid="ds-submit">
+            <PendingButton pending={submitting} onClick={submit} data-testid="ds-submit">
               {t("common.save")}
             </PendingButton>
           </div>

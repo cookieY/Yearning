@@ -178,7 +178,7 @@
         "ddl_collation": "utf8mb4_0900_ai_ci",
         "ddl_column_comment_count": 4,
         "ddl_column_count": 4,
-        "ddl_default_count": 3,
+        "ddl_default_count": 2,
         "ddl_has_auto_increment": true,
         "ddl_has_float_double": false,
         "ddl_has_foreign_key": false,

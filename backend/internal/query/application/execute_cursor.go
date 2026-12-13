@@ -529,7 +529,9 @@ func (s *Services) registryDrop(tokenHash string) {
 // dropLive closes both the cursor and its pool (used when the first page already exhausts the cursor).
 func (s *Services) dropLive(adapter database.Adapter, pool *database.PurposePool, cur *database.SelectCursor) {
 	if adapter != nil {
-		_ = adapter.CloseCursor(context.Background(), pool, cur)
+		closeCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		_ = adapter.CloseCursor(closeCtx, pool, cur)
+		cancel()
 	}
 	if pool != nil {
 		_ = pool.Close()
@@ -557,7 +559,9 @@ func (s *Services) terminateEntry(e *liveCursor) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if e.adapter != nil {
-		_ = e.adapter.CancelQuery(context.Background(), e.pool, e.cursor)
+		cancelCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		_ = e.adapter.CancelQuery(cancelCtx, e.pool, e.cursor)
+		cancel()
 	}
 	if e.pool != nil {
 		_ = e.pool.Close()

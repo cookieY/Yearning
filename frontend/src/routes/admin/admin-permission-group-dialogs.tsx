@@ -27,6 +27,7 @@ import {
 } from "@/shared/components/ui/dialog";
 import { DropdownMenuItem } from "@/shared/components/ui/dropdown-menu";
 import { Input } from "@/shared/components/ui/input";
+import { FieldError, RequiredLabel } from "@/shared/components/form-field";
 import { Label } from "@/shared/components/ui/label";
 import { ScrollArea } from "@/shared/components/ui/scroll-area";
 import { TableCell, TableRow } from "@/shared/components/ui/table";
@@ -161,6 +162,7 @@ export function GroupFormDialog({
           flowIds: [...editing.granted_flow_ids],
         },
   );
+  const [nameError, setNameError] = useState<string | null>(null);
   const [errorText, setErrorText] = useState<string | null>(null);
   const [memberSearch, setMemberSearch] = useState("");
   const [flowSearch, setFlowSearch] = useState("");
@@ -206,6 +208,11 @@ export function GroupFormDialog({
 
   const submit = async () => {
     setErrorText(null);
+    if (form.name.trim() === "") {
+      setNameError(t("validation.required", { field: t("adminGroups.column.name") }));
+      return;
+    }
+    setNameError(null);
     const body = {
       name: form.name,
       enabled: form.enabled,
@@ -239,14 +246,20 @@ export function GroupFormDialog({
         </DialogHeader>
         <div className="flex flex-col gap-4">
           <div className="flex flex-col gap-2">
-            <Label htmlFor="group-name">{t("adminGroups.column.name")}</Label>
+            <RequiredLabel htmlFor="group-name">{t("adminGroups.column.name")}</RequiredLabel>
             <Input
               id="group-name"
               value={form.name}
-              onChange={(event) => { setForm({ ...form, name: event.target.value }); }}
+              onChange={(event) => {
+                setNameError(null);
+                setForm({ ...form, name: event.target.value });
+              }}
               maxLength={128}
+              required
+              aria-invalid={nameError !== null}
               data-testid="group-name"
             />
+            <FieldError message={nameError} testId="group-name-error" />
           </div>
           <label className="flex cursor-pointer items-center gap-2 text-sm">
             <Checkbox
@@ -361,7 +374,6 @@ export function GroupFormDialog({
           </Button>
           <PendingButton
             pending={createGroup.isPending || replaceGroup.isPending}
-            disabled={form.name.trim() === ""}
             onClick={() => void submit()}
             data-testid="group-form-submit"
           >

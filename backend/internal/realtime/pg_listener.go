@@ -51,7 +51,7 @@ func StartPGListener(ctx context.Context, dsn string, hub *Hub, logger *zap.Logg
 
 		if _, err := conn.Exec(ctx, "LISTEN "+PGChannel); err != nil {
 			hub.SetPGListenerActive(false)
-			_ = conn.Close(context.Background())
+			closeConnBounded(conn)
 			logger.Warn("pg listener LISTEN failed; retrying",
 				zap.Error(err),
 				zap.Duration("backoff", backoff),
@@ -71,7 +71,7 @@ func StartPGListener(ctx context.Context, dsn string, hub *Hub, logger *zap.Logg
 			notif, werr := conn.WaitForNotification(ctx)
 			if werr != nil {
 				hub.SetPGListenerActive(false)
-				_ = conn.Close(context.Background())
+				closeConnBounded(conn)
 				if ctx.Err() != nil {
 					return
 				}
@@ -104,6 +104,15 @@ func NotifyPostgresTx(ctx context.Context, tx *gorm.DB, msg BroadcastMessage) er
 		return err
 	}
 	return tx.WithContext(ctx).Exec("SELECT pg_notify(?, ?)", PGChannel, string(payload)).Error
+}
+
+func closeConnBounded(conn *pgx.Conn) {
+	if conn == nil {
+		return
+	}
+	closeCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	_ = conn.Close(closeCtx)
 }
 
 func waitBackoff(ctx context.Context, d time.Duration) bool {

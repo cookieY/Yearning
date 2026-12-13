@@ -163,6 +163,18 @@ func (r *Registry) Names() []string {
 	return out
 }
 
+// ValidateArguments validates tool existence and argument names/requiredness without touching FactSource.
+func (r *Registry) ValidateArguments(name string, args map[string]any) error {
+	if r == nil {
+		return ErrUnknownTool
+	}
+	d, ok := r.descriptors[name]
+	if !ok || d.Kind != KindBuiltinDatabaseFact {
+		return ErrUnknownTool
+	}
+	return validateArguments(d, args)
+}
+
 // validateArguments strictly validates the argument name set (rejecting unknown, missing, or non-string arguments).
 func validateArguments(d Descriptor, args map[string]any) error {
 	allowed := map[string]bool{}

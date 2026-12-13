@@ -40,7 +40,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/shared/components/ui/dialog";
-import { Label } from "@/shared/components/ui/label";
+import { FieldError, RequiredLabel } from "@/shared/components/form-field";
 import { Separator } from "@/shared/components/ui/separator";
 import { cn } from "@/shared/lib/utils";
 import { Textarea } from "@/shared/components/ui/textarea";
@@ -90,6 +90,7 @@ export default function OrderDetailPage() {
   const [dialog, setDialog] = useState<"withdraw" | "void" | null>(null);
   const [reason, setReason] = useState("");
   const [dialogError, setDialogError] = useState<string | null>(null);
+  const [attemptedConfirm, setAttemptedConfirm] = useState(false);
   // The execution attempt this session knows about. The contract has no
   // list-attempts read — the id enters through the creation response and is
   // page-local state (FE-F8; events on the order subject keep it fresh).
@@ -103,9 +104,17 @@ export default function OrderDetailPage() {
     setDialog(null);
     setReason("");
     setDialogError(null);
+    setAttemptedConfirm(false);
   };
 
+  const reasonError =
+    attemptedConfirm && reason.trim() === ""
+      ? t("validation.required", { field: t("orders.detail.reasonLabel") })
+      : null;
+
   const confirmAction = (): void => {
+    setAttemptedConfirm(true);
+    if (reason.trim() === "") return;
     const mutation = dialog === "withdraw" ? withdrawMutation : voidMutation;
     mutation.mutate(reason, {
       onSuccess: () => {
@@ -386,15 +395,18 @@ export default function OrderDetailPage() {
             </Alert>
           )}
           <div className="flex flex-col gap-2">
-            <Label htmlFor="order-action-reason">{t("orders.detail.reasonLabel")}</Label>
+            <RequiredLabel htmlFor="order-action-reason" required>{t("orders.detail.reasonLabel")}</RequiredLabel>
             <Textarea
               id="order-action-reason"
               value={reason}
               onChange={(event) => { setReason(event.target.value); }}
               rows={3}
               maxLength={4096}
+              required
+              aria-invalid={reasonError !== null}
               data-testid="order-action-reason"
             />
+            <FieldError message={reasonError} testId="order-action-reason-error" />
           </div>
           {dialogError !== null && (
             <p role="alert" className="text-destructive text-sm" data-testid="order-action-error">
@@ -409,7 +421,6 @@ export default function OrderDetailPage() {
               variant={dialog === "void" ? "destructive" : "default"}
               onClick={confirmAction}
               pending={pending}
-              disabled={reason.trim() === ""}
               data-testid="order-action-confirm"
             >
               {dialog === "withdraw" ? t("orders.detail.withdraw") : t("orders.detail.void")}

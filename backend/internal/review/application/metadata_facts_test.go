@@ -435,6 +435,48 @@ func TestMetadataFactsCustomArrayStaysUnknownWithoutLeakingName(t *testing.T) {
 	}
 }
 
+func TestMetadataIndexFactsEmitNonNullEmptySlices(t *testing.T) {
+	adapter := &metadataFactsAdapter{
+		exists: true,
+		indexes: []database.MetadataIndex{
+			{
+				IndexName:       "PRIMARY",
+				NonUnique:       false,
+				Primary:         true,
+				ColumnNames:     []string{"id"},
+				IncludedColumns: nil,
+			},
+			{
+				IndexName:       "idx_empty",
+				NonUnique:       true,
+				ColumnNames:     nil,
+				IncludedColumns: nil,
+			},
+		},
+	}
+	src := newMetadataFactSource(adapter)
+	rawFact, err := src.IndexMetadata(context.Background(), "demo", "accounts")
+	if err != nil {
+		t.Fatalf("IndexMetadata: %v", err)
+	}
+	fact := factMap(t, rawFact)
+	indexes, ok := fact["indexes"].([]any)
+	if !ok || len(indexes) != 2 {
+		t.Fatalf("indexes = %#v", fact["indexes"])
+	}
+	first := indexes[0].(map[string]any)
+	if _, isSlice := first["included_columns"].([]any); !isSlice {
+		t.Fatalf("expected included_columns JSON array, got %#v", first["included_columns"])
+	}
+	second := indexes[1].(map[string]any)
+	if _, isSlice := second["columns"].([]any); !isSlice {
+		t.Fatalf("expected columns JSON array, got %#v", second["columns"])
+	}
+	if _, ok := validityIndexTokens(indexes); !ok {
+		t.Fatal("expected validityIndexTokens to accept round-tripped IndexMetadata")
+	}
+}
+
 func mustJSON(t *testing.T, value any) string {
 	t.Helper()
 	raw, err := json.Marshal(value)

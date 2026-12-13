@@ -191,3 +191,101 @@ func TestRequireBusinessOperationDefaultDenyAndCSRF(t *testing.T) {
 		}
 	})
 }
+
+func TestDevDisableCSRFMiddleware(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	sessions := newGuardTestSessionStore(t)
+	user := &session.Identity{UserID: "u1", Username: "alice"}
+
+	mount := func(id *session.Identity, disableCSRF bool) *gin.Engine {
+		r := gin.New()
+		mem := session.NewMemoryStore()
+		if id != nil {
+			mem.Put(&session.Session{
+				ID:        "sess-tok",
+				Identity:  id,
+				ExpiresAt: time.Now().Add(time.Hour),
+			})
+		}
+		r.Use(session.Middleware(mem, session.Options{
+			CookieName:       sessionCookieName,
+			AnonymousAllowed: true,
+		}))
+		r.Use(DevDisableCSRFMiddleware(disableCSRF))
+		r.POST("/login", RequireSameOrigin(), RequireOperation("login", sessions), func(c *gin.Context) {
+			c.Status(http.StatusOK)
+		})
+		r.POST("/op", RequireOperation("changeMyPassword", sessions), func(c *gin.Context) {
+			c.Status(http.StatusOK)
+		})
+		r.POST("/biz", RequireBusinessOperation("createChangeDraft", sessions), func(c *gin.Context) {
+			c.Status(http.StatusOK)
+		})
+		r.POST("/unreg", RequireBusinessOperation("unregisteredBusinessOp", sessions), func(c *gin.Context) {
+			c.Status(http.StatusOK)
+		})
+		return r
+	}
+
+	t.Run("enforces CSRF and same-origin when disabled is false", func(t *testing.T) {
+		r := mount(user, false)
+
+		loginReq := httptest.NewRequest(http.MethodPost, "/login", nil)
+		loginReq.Host = "localhost:18080"
+		loginReq.Header.Set("Origin", "http://other.example")
+		wLogin := httptest.NewRecorder()
+		r.ServeHTTP(wLogin, loginReq)
+		if wLogin.Code != http.StatusForbidden {
+			t.Fatalf("cross-origin login status = %d, want 403", wLogin.Code)
+		}
+
+		for _, path := range []string{"/op", "/biz"} {
+			req := httptest.NewRequest(http.MethodPost, path, nil)
+			req.AddCookie(&http.Cookie{Name: sessionCookieName, Value: "sess-tok"})
+			w := httptest.NewRecorder()
+			r.ServeHTTP(w, req)
+			if w.Code != http.StatusForbidden {
+				t.Fatalf("%s missing csrf status = %d, want 403", path, w.Code)
+			}
+		}
+	})
+
+	t.Run("bypasses CSRF and same-origin while keeping auth and authz when disabled is true", func(t *testing.T) {
+		r := mount(user, true)
+
+		loginReq := httptest.NewRequest(http.MethodPost, "/login", nil)
+		loginReq.Host = "localhost:18080"
+		loginReq.Header.Set("Origin", "http://other.example")
+		wLogin := httptest.NewRecorder()
+		r.ServeHTTP(wLogin, loginReq)
+		if wLogin.Code != http.StatusOK {
+			t.Fatalf("cross-origin login with bypass status = %d, want 200", wLogin.Code)
+		}
+
+		for _, path := range []string{"/op", "/biz"} {
+			req := httptest.NewRequest(http.MethodPost, path, nil)
+			req.AddCookie(&http.Cookie{Name: sessionCookieName, Value: "sess-tok"})
+			w := httptest.NewRecorder()
+			r.ServeHTTP(w, req)
+			if w.Code != http.StatusOK {
+				t.Fatalf("%s without csrf under bypass status = %d, want 200", path, w.Code)
+			}
+		}
+
+		unregReq := httptest.NewRequest(http.MethodPost, "/unreg", nil)
+		unregReq.AddCookie(&http.Cookie{Name: sessionCookieName, Value: "sess-tok"})
+		wUnreg := httptest.NewRecorder()
+		r.ServeHTTP(wUnreg, unregReq)
+		if wUnreg.Code != http.StatusForbidden {
+			t.Fatalf("unregistered op under bypass status = %d, want 403", wUnreg.Code)
+		}
+
+		anonRouter := mount(nil, true)
+		anonReq := httptest.NewRequest(http.MethodPost, "/op", nil)
+		wAnon := httptest.NewRecorder()
+		anonRouter.ServeHTTP(wAnon, anonReq)
+		if wAnon.Code != http.StatusUnauthorized {
+			t.Fatalf("unauthenticated op under bypass status = %d, want 401", wAnon.Code)
+		}
+	})
+}

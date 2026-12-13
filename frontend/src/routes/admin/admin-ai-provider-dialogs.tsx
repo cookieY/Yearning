@@ -38,6 +38,7 @@ import {
   DialogTitle,
 } from "@/shared/components/ui/dialog";
 import { Input } from "@/shared/components/ui/input";
+import { FieldError, RequiredLabel } from "@/shared/components/form-field";
 import { Label } from "@/shared/components/ui/label";
 import { NumberInput } from "@/shared/components/ui/number-input";
 import { PasswordInput } from "@/shared/components/ui/password-input";
@@ -68,6 +69,14 @@ export function ProviderFormDialog({
   const [errorKey, setErrorKey] = useState<string | null>(null);
   const [errorRequestId, setErrorRequestId] = useState<string | null>(null);
   const [errorDetail, setErrorDetail] = useState<string | null>(null);
+  const [activeTab, setActiveTab] = useState("connection");
+  const [connErrors, setConnErrors] = useState<{
+    name: string | null;
+    baseUrl: string | null;
+    apiKey: string | null;
+    modelName: string | null;
+    selectionPriority: string | null;
+  }>({ name: null, baseUrl: null, apiKey: null, modelName: null, selectionPriority: null });
   // S008 per-field parameter errors (target specific fields when pre-submit validation fails, without sending a request).
   const [paramErrors, setParamErrors] = useState<ProviderParamErrorState>({
     systemPromptProfile: null,
@@ -83,18 +92,57 @@ export function ProviderFormDialog({
     setErrorKey(null);
     setErrorRequestId(null);
     setErrorDetail(null);
+    const trimmedPriority = form.selectionPriority.trim();
+    const parsedPriority = trimmedPriority === "" ? Number.NaN : Number(trimmedPriority);
+    const nextConnErrors = {
+      name:
+        form.name.trim() === ""
+          ? t("validation.required", { field: t("admin.providers.name") })
+          : null,
+      baseUrl:
+        form.baseUrl.trim() === ""
+          ? t("validation.required", { field: t("admin.providers.baseUrl") })
+          : null,
+      apiKey:
+        editing === null && form.apiKey.trim() === ""
+          ? t("validation.required", { field: t("admin.providers.apiKey") })
+          : null,
+      modelName:
+        form.modelName.trim() === ""
+          ? t("validation.required", { field: t("admin.providers.model") })
+          : null,
+      selectionPriority:
+        trimmedPriority === ""
+          ? t("validation.required", { field: t("admin.providers.priority") })
+          : Number.isInteger(parsedPriority) && parsedPriority >= 1 && parsedPriority <= 100
+            ? null
+            : t("validation.range", { field: t("admin.providers.priority"), min: 1, max: 100 }),
+    };
+    const hasConnError = Object.values(nextConnErrors).some((msg) => msg !== null);
+    if (hasConnError) {
+      setConnErrors(nextConnErrors);
+      setActiveTab("connection");
+      return;
+    }
+    setConnErrors({ name: null, baseUrl: null, apiKey: null, modelName: null, selectionPriority: null });
     // Parameter field validation runs before mutation: invalid values are targeted inline without sending a request or triggering a probe.
     // paramErrors stores resolved text (after RCP-20261102-S008, server 1001 responses also carry field-level
     // meta.fields, so English constraint messages and localized copy share the same slot directly).
     const params = paramFieldErrors(form);
-    if (params.maxTokens !== null || params.contextWindow !== null || params.temperature !== null) {
+    if (
+      params.maxTokens !== null ||
+      params.contextWindow !== null ||
+      params.temperature !== null ||
+      params.allowedHeads !== null
+    ) {
       setParamErrors({
         systemPromptProfile: null,
         maxTokens: params.maxTokens !== null ? t(params.maxTokens) : null,
         contextWindow: params.contextWindow !== null ? t(params.contextWindow) : null,
         temperature: params.temperature !== null ? t(params.temperature) : null,
-        allowedHeads: null,
+        allowedHeads: params.allowedHeads !== null ? t(params.allowedHeads) : null,
       });
+      setActiveTab("generation");
       return;
     }
     setParamErrors({ systemPromptProfile: null, maxTokens: null, contextWindow: null, temperature: null, allowedHeads: null });
@@ -103,10 +151,7 @@ export function ProviderFormDialog({
         ? undefined
         : ({ value: form.apiKey });
     if (editing === null) {
-      if (apiKey === undefined) {
-        setErrorKey("errors.VALIDATION_FAILED");
-        return;
-      }
+      if (apiKey === undefined) return;
       const write = {
         name: form.name,
         provider_kind: form.providerKind,
@@ -190,7 +235,7 @@ export function ProviderFormDialog({
         {/* S008 three groups (owner 2026-10-31 FE package): Connection / Generation Parameters / Reference Pricing
             (rates + cost stats in the same group, PRD UI-01/02). Create mode has no provider id,
             so the pricing/usage group renders a placeholder notice. */}
-        <Tabs defaultValue="connection">
+        <Tabs value={activeTab} onValueChange={setActiveTab}>
           <TabsList className="-my-1 max-w-full overflow-x-auto overflow-y-hidden py-1">
             <TabsTrigger value="connection" data-testid="provider-tab-connection">
               {t("admin.providers.tabs.connection")}
@@ -207,13 +252,19 @@ export function ProviderFormDialog({
           <TabsContent value="connection" stacked>
           <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
           <div className="flex flex-col gap-1">
-            <Label htmlFor="provider-name">{t("admin.providers.name")}</Label>
+            <RequiredLabel htmlFor="provider-name">{t("admin.providers.name")}</RequiredLabel>
             <Input
               id="provider-name"
               value={form.name}
-              onChange={(event) => { setForm({ ...form, name: event.target.value }); }}
+              onChange={(event) => {
+                setConnErrors((prev) => ({ ...prev, name: null }));
+                setForm({ ...form, name: event.target.value });
+              }}
+              required
+              aria-invalid={connErrors.name !== null}
               data-testid="provider-name"
             />
+            <FieldError message={connErrors.name} testId="provider-name-error" />
           </div>
           <div className="flex flex-col gap-1">
             <Label>{t("admin.providers.kind")}</Label>
@@ -239,34 +290,48 @@ export function ProviderFormDialog({
             </Select>
           </div>
           <div className="flex flex-col gap-1 md:col-span-2">
-            <Label htmlFor="provider-base-url">{t("admin.providers.baseUrl")}</Label>
+            <RequiredLabel htmlFor="provider-base-url">{t("admin.providers.baseUrl")}</RequiredLabel>
             <Input
               id="provider-base-url"
               value={form.baseUrl}
-              onChange={(event) => { setForm({ ...form, baseUrl: event.target.value }); }}
+              onChange={(event) => {
+                setConnErrors((prev) => ({ ...prev, baseUrl: null }));
+                setForm({ ...form, baseUrl: event.target.value });
+              }}
               placeholder="https://api.example.com/v1"
+              required
+              aria-invalid={connErrors.baseUrl !== null}
               data-testid="provider-base-url"
             />
             <p className="text-muted-foreground text-xs" data-testid="provider-base-url-hint">
               {t("admin.providers.baseUrlHint")}
             </p>
+            <FieldError message={connErrors.baseUrl} testId="provider-base-url-error" />
           </div>
           {/* §18.76-B: API Key moved above Model — catalog autocomplete depends on both being present,
               so visual order matches the filling order. */}
           <div className="flex flex-col gap-1 md:col-span-2">
-            <Label htmlFor="provider-api-key">{t("admin.providers.apiKey")}</Label>
+            <RequiredLabel htmlFor="provider-api-key" required={editing === null}>
+              {t("admin.providers.apiKey")}
+            </RequiredLabel>
             <PasswordInput
               id="provider-api-key"
               value={form.apiKey}
-              onChange={(event) => { setForm({ ...form, apiKey: event.target.value }); }}
+              onChange={(event) => {
+                setConnErrors((prev) => ({ ...prev, apiKey: null }));
+                setForm({ ...form, apiKey: event.target.value });
+              }}
               autoComplete="new-password"
               placeholder={
                 editing !== null && editing.api_key_configured
                   ? t("admin.providers.apiKeyKeepPlaceholder")
                   : ""
               }
+              required={editing === null}
+              aria-invalid={connErrors.apiKey !== null}
               data-testid="provider-api-key"
             />
+            <FieldError message={connErrors.apiKey} testId="provider-api-key-error" />
             {editing !== null ? (
               <p className="text-muted-foreground text-xs">
                 {t("admin.providers.apiKeyConfigured", {
@@ -282,21 +347,29 @@ export function ProviderFormDialog({
             baseUrl={form.baseUrl}
             apiKey={form.apiKey}
             editingProviderId={editing?.id ?? null}
+            error={connErrors.modelName}
             onModelChange={(nextModel) => {
-              setForm((prev) => applyProfileTransition(prev, nextModel, prev.systemPromptProfile, editing === null));
+              setConnErrors((prev) => ({ ...prev, modelName: null }));
+              setForm((prev) => applyProfileTransition(prev, nextModel, prev.systemPromptProfile));
             }}
           />
           <div className="flex flex-col gap-1">
-            <Label htmlFor="provider-priority">{t("admin.providers.priority")}</Label>
+            <RequiredLabel htmlFor="provider-priority">{t("admin.providers.priority")}</RequiredLabel>
             <NumberInput
               id="provider-priority"
               min={1}
               max={100}
               value={form.selectionPriority}
-              onChange={(event) => { setForm({ ...form, selectionPriority: event.target.value }); }}
+              onChange={(event) => {
+                setConnErrors((prev) => ({ ...prev, selectionPriority: null }));
+                setForm({ ...form, selectionPriority: event.target.value });
+              }}
+              required
+              aria-invalid={connErrors.selectionPriority !== null}
               data-testid="provider-priority"
             />
             <p className="text-muted-foreground text-xs">{t("admin.providers.priorityHint")}</p>
+            <FieldError message={connErrors.selectionPriority} testId="provider-priority-error" />
           </div>
           <div className="flex items-center gap-2 md:col-span-2">
             <input
@@ -320,7 +393,6 @@ export function ProviderFormDialog({
               setForm={setForm}
               paramErrors={paramErrors}
               setParamErrors={setParamErrors}
-              isCreate={editing === null}
             />
           </TabsContent>
 

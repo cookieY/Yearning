@@ -1145,7 +1145,7 @@ func TestRepeatedCachedToolRequestsBreakSpinLoop(t *testing.T) {
 	crypter := newTestCrypterForBatchUnit(t)
 	db := newNoopGormDB(t)
 
-	t.Run("single-batch SAN stops after 1 retry on repeated prehydrated schema_metadata", func(t *testing.T) {
+	t.Run("single-batch SAN stops after 2 guided retries on repeated prehydrated schema_metadata", func(t *testing.T) {
 		runID := uuid.NewString()
 		snap := newTestFrozenStageSnapshot(t, crypter, runID)
 		var opens, modelCalls atomic.Int64
@@ -1154,6 +1154,13 @@ func TestRepeatedCachedToolRequestsBreakSpinLoop(t *testing.T) {
 		dialFn := func(ep provider.Endpoint) (provider.Client, error) {
 			return provider.NewLocalFakeAdapter(ep, func(req provider.Request) ([]byte, int, error) {
 				seq := modelCalls.Add(1)
+				hasHint := strings.Contains(req.SystemPrompt, "flag: retry_no_tools")
+				if seq == 1 && hasHint {
+					t.Errorf("turn 1 must not include retry_no_tools hint")
+				}
+				if seq >= 2 && !hasHint {
+					t.Errorf("retry turn %d must include retry_no_tools hint", seq)
+				}
 				raw, _ := json.Marshal(map[string]any{
 					"schema_version": 1, "review_run_id": req.ReviewRunID, "outcome": "complete",
 					"summary": "repeating cached tool request", "findings": []any{},
@@ -1219,15 +1226,99 @@ func TestRepeatedCachedToolRequestsBreakSpinLoop(t *testing.T) {
 		if outcome != "partial" || captured == nil || !captured.evidenceIncomplete {
 			t.Fatalf("expected partial/incomplete outcome on repeated no-op spin loop, got outcome=%q incomplete=%v", outcome, captured != nil && captured.evidenceIncomplete)
 		}
-		if modelCalls.Load() != 2 {
-			t.Fatalf("expected spin-loop guard to stop at modelCalls=2 (< MaxModelTurns=6), got %d", modelCalls.Load())
+		if modelCalls.Load() != 3 {
+			t.Fatalf("expected spin-loop guard to stop at modelCalls=3 (< MaxModelTurns=6), got %d", modelCalls.Load())
 		}
 		if opens.Load() != 1 {
 			t.Fatalf("expected FactSource opens=1 (prehydrate only), got %d", opens.Load())
 		}
 	})
 
-	t.Run("work-item executeSingleWorkItem stops after 1 retry on repeated cached tool turn", func(t *testing.T) {
+	t.Run("single-batch SAN recovers when retry_no_tools stops duplicate tool call on turn 2", func(t *testing.T) {
+		runID := uuid.NewString()
+		snap := newTestFrozenStageSnapshot(t, crypter, runID)
+		var opens, modelCalls atomic.Int64
+		facts := &shardingFactSource{openCount: &opens}
+
+		dialFn := func(ep provider.Endpoint) (provider.Client, error) {
+			return provider.NewLocalFakeAdapter(ep, func(req provider.Request) ([]byte, int, error) {
+				seq := modelCalls.Add(1)
+				if seq == 1 {
+					raw, _ := json.Marshal(map[string]any{
+						"schema_version": 1, "review_run_id": req.ReviewRunID, "outcome": "complete",
+						"summary": "first turn cached tool", "findings": []any{},
+						"tool_requests": []map[string]any{{
+							"tool_call_id": "44444444-4444-4444-8444-444444444401",
+							"tool_name":    "schema_metadata",
+							"arguments":    map[string]any{"schema": "shop", "table": "orders"},
+						}},
+					})
+					return raw, 200, nil
+				}
+				if !strings.Contains(req.SystemPrompt, "flag: retry_no_tools") {
+					t.Errorf("turn 2 expected flag: retry_no_tools in prompt")
+				}
+				raw, _ := json.Marshal(map[string]any{
+					"schema_version": 1, "review_run_id": req.ReviewRunID, "outcome": "complete",
+					"summary": "clean after retry_no_tools", "findings": []any{}, "tool_requests": []any{},
+				})
+				return raw, 200, nil
+			}), nil
+		}
+
+		runner := NewAgentRunner(&Services{DB: db, Crypter: crypter}, AgentDeps{
+			Dial: dialFn,
+			FactSourceFor: func(context.Context, string, FrozenDatasourceTarget, string) (tool.FactSource, func(), error) {
+				opens.Add(1)
+				return facts, func() {}, nil
+			},
+			RuntimeBudget: &RuntimeBudgetConfig{
+				MaxModelTurns: 6, MaxModelCalls: 6, MaxToolCalls: 4, MaxDurationSec: 30, PerModelTimeout: 10, PerToolTimeout: 5,
+			},
+		})
+		mapper := privacy.NewRunMapper()
+		scTok, _ := mapper.Token(privacy.KindSchema, "shop")
+		tbTok, _ := mapper.ScopedToken(privacy.KindTable, "shop", "orders")
+		groups := []provider.AnonymizedGroup{{
+			GroupID: uuid.NewString(), RepresentativeShape: "UPDATE", RepresentativeAnonymizedSQL: "UPDATE " + tbTok + " SET col_1 = ? WHERE col_2 = ?;",
+			MetadataContextComplete: true, StatementCount: 1, StatementOrdinal: 1,
+			StatementOrdinalRanges: []provider.StatementOrdinalRange{{Start: 1, End: 1}},
+			Objects:                []provider.AnonymizedObjectReference{{Token: tbTok, Kind: "table", Relation: "target", SchemaToken: scTok}},
+		}}
+		chain, err := provider.NewChain([]provider.Endpoint{{
+			ProviderID: "p-san", Name: "san", ProviderKind: "openai_compatible", BaseURL: "http://127.0.0.1:8000/v1",
+			ModelName: "san-4b", PrivacyContractHash: provider.PrivacyContractHashSAN, OutputSchemaHash: provider.OutputSchemaHash,
+			APIKey: "sk", Configuration: map[string]any{"system_prompt_profile": promptprofile.ProfileSAN, "context_window": float64(32768)},
+		}}, dialFn)
+		if err != nil {
+			t.Fatalf("NewChain failed: %v", err)
+		}
+		binding := &stageSchemaBinding{defensible: true, schemas: map[string]bool{"shop": true}, defaultSchemaName: "shop", defaultSchemaSet: true}
+		inj := &injections{knowledgeScopeComplete: map[string]bool{snap.ID: true}}
+		ctx := withRepresentativeSQLResolver(context.Background(), func(_, _ string) (string, bool, error) {
+			return "UPDATE shop.orders SET amount = 1 WHERE id = 1;", true, nil
+		})
+		var captured *stageOutcome
+		outcome, rerr := runner.reviewStageCore(ctx, db, &persistence.ReviewRunModel{ID: runID}, snap, chain, inj,
+			BudgetSettings{Currency: "USD"}, mapper, map[int32]*stageSchemaBinding{1: binding}, "en-US",
+			func(context.Context, *gorm.DB, *persistence.ReviewRunModel, *stageSchemaBinding, *privacy.RunMapper, string, string, []provider.NormalizedEvidenceRef) (ValidityResult, []mappedFinding, map[string]any, error) {
+				return ValidityResult{Status: ValidityValid}, nil, map[string]any{}, nil
+			},
+			func(string) ([]provider.AnonymizedGroup, error) { return groups, nil },
+			func(_ context.Context, out *stageOutcome) error {
+				captured = out
+				return nil
+			})
+		if rerr != nil {
+			t.Fatalf("unexpected error: %v", rerr)
+		}
+		if outcome != "complete" || captured == nil || captured.evidenceIncomplete || modelCalls.Load() != 2 || opens.Load() != 1 {
+			t.Fatalf("expected complete recovery with modelCalls=2 opens=1, got outcome=%q inc=%v calls=%d opens=%d",
+				outcome, captured != nil && captured.evidenceIncomplete, modelCalls.Load(), opens.Load())
+		}
+	})
+
+	t.Run("work-item executeSingleWorkItem stops after 2 guided retries on repeated cached tool turn", func(t *testing.T) {
 		var opens, modelCalls atomic.Int64
 		facts := &shardingFactSource{openCount: &opens}
 		mapper := privacy.NewRunMapper()
@@ -1237,6 +1328,13 @@ func TestRepeatedCachedToolRequestsBreakSpinLoop(t *testing.T) {
 		dialFn := func(ep provider.Endpoint) (provider.Client, error) {
 			return provider.NewLocalFakeAdapter(ep, func(req provider.Request) ([]byte, int, error) {
 				seq := modelCalls.Add(1)
+				hasHint := strings.Contains(req.SystemPrompt, "Do not emit duplicate tool_requests")
+				if seq == 1 && hasHint {
+					t.Errorf("turn 1 must not include duplicate-tool hint")
+				}
+				if seq >= 2 && !hasHint {
+					t.Errorf("retry turn %d must include duplicate-tool hint", seq)
+				}
 				raw, _ := json.Marshal(map[string]any{
 					"schema_version": 1, "review_run_id": req.ReviewRunID, "outcome": "complete",
 					"summary": "work item spin", "findings": []any{},
@@ -1290,8 +1388,8 @@ func TestRepeatedCachedToolRequestsBreakSpinLoop(t *testing.T) {
 		if res.err != nil {
 			t.Fatalf("unexpected work item error: %v", res.err)
 		}
-		if res.outcome != "partial" || !res.evidenceIncomplete || modelCalls.Load() != 2 || opens.Load() != 1 {
-			t.Fatalf("expected partial/incomplete with modelCalls=2 and opens=1, got outcome=%q inc=%v calls=%d opens=%d",
+		if res.outcome != "partial" || !res.evidenceIncomplete || modelCalls.Load() != 3 || opens.Load() != 1 {
+			t.Fatalf("expected partial/incomplete with modelCalls=3 and opens=1, got outcome=%q inc=%v calls=%d opens=%d",
 				res.outcome, res.evidenceIncomplete, modelCalls.Load(), opens.Load())
 		}
 	})

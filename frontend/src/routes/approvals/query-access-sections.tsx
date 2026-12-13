@@ -23,7 +23,7 @@ import { Button } from "@/shared/components/ui/button";
 import { Card, CardContent, CardTitle } from "@/shared/components/ui/card";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/shared/components/ui/dialog";
 import { DropdownMenuItem } from "@/shared/components/ui/dropdown-menu";
-import { Label } from "@/shared/components/ui/label";
+import { FieldError, RequiredLabel } from "@/shared/components/form-field";
 import { SheetDescription, SheetHeader, SheetTitle } from "@/shared/components/ui/sheet";
 import {
   Table,
@@ -226,6 +226,7 @@ export function GrantRevocationCard({ entries }: { entries: ConsolidatedGrantEnt
   const [revoking, setRevoking] = useState<ConsolidatedGrantEntry | null>(null);
   const [reason, setReason] = useState("");
   const [errorText, setErrorText] = useState<string | null>(null);
+  const [attemptedSubmit, setAttemptedSubmit] = useState(false);
   const [grantTerms, setGrantTerms] = useState<SearchTerm[]>([]);
   const [grantLive, setGrantLive] = useState<SearchTerm | null>(null);
   const grantSearchAccessors = useMemo<SearchAccessor<ConsolidatedGrantEntry>[]>(
@@ -264,8 +265,14 @@ export function GrantRevocationCard({ entries }: { entries: ConsolidatedGrantEnt
     JSON.stringify(filteredEntries.map((entry) => entry.grant.id)),
   );
 
+  const reasonError =
+    attemptedSubmit && reason.trim() === ""
+      ? t("validation.required", { field: t("approvals.queryAccess.revokeReason") })
+      : null;
+
   const submit = async () => {
-    if (revoking === null) return;
+    setAttemptedSubmit(true);
+    if (revoking === null || reason.trim() === "") return;
     setErrorText(null);
     try {
       await revoke.mutateAsync({
@@ -345,6 +352,7 @@ export function GrantRevocationCard({ entries }: { entries: ConsolidatedGrantEnt
                           variant="destructive"
                           onClick={() => {
                             setErrorText(null);
+                            setAttemptedSubmit(false);
                             setReason("");
                             setRevoking(entry);
                           }}
@@ -362,21 +370,24 @@ export function GrantRevocationCard({ entries }: { entries: ConsolidatedGrantEnt
         )}
       </CardContent>
 
-      <Dialog open={revoking !== null} onOpenChange={(open) => { if (!open) setRevoking(null); }}>
+      <Dialog open={revoking !== null} onOpenChange={(open) => { if (!open) { setRevoking(null); setAttemptedSubmit(false); } }}>
         <DialogContent data-testid="query-access-revoke-dialog">
           <DialogHeader>
             <DialogTitle>{t("approvals.queryAccess.revokeTitle")}</DialogTitle>
             <DialogDescription>{t("approvals.queryAccess.revokeDescription")}</DialogDescription>
           </DialogHeader>
           <div className="flex flex-col gap-2">
-            <Label htmlFor="query-access-revoke-reason">{t("approvals.queryAccess.revokeReason")}</Label>
+            <RequiredLabel htmlFor="query-access-revoke-reason" required>{t("approvals.queryAccess.revokeReason")}</RequiredLabel>
             <Textarea
               id="query-access-revoke-reason"
               value={reason}
               onChange={(event) => { setReason(event.target.value); }}
               maxLength={4096}
+              required
+              aria-invalid={reasonError !== null}
               data-testid="query-access-revoke-reason"
             />
+            <FieldError message={reasonError} testId="query-access-revoke-reason-error" />
           </div>
           {errorText !== null && (
             <Alert variant="destructive" data-testid="query-access-revoke-error">
@@ -384,12 +395,11 @@ export function GrantRevocationCard({ entries }: { entries: ConsolidatedGrantEnt
             </Alert>
           )}
           <DialogFooter>
-            <Button variant="outline" onClick={() => { setRevoking(null); }}>
+            <Button variant="outline" onClick={() => { setRevoking(null); setAttemptedSubmit(false); }}>
               {t("common.cancel")}
             </Button>
             <PendingButton
               variant="destructive"
-              disabled={reason.trim() === ""}
               pending={revoke.isPending}
               onClick={() => void submit()}
               data-testid="query-access-revoke-confirm"

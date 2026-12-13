@@ -316,7 +316,14 @@ func (b *stageSchemaBinding) postgresObjectSchema(ordinal int32, token string) (
 			return "", false, false
 		}
 		if !resolution.Present {
-			return b.postgres.Path.CreationSchema, false, true
+			schema := resolution.Schema
+			if schema == "" {
+				schema = b.postgres.Path.CreationSchema
+			}
+			if database.ValidateIdentifier(schema) != nil {
+				return "", false, false
+			}
+			return schema, false, true
 		}
 		if database.ValidateIdentifier(resolution.Schema) != nil {
 			return "", false, false
@@ -328,7 +335,14 @@ func (b *stageSchemaBinding) postgresObjectSchema(ordinal int32, token string) (
 		return "", false, false
 	}
 	if !resolution.Present {
-		return b.postgres.Path.CreationSchema, false, true
+		schema := resolution.Schema
+		if schema == "" {
+			schema = b.postgres.Path.CreationSchema
+		}
+		if database.ValidateIdentifier(schema) != nil {
+			return "", false, false
+		}
+		return schema, false, true
 	}
 	if database.ValidateIdentifier(resolution.Schema) != nil {
 		return "", false, false
@@ -373,7 +387,10 @@ func (b *stageSchemaBinding) postgresRelationsUniformSchema(
 		}
 		var schema string
 		if !resolution.Present {
-			schema = b.postgres.Path.CreationSchema
+			schema = resolution.Schema
+			if schema == "" {
+				schema = b.postgres.Path.CreationSchema
+			}
 		} else {
 			schema = resolution.Schema
 		}

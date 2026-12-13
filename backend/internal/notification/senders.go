@@ -109,7 +109,7 @@ func dialSMTPClient(ctx context.Context, cfg EmailConfig, baseTLS *tls.Config) (
 	}
 	cleanHost, addr := smtpDialAddr(cfg.Host, cfg.Port)
 	// SEC-0009: outbound connection dials through addrguard; guard rejections return only bounded failure names.
-	d := addrguard.GuardedDialerFor(addrguard.PurposeSMTP, 10*time.Second)
+	d := addrguard.GuardedDialerForHost(addrguard.PurposeSMTP, cleanHost, 10*time.Second)
 	conn, err := d.DialContext(ctx, "tcp", addr)
 	if err != nil {
 		return nil, "", fmt.Errorf("%s", FailDial)

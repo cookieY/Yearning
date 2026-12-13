@@ -338,10 +338,12 @@ func (w *walker) parseColumnAttrs() bool {
 			}
 			w.pos++
 			w.parseExprSeq(false, false, columnAttrExprStops...)
-		case w.atWord("first", "after"):
+		case w.atWord("first"):
+			w.pos++
+		case w.atWord("after"):
 			w.pos++
 			if w.isIdentLike() {
-				w.markRole(privacy.KindColumn, mustName(*w.cur()))
+				w.markRoleWithRelation(privacy.KindColumn, mustName(*w.cur()), RelationReference)
 				w.pos++
 			}
 		case w.atWord("using"):
@@ -432,42 +434,7 @@ func (w *walker) parseAlterActions() {
 					return
 				}
 			} else if w.atWord("constraint") {
-				w.pos++
-				name := ""
-				if w.isIdentLike() {
-					name = mustName(*w.cur())
-					w.markRoleWithRelation(privacy.KindConstraint, name, RelationDefine)
-					w.pos++
-				}
-				if w.atWord("foreign") {
-					w.pos++
-					if !w.atWord("key") {
-						w.fail()
-						return
-					}
-					w.pos++
-					if !w.parseIndexTail(name) {
-						w.fail()
-						return
-					}
-					if !w.parseReferencesClause() {
-						w.fail()
-						return
-					}
-				} else if w.atWord("unique") {
-					w.pos++
-					w.skipIf("key", "index")
-					if !w.parseIndexTail(name) {
-						w.fail()
-						return
-					}
-				} else if w.atWord("check") {
-					w.pos++
-					if !w.parseParenExpr() {
-						w.fail()
-						return
-					}
-				} else {
+				if !w.parseAlterAddConstraint() {
 					w.fail()
 					return
 				}
@@ -570,10 +537,7 @@ func (w *walker) parseAlterActions() {
 				w.res.roles[w.pos].relation = RelationDefine
 				w.pos++
 			}
-			old := w.columnRelation
-			w.columnRelation = RelationDefine
-			ok := w.parseColumnDefinition()
-			w.columnRelation = old
+			ok := w.parseTypeName() && w.parseColumnAttrs()
 			if !ok {
 				w.fail()
 				return

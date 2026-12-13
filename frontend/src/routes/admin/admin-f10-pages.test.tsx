@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { openRowActions, openRowActionsAt } from "@/test/row-actions";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -75,30 +75,31 @@ describe("gate: user deletion impact preview (P105)", () => {
     await screen.findByTestId("admin-users-table");
     await userEvent.click(screen.getByTestId("admin-users-create"));
     const submit = await screen.findByTestId("user-create-submit");
-    expect(submit).toBeDisabled();
+    await userEvent.click(submit);
+    expect(await screen.findByTestId("user-create-username-error")).toBeVisible();
+    expect(screen.getByTestId("user-create-display-error")).toBeVisible();
 
     await userEvent.type(screen.getByTestId("user-create-username"), "carol");
     await userEvent.type(screen.getByTestId("user-create-display"), "Carol Wu");
     await userEvent.type(screen.getByTestId("user-create-password"), "carol-password-123");
-    // Confirm field empty → still disabled; mismatched → still disabled with the note.
-    expect(submit).toBeDisabled();
+    // Confirm field empty → inline error on click; mismatched → inline mismatch error.
+    await userEvent.click(submit);
+    expect(await screen.findByTestId("user-create-confirm-mismatch")).toBeVisible();
     await userEvent.type(screen.getByTestId("user-create-confirm-password"), "different-fixture");
     expect(await screen.findByTestId("user-create-confirm-mismatch")).toBeVisible();
-    expect(submit).toBeDisabled();
 
     await userEvent.clear(screen.getByTestId("user-create-confirm-password"));
     await userEvent.type(screen.getByTestId("user-create-confirm-password"), "carol-password-123");
     expect(screen.queryByTestId("user-create-confirm-mismatch")).toBeNull();
-    expect(submit).toBeEnabled();
 
     // §18.54: a malformed email shows the format note and blocks submit.
     await userEvent.type(screen.getByTestId("user-create-email"), "not-an-email");
     expect(await screen.findByTestId("user-create-email-invalid")).toBeVisible();
-    expect(submit).toBeDisabled();
+    await userEvent.click(submit);
+    expect(screen.getByTestId("admin-user-create-dialog")).toBeInTheDocument();
     await userEvent.clear(screen.getByTestId("user-create-email"));
     await userEvent.type(screen.getByTestId("user-create-email"), "carol@yearning.test");
     expect(screen.queryByTestId("user-create-email-invalid")).toBeNull();
-    expect(submit).toBeEnabled();
 
     await userEvent.click(submit);
     // The mock create handler succeeds; the dialog closes back to the table.
@@ -140,28 +141,31 @@ describe("gate: user deletion impact preview (P105)", () => {
       const resetBtn = within(footer).getByTestId("user-edit-reset-password-submit");
       expect(within(footer).getByTestId("user-edit-submit")).toBeVisible();
       expect(within(screen.getByTestId("user-edit-password-section")).queryByTestId("user-edit-reset-password-submit")).toBeNull();
-      expect(resetBtn).toBeDisabled();
+      await userEvent.click(resetBtn);
+      expect(await screen.findByTestId("user-edit-password-too-short")).toBeVisible();
+      expect(capturedResetBodies).toHaveLength(0);
 
-      // Short password shows inline min-length validation warning and keeps button disabled.
+      // Short password shows inline min-length validation warning and blocks reset.
       await userEvent.type(screen.getByTestId("user-edit-new-password"), "short-pw");
       await userEvent.type(screen.getByTestId("user-edit-confirm-password"), "short-pw");
       expect(screen.getByTestId("user-edit-new-password")).toHaveAttribute("aria-invalid", "true");
       expect(await screen.findByTestId("user-edit-password-too-short")).toHaveTextContent("8/12");
-      expect(resetBtn).toBeDisabled();
+      await userEvent.click(resetBtn);
+      expect(capturedResetBodies).toHaveLength(0);
 
-      // Mismatch shows hint and keeps button disabled; 12+ char clears short warning.
+      // Mismatch shows hint and blocks reset; 12+ char clears short warning.
       await userEvent.clear(screen.getByTestId("user-edit-new-password"));
       await userEvent.clear(screen.getByTestId("user-edit-confirm-password"));
       await userEvent.type(screen.getByTestId("user-edit-new-password"), "ResetPassword-123");
       await userEvent.type(screen.getByTestId("user-edit-confirm-password"), "MismatchPassword-1");
       expect(screen.queryByTestId("user-edit-password-too-short")).toBeNull();
       expect(await screen.findByTestId("user-edit-password-mismatch")).toBeVisible();
-      expect(resetBtn).toBeDisabled();
+      await userEvent.click(resetBtn);
+      expect(capturedResetBodies).toHaveLength(0);
 
-      // Valid matching password enables reset, sends POST, clears inputs, and advances currentVersion.
+      // Valid matching password sends POST, clears inputs, and advances currentVersion.
       await userEvent.clear(screen.getByTestId("user-edit-confirm-password"));
       await userEvent.type(screen.getByTestId("user-edit-confirm-password"), "ResetPassword-123");
-      expect(resetBtn).toBeEnabled();
       await userEvent.click(resetBtn);
 
       await waitFor(() => {
@@ -429,7 +433,8 @@ describe("gate: dual flow forms match the v4 model (§3)", () => {
     const dialog = await screen.findByRole("dialog");
     expect(await within(dialog).findByTestId("flow-rule-set-empty-warning")).toBeInTheDocument();
     expect(within(dialog).getByTestId("flow-go-to-rule-sets")).toBeInTheDocument();
-    expect(within(dialog).getByTestId("flow-form-submit")).toBeDisabled();
+    await userEvent.click(within(dialog).getByTestId("flow-form-submit"));
+    expect(await within(dialog).findByTestId("flow-rule-set-error")).toBeInTheDocument();
     expect(within(dialog).getByTestId("flow-form-invalid-hint")).toHaveTextContent("Rule Set");
   });
 });
@@ -446,6 +451,52 @@ describe("gate: append-only announcements and single published pointer (S005)", 
     await waitFor(() => {
       expect(screen.getByTestId("admin-announcements-table").textContent).toContain("\u7a97\u53e3\u53d8\u66f4");
     });
+  });
+
+  it("blocks empty or whitespace-only announcement fields with inline required validation", async () => {
+    const writes: number[] = [];
+    server.events.on("request:start", ({ request }) => {
+      if (request.method === "POST" && new URL(request.url).pathname.endsWith("/admin/announcement-revisions")) {
+        writes.push(1);
+      }
+    });
+    try {
+      stubSession(true);
+      renderPage(<AdminAnnouncementsPage />);
+      await screen.findByTestId("admin-announcements-table");
+      await userEvent.click(screen.getByTestId("admin-announcements-create"));
+
+      const submitBtn = screen.getByTestId("announcement-create-submit");
+      expect(submitBtn).not.toBeDisabled();
+      await userEvent.click(submitBtn);
+
+      expect(writes).toHaveLength(0);
+      expect(screen.getByTestId("announcement-title")).toHaveAttribute("aria-invalid", "true");
+      expect(screen.getByTestId("announcement-markdown")).toHaveAttribute("aria-invalid", "true");
+      expect(screen.getByTestId("announcement-title-error")).toBeInTheDocument();
+      expect(screen.getByTestId("announcement-markdown-error")).toBeInTheDocument();
+
+      await userEvent.type(screen.getByTestId("announcement-title"), "Maintenance");
+      expect(screen.getByTestId("announcement-title")).toHaveAttribute("aria-invalid", "false");
+      expect(screen.queryByTestId("announcement-title-error")).not.toBeInTheDocument();
+
+      await userEvent.type(screen.getByTestId("announcement-markdown"), "   ");
+      await userEvent.click(submitBtn);
+      expect(writes).toHaveLength(0);
+      expect(screen.getByTestId("announcement-markdown")).toHaveAttribute("aria-invalid", "true");
+      expect(screen.getByTestId("announcement-markdown-error")).toBeInTheDocument();
+
+      fireEvent.change(screen.getByTestId("announcement-markdown"), { target: { value: "Window tonight" } });
+      expect(screen.getByTestId("announcement-markdown")).toHaveAttribute("aria-invalid", "false");
+      expect(screen.queryByTestId("announcement-markdown-error")).not.toBeInTheDocument();
+
+      await userEvent.click(submitBtn);
+      await waitFor(() => {
+        expect(writes).toHaveLength(1);
+      });
+    } finally {
+      server.events.removeAllListeners();
+    }
   });
 });
 

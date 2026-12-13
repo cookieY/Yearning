@@ -283,3 +283,48 @@ func TestReviewStructuredFallsBackOnJSONSchemaRejectionAndUnwrapsMarkdownFence(t
 		t.Fatalf("unexpected outcome: %+v", out)
 	}
 }
+
+func TestReviewStructuredTruncatedRepairCompactsPromptAndWrapsErrOutputTruncated(t *testing.T) {
+	type capturedReq struct {
+		Messages []struct {
+			Role    string `json:"role"`
+			Content string `json:"content"`
+		} `json:"messages"`
+	}
+	var requests []capturedReq
+	truncatedJSON := `{"schema_version":1,"review_run_id":"` + ProbeRunID + `","outcome":"complete","summary":"` + strings.Repeat("a", 3900)
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req capturedReq
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			t.Fatalf("decode req: %v", err)
+		}
+		requests = append(requests, req)
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"choices": []map[string]any{{
+				"finish_reason": "length",
+				"message": map[string]any{
+					"content": truncatedJSON,
+				},
+			}},
+		})
+	}))
+	defer srv.Close()
+
+	_, err := modeTestAdapter(t, srv, nil).ReviewStructured(context.Background(), Request{ReviewRunID: ProbeRunID})
+	if !errors.Is(err, ErrOutputTruncated) || !errors.Is(err, ErrSchemaInvalid) {
+		t.Fatalf("expected ErrOutputTruncated wrapping ErrSchemaInvalid, got: %v", err)
+	}
+	if len(requests) != 2 {
+		t.Fatalf("expected 2 requests (initial + 1 repair), got %d", len(requests))
+	}
+	if len(requests[1].Messages) != 4 {
+		t.Fatalf("expected 4 messages in repair request, got %d", len(requests[1].Messages))
+	}
+	assistantEcho := requests[1].Messages[2].Content
+	if len(assistantEcho) > 265 {
+		t.Fatalf("expected compact repair snippet <= 265 bytes, got %d", len(assistantEcho))
+	}
+	if !strings.Contains(requests[1].Messages[3].Content, "truncated") {
+		t.Fatalf("expected truncation instruction in repair prompt, got %q", requests[1].Messages[3].Content)
+	}
+}

@@ -148,6 +148,18 @@ test("gate 2b: the builtin admin identity owns no query objects", async ({ page 
   await expect(page.locator('[data-testid^="query-session-"]')).toHaveCount(0);
 });
 
+test("gate 2c: disabling query approval offers direct entry without apply button (issue #1276)", async ({ page }) => {
+  await useScenario(page, "query-flow-direct");
+  await mockSession(page, "default");
+  await page.goto("/query");
+  await expect(page.getByTestId("query-entry")).toBeVisible();
+  await expect(page.getByTestId(/query-flow-enter-/).first()).toBeVisible();
+  await expect(page.getByTestId(/query-flow-apply-/)).toHaveCount(0);
+  await page.getByTestId(/query-flow-enter-/).first().click();
+  await expect(page).toHaveURL(/\/query\/sessions\//);
+  await expect(page.getByTestId("query-workspace")).toBeVisible();
+});
+
 test("gate 3: flow and permission-group forms follow the new model", async ({ page }) => {
   await useScenario(page, "query-session");
   // The admin surfaces render under the admin capability from the start —

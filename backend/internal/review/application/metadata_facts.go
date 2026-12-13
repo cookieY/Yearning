@@ -8,10 +8,11 @@ import (
 )
 
 const (
-	maxSchemaMetadataTables = 200
-	maxTableMetadataColumns = 128
-	maxIndexMetadataEntries = 32
-	maxIndexColumnEntries   = 256
+	maxSchemaMetadataTables     = 200
+	maxTableMetadataColumns     = 128
+	maxTableMetadataConstraints = 128
+	maxIndexMetadataEntries     = 32
+	maxIndexColumnEntries       = 256
 )
 
 type classifiedMetadataType struct {
@@ -203,4 +204,20 @@ func metadataColumnFacts(columns []database.MetadataColumn) ([]map[string]any, i
 		out = append(out, item)
 	}
 	return out, total, complete
+}
+
+func metadataConstraintFacts(constraints []database.MetadataConstraint) ([]map[string]any, int, bool) {
+	total := len(constraints)
+	limit := total
+	if limit > maxTableMetadataConstraints {
+		limit = maxTableMetadataConstraints
+	}
+	out := make([]map[string]any, 0, limit)
+	for _, c := range constraints[:limit] {
+		out = append(out, map[string]any{
+			"constraint_name": c.ConstraintName,
+			"constraint_type": database.NormalizeConstraintType(c.ConstraintType),
+		})
+	}
+	return out, total, total <= maxTableMetadataConstraints
 }

@@ -481,7 +481,6 @@ func (s *Services) claimDueSchedule(ctx context.Context, row dueScheduleRow) (du
 func (s *Services) failDueScheduleAfterPostgresSearchPathPreflightTx(
 	ctx context.Context, tx *gorm.DB, row dueScheduleRow, failureName string,
 ) error {
-	reason := postgresSearchPathFailureReason(failureName)
 	order, err := s.lockOrder(ctx, tx, row.OrderID)
 	if err != nil {
 		return err
@@ -504,58 +503,21 @@ func (s *Services) failDueScheduleAfterPostgresSearchPathPreflightTx(
 	if err != nil {
 		return domain.ErrIllegal()
 	}
-	next, err := orderdomain.OrderTransition(
-		running, orderdomain.EventDmlFailedRolledBack,
-	)
-	if err != nil {
-		return domain.ErrIllegal()
-	}
-	stage, err := s.loadOrderStage(ctx, tx, order.ID)
-	if err != nil {
-		return err
-	}
-	live, sent, err := s.stageAttemptFacts(ctx, tx, stage.StageID)
-	if err != nil {
-		return err
-	}
-	if live > 0 || sent > 0 {
-		// Another execution path owns the outcome. Its own pre-send
-		// validation must fail closed before any change statement.
-		return nil
-	}
-	if err := s.touchStageLocked(
-		ctx, tx, stage.StageID, string(orderdomain.StageFailed),
-	); err != nil {
-		return err
-	}
-	now := nowUTC()
-	nextVersion := order.Version + 1
-	if err := s.updateOrderVersionedRaw(
-		ctx, tx, order.ID, order.Version, map[string]any{
-			"state": string(next), "terminal_at": now, "version": nextVersion,
-		},
-	); err != nil {
-		return err
-	}
-	if err := s.syncSourceOrderRollbackOnOrderTransitionTx(ctx, tx, order, next, now); err != nil {
-		return err
-	}
-	res := tx.WithContext(ctx).Exec(`
-		update execution_schedules
-		set state = 'blocked', version = version + 1, updated_at = ?
-		where id = ? and state in ('scheduled', 'running')`, now, row.ID)
-	if res.Error != nil {
-		return res.Error
-	}
-	if res.RowsAffected != 1 {
-		return domain.ErrConcurrent()
-	}
-	return s.emitOrderEvent(
-		ctx, tx, EventExecFailed, order.ID,
-		auditlog.UserActor(row.ScheduledBy, row.ScheduledByName), StateChangedPayload{
-			AggregateID: order.ID, From: ptr.To(order.State),
-			To: string(next), ReasonCode: reason,
-			StageID: ptr.To(stage.StageID), AggregateVersion: nextVersion,
+	return s.failOrderStageBeforeSendTx(
+		ctx, tx, order, running, failureName,
+		auditlog.UserActor(row.ScheduledBy, row.ScheduledByName),
+		func(now time.Time) error {
+			res := tx.WithContext(ctx).Exec(`
+				update execution_schedules
+				set state = 'blocked', version = version + 1, updated_at = ?
+				where id = ? and state in ('scheduled', 'running')`, now, row.ID)
+			if res.Error != nil {
+				return res.Error
+			}
+			if res.RowsAffected != 1 {
+				return domain.ErrConcurrent()
+			}
+			return nil
 		},
 	)
 }

@@ -544,6 +544,82 @@ func TestToolFactExposesAllRealSQLReferenceTokens(t *testing.T) {
 	}
 }
 
+func TestTokenizeToolFactPreservesConstraintReferenceTokens(t *testing.T) {
+	mapper := privacy.NewRunMapper()
+	schemaTok, _ := mapper.Token(privacy.KindSchema, "demo")
+	tableTok, _ := mapper.Token(privacy.KindTable, "t_orders")
+	conFolded, _ := mapper.Token(privacy.KindConstraint, "chk_orders_amt")
+	conExact, _ := mapper.ScopedToken(privacy.KindConstraint, privacy.ScopeCaseSensitive, "chk_orders_amt")
+
+	fact := map[string]any{
+		"schema":            "demo",
+		"table":             "t_orders",
+		"existence":         "present",
+		"metadata_complete": true,
+		"columns": []any{
+			map[string]any{"column_name": "total_amt"},
+		},
+		"constraints": []any{
+			map[string]any{"constraint_name": "chk_orders_amt", "constraint_type": "CHECK"},
+		},
+	}
+	if err := tokenizeToolFact(fact, mapper); err != nil {
+		t.Fatal(err)
+	}
+	if fact["schema"] != schemaTok || fact["table"] != tableTok {
+		t.Fatalf("schema/table tokens mismatch: %#v", fact)
+	}
+	cons := fact["constraints"].([]any)
+	c0 := cons[0].(map[string]any)
+	if c0["constraint_name"] != conExact {
+		t.Fatalf("constraint_name token = %v, want %s", c0["constraint_name"], conExact)
+	}
+	if c0["constraint_type"] != "CHECK" {
+		t.Fatalf("constraint_type = %v, want CHECK", c0["constraint_type"])
+	}
+	assertFactTokenList(t, c0["sql_reference_tokens"], []string{conFolded, conExact})
+	raw, err := json.Marshal(fact)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), "chk_orders_amt") {
+		t.Fatalf("raw constraint name leaked: %s", string(raw))
+	}
+}
+
+func TestTokenizeToolFactAllowsMySQLPrimaryConstraintNameWithControlledTypeEnum(t *testing.T) {
+	mapper := privacy.NewRunMapper()
+	_, _ = mapper.Token(privacy.KindSchema, "demo")
+	_, _ = mapper.Token(privacy.KindTable, "t_rename_src")
+	fact := map[string]any{
+		"schema":            "demo",
+		"table":             "t_rename_src",
+		"existence":         "present",
+		"metadata_complete": true,
+		"columns":           []any{map[string]any{"column_name": "id"}},
+		"constraints": []any{
+			map[string]any{"constraint_name": "PRIMARY", "constraint_type": "PRIMARY KEY"},
+		},
+	}
+	if err := tokenizeToolFact(fact, mapper); err != nil {
+		t.Fatalf("MySQL PRIMARY constraint caused false-positive leak error: %v", err)
+	}
+	// Verify unexpected constraint_type values still fail closed against forbidden set.
+	leaked := map[string]any{
+		"schema":            "demo",
+		"table":             "t_rename_src",
+		"existence":         "present",
+		"metadata_complete": true,
+		"columns":           []any{map[string]any{"column_name": "id"}},
+		"constraints": []any{
+			map[string]any{"constraint_name": "PRIMARY", "constraint_type": "PRIMARY LEAK"},
+		},
+	}
+	if err := tokenizeToolFact(leaked, mapper); err == nil {
+		t.Fatal("unexpected constraint_type value containing PRIMARY must fail closed")
+	}
+}
+
 func assertFactTokenList(t *testing.T, value any, want []string) {
 	t.Helper()
 	list, ok := value.([]any)

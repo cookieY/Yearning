@@ -30,6 +30,7 @@ import {
   DialogTitle,
 } from "@/shared/components/ui/dialog";
 import { Input } from "@/shared/components/ui/input";
+import { FieldError, RequiredLabel } from "@/shared/components/form-field";
 import { Label } from "@/shared/components/ui/label";
 import {
   Select,
@@ -193,6 +194,7 @@ export function RuleFormDialog({
   const [draft, setDraft] = useState<NotificationRuleWrite>(() => initialRuleDraft(editing));
   const [sampleOrder, setSampleOrder] = useState("");
   const [preview, setPreview] = useState<NotificationRulePreview | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<{ name?: string; channel?: string }>({});
   const [errorText, setErrorText] = useState<string | null>(null);
 
   // Fall back to the first channel when no initial value is set (Base UI Select requires controlled values to match items).
@@ -214,6 +216,18 @@ export function RuleFormDialog({
 
   const submit = async () => {
     setErrorText(null);
+    const nextErrors: { name?: string; channel?: string } = {};
+    if (draft.name.trim() === "") {
+      nextErrors.name = t("validation.required", { field: t("adminRules.column.name") });
+    }
+    if (effectiveChannelId === "") {
+      nextErrors.channel = t("validation.selectRequired", { field: t("adminRules.column.channel") });
+    }
+    if (nextErrors.name !== undefined || nextErrors.channel !== undefined) {
+      setFieldErrors(nextErrors);
+      return;
+    }
+    setFieldErrors({});
     try {
       if (editing === null) {
         await createRule.mutateAsync(effectiveRule);
@@ -249,8 +263,20 @@ export function RuleFormDialog({
         </DialogHeader>
         <div className="flex flex-col gap-3">
           <div className="flex flex-col gap-2">
-            <Label htmlFor="rule-name">{t("adminRules.column.name")}</Label>
-            <Input id="rule-name" value={draft.name} onChange={(event) => { setDraft({ ...draft, name: event.target.value }); }} maxLength={128} data-testid="rule-name" />
+            <RequiredLabel htmlFor="rule-name">{t("adminRules.column.name")}</RequiredLabel>
+            <Input
+              id="rule-name"
+              value={draft.name}
+              onChange={(event) => {
+                setFieldErrors((prev) => ({ ...prev, name: undefined }));
+                setDraft({ ...draft, name: event.target.value });
+              }}
+              maxLength={128}
+              required
+              aria-invalid={fieldErrors.name !== undefined}
+              data-testid="rule-name"
+            />
+            <FieldError message={fieldErrors.name} testId="rule-name-error" />
           </div>
           <div className="flex items-center gap-2">
             <Checkbox
@@ -319,12 +345,17 @@ export function RuleFormDialog({
             </Select>
           </div>
           <div className="flex flex-col gap-2">
-            <Label htmlFor="rule-channel">{t("adminRules.column.channel")}</Label>
+            <RequiredLabel htmlFor="rule-channel">{t("adminRules.column.channel")}</RequiredLabel>
             <Select
               value={effectiveChannelId}
-              onValueChange={(value) => { if (value !== null) { setDraft({ ...draft, channel_id: value }); } }}
+              onValueChange={(value) => {
+                if (value !== null) {
+                  setFieldErrors((prev) => ({ ...prev, channel: undefined }));
+                  setDraft({ ...draft, channel_id: value });
+                }
+              }}
             >
-              <SelectTrigger id="rule-channel" className="w-full" data-testid="rule-channel">
+              <SelectTrigger id="rule-channel" className="w-full" aria-invalid={fieldErrors.channel !== undefined} data-testid="rule-channel">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -335,6 +366,7 @@ export function RuleFormDialog({
                 ))}
               </SelectContent>
             </Select>
+            <FieldError message={fieldErrors.channel} testId="rule-channel-error" />
           </div>
           <div className="flex flex-col gap-2">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -439,7 +471,6 @@ export function RuleFormDialog({
           </Button>
           <PendingButton
             pending={createRule.isPending || replaceRule.isPending}
-            disabled={draft.name.trim() === "" || effectiveChannelId === ""}
             onClick={() => { void submit(); }}
             data-testid="rule-form-submit"
           >

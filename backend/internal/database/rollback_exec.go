@@ -10,6 +10,33 @@ import (
 	"strings"
 )
 
+const (
+	mysqlCheckConstraintsMinVersion = 80016
+
+	// Omit statistics.expression (added in MySQL 8.0.13); functional/expression index parts
+	// have column_name IS NULL on MySQL 8.0+, which is already detected below.
+	mysqlRollbackIndexesSQL = `
+		SELECT index_name, non_unique, seq_in_index, column_name, index_type
+		FROM information_schema.statistics
+		WHERE table_schema = ? AND table_name = ?
+		ORDER BY index_name, seq_in_index`
+
+	mysqlRollbackConstraintsWithCheckSQL = `
+		SELECT tc.constraint_name, tc.constraint_type, ifnull(cc.check_clause, '')
+		FROM information_schema.table_constraints tc
+		LEFT JOIN information_schema.check_constraints cc
+		  ON cc.constraint_schema = tc.constraint_schema
+		 AND cc.constraint_name = tc.constraint_name
+		WHERE tc.table_schema = ? AND tc.table_name = ?
+		ORDER BY tc.constraint_name`
+
+	mysqlRollbackConstraintsBasicSQL = `
+		SELECT constraint_name, constraint_type, ''
+		FROM information_schema.table_constraints
+		WHERE table_schema = ? AND table_name = ?
+		ORDER BY constraint_name`
+)
+
 func inspectMySQLTableRollbackMetadata(ctx context.Context, q sqlQueryer, schemaName, tableName string) (*TableRollbackMetadata, error) {
 	meta := &TableRollbackMetadata{
 		Engine:     "mysql",
@@ -89,11 +116,7 @@ func inspectMySQLTableRollbackMetadata(ctx context.Context, q sqlQueryer, schema
 	}
 
 	// Indexes and primary key
-	idxRows, err := q.QueryContext(ctx, `
-		SELECT index_name, non_unique, seq_in_index, column_name, index_type, expression
-		FROM information_schema.statistics
-		WHERE table_schema = ? AND table_name = ?
-		ORDER BY index_name, seq_in_index`, schemaName, tableName)
+	idxRows, err := q.QueryContext(ctx, mysqlRollbackIndexesSQL, schemaName, tableName)
 	if err != nil {
 		return nil, err
 	}
@@ -108,8 +131,8 @@ func inspectMySQLTableRollbackMetadata(ctx context.Context, q sqlQueryer, schema
 	for idxRows.Next() {
 		var idxName, indexType string
 		var nonUnique, seq int
-		var colName, expr sql.NullString
-		if err := idxRows.Scan(&idxName, &nonUnique, &seq, &colName, &indexType, &expr); err != nil {
+		var colName sql.NullString
+		if err := idxRows.Scan(&idxName, &nonUnique, &seq, &colName, &indexType); err != nil {
 			return nil, err
 		}
 		acc, ok := idxMap[idxName]
@@ -196,15 +219,15 @@ func inspectMySQLTableRollbackMetadata(ctx context.Context, q sqlQueryer, schema
 		}
 	}
 
-	// Table-level constraints
-	conRows, err := q.QueryContext(ctx, `
-		SELECT tc.constraint_name, tc.constraint_type, ifnull(cc.check_clause, '')
-		FROM information_schema.table_constraints tc
-		LEFT JOIN information_schema.check_constraints cc
-		  ON cc.constraint_schema = tc.constraint_schema
-		 AND cc.constraint_name = tc.constraint_name
-		WHERE tc.table_schema = ? AND tc.table_name = ?
-		ORDER BY tc.constraint_name`, schemaName, tableName)
+	// Table-level constraints (information_schema.check_constraints was introduced in MySQL 8.0.16)
+	conQuery := mysqlRollbackConstraintsBasicSQL
+	if meta.ServerVersionNum >= mysqlCheckConstraintsMinVersion {
+		conQuery = mysqlRollbackConstraintsWithCheckSQL
+	}
+	conRows, err := q.QueryContext(ctx, conQuery, schemaName, tableName)
+	if err != nil && meta.ServerVersionNum >= mysqlCheckConstraintsMinVersion && isMySQLUnknownTable(err) {
+		conRows, err = q.QueryContext(ctx, mysqlRollbackConstraintsBasicSQL, schemaName, tableName)
+	}
 	if err != nil {
 		return nil, err
 	}

@@ -75,18 +75,9 @@ func newB9Fixture(t *testing.T) *b9Fixture {
 	fx.reviewer1 = testClient{t: t, engine: base.engine, cookies: map[string]string{}}
 	fx.reviewer2 = testClient{t: t, engine: base.engine, cookies: map[string]string{}}
 	fx.executor = testClient{t: t, engine: base.engine, cookies: map[string]string{}}
-	fx.reviewer1ID = fx.adminCreateUserB6(t, "rev1", "rev1-pass-123")
-	fx.reviewer2ID = fx.adminCreateUserB6(t, "rev2", "rev2-pass-123")
-	fx.executorID = fx.adminCreateUserB6(t, "exec1", "exec1-pass-123")
-	if _, body, _ := fx.reviewer1.login("rev1", "rev1-pass-123"); errCode(body) != 0 {
-		t.Fatal("rev1 login failed")
-	}
-	if _, body, _ := fx.reviewer2.login("rev2", "rev2-pass-123"); errCode(body) != 0 {
-		t.Fatal("rev2 login failed")
-	}
-	if _, body, _ := fx.executor.login("exec1", "exec1-pass-123"); errCode(body) != 0 {
-		t.Fatal("exec1 login failed")
-	}
+	fx.reviewer1ID = seedTestUserWithSession(t, base.db, base.deps.Sessions, &fx.reviewer1, "rev1", "rev1", "user", "rev1-pass-123", false)
+	fx.reviewer2ID = seedTestUserWithSession(t, base.db, base.deps.Sessions, &fx.reviewer2, "rev2", "rev2", "user", "rev2-pass-123", false)
+	fx.executorID = seedTestUserWithSession(t, base.db, base.deps.Sessions, &fx.executor, "exec1", "exec1", "user", "exec1-pass-123", false)
 	// Enable Provider (AEAD envelope; test Dial does not touch network).
 	fx.providerID = uuid.NewString()
 	env, err := fx.svc.Crypter.Seal(crypto.PurposePayload, []byte("sk-b9-test"), crypto.AAD{

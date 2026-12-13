@@ -200,6 +200,10 @@ var (
 		"context_length_exceeded",
 		"reduce the length of the messages or completion",
 		"reduce the length of the messages",
+		"exceeds the available context size",
+		"available context size",
+		"context overflow",
+		"n_keep",
 	}
 )
 

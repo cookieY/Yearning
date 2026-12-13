@@ -7,6 +7,7 @@ import type { MainDialogAnchor } from "@/features/review/precheck-result-dialog"
 import { StagePath } from "@/features/review/stage-path";
 import { MarkdownEditor } from "@/shared/components/markdown-editor";
 import { PendingButton } from "@/shared/components/pending-button";
+import { FieldError, RequiredLabel } from "@/shared/components/form-field";
 import { EmptyState } from "@/shared/components/status/empty-state";
 import { TableSearchInput } from "@/shared/components/table-search-input";
 import { Badge } from "@/shared/components/ui/badge";
@@ -101,23 +102,21 @@ export function MetaFields({
         </div>
       )}
       <div className="flex flex-col gap-1.5">
-        <Label htmlFor="draft-title-input" className="mb-1">
+        <RequiredLabel htmlFor="draft-title-input" required className="mb-1">
           {t("precheck.new.dialog.titleLabel")}
-          <span className="text-destructive" aria-hidden>*</span>
-        </Label>
+        </RequiredLabel>
         <Input
           id="draft-title-input"
           value={title}
           onChange={(event) => { onTitleChange(event.target.value); }}
           maxLength={256}
           placeholder={t("precheck.wizard.titlePlaceholder")}
-          aria-invalid={titleError != null}
+          required
+          aria-invalid={titleError != null && titleError !== ""}
           className="rounded-lg text-sm md:text-sm"
           data-testid="draft-title-input"
         />
-        {titleError != null && (
-          <p className="text-destructive text-xs" data-testid="wizard-title-error">{titleError}</p>
-        )}
+        <FieldError message={titleError} testId="wizard-title-error" />
       </div>
       <div className="grid gap-4 md:grid-cols-2 md:items-start">
         <div className="flex flex-col gap-1.5">
@@ -263,7 +262,7 @@ export function FormSection({
   children,
   last = false,
 }: {
-  title: string;
+  title: ReactNode;
   hint: string;
   action?: ReactNode;
   children: ReactNode;

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 
 	"gorm.io/gorm"
 
@@ -114,7 +115,6 @@ func postgresSearchPathFailureReason(name string) string {
 func (s *Services) failOrderAfterPostgresSearchPathPreflightTx(
 	ctx context.Context, tx *gorm.DB, in BeginInput, failureName string,
 ) error {
-	reason := postgresSearchPathFailureReason(failureName)
 	order, err := s.lockOrder(ctx, tx, in.OrderID)
 	if err != nil {
 		return err
@@ -139,6 +139,21 @@ func (s *Services) failOrderAfterPostgresSearchPathPreflightTx(
 	if err != nil {
 		return domain.ErrIllegal()
 	}
+	return s.failOrderStageBeforeSendTx(
+		ctx, tx, order, running, failureName,
+		auditlog.UserActor(in.Actor.UserID, in.Actor.Username), nil,
+	)
+}
+
+func (s *Services) failOrderStageBeforeSendTx(
+	ctx context.Context,
+	tx *gorm.DB,
+	order *orderRow,
+	running orderdomain.OrderState,
+	failureName string,
+	actor auditlog.Actor,
+	beforeEmit func(now time.Time) error,
+) error {
 	next, err := orderdomain.OrderTransition(
 		running, orderdomain.EventDmlFailedRolledBack,
 	)
@@ -154,8 +169,8 @@ func (s *Services) failOrderAfterPostgresSearchPathPreflightTx(
 		return err
 	}
 	if live > 0 || sent > 0 {
-		// Another begin won the race. Its runner must independently
-		// revalidate the frozen environment before any send.
+		// Another execution path owns the outcome. Its own pre-send
+		// validation must fail closed before any change statement.
 		return nil
 	}
 	if err := s.touchStageLocked(
@@ -175,11 +190,15 @@ func (s *Services) failOrderAfterPostgresSearchPathPreflightTx(
 	if err := s.syncSourceOrderRollbackOnOrderTransitionTx(ctx, tx, order, next, now); err != nil {
 		return err
 	}
+	if beforeEmit != nil {
+		if err := beforeEmit(now); err != nil {
+			return err
+		}
+	}
 	return s.emitOrderEvent(
-		ctx, tx, EventExecFailed, order.ID,
-		auditlog.UserActor(in.Actor.UserID, in.Actor.Username), StateChangedPayload{
+		ctx, tx, EventExecFailed, order.ID, actor, StateChangedPayload{
 			AggregateID: order.ID, From: ptr.To(order.State),
-			To: string(next), ReasonCode: reason,
+			To: string(next), ReasonCode: postgresSearchPathFailureReason(failureName),
 			StageID: ptr.To(stage.StageID), AggregateVersion: nextVersion,
 		},
 	)

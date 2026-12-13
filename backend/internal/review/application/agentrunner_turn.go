@@ -22,6 +22,7 @@ import (
 	"gorm.io/gorm"
 	"math"
 	"regexp"
+	"sort"
 	"time"
 )
 
@@ -121,9 +122,12 @@ type stageOutcome struct {
 	// evidenceUnavailable NEW-AI-03: zero Observed evidence in this stage (all tools failed or produced no
 	// tokenized facts) — marks silent degradation of the review to model_only, surfaced via gate_reason_codes
 	// and summary to the submission gate and UI.
-	evidenceUnavailable bool
-	evidenceIncomplete  bool
-	incompleteReason    string
+	evidenceUnavailable    bool
+	evidenceIncomplete     bool
+	hardEvidenceIncomplete bool
+	toolExecHardIncomplete bool
+	provenInvalidExecution bool
+	incompleteReason       string
 }
 
 // evidenceDraft holds pending evidence to persist (ciphertext + fact ID + controlled raw bytes).
@@ -177,6 +181,32 @@ func governFindingSeverity(key, severity string, mandatoryKeys map[string]bool, 
 	return severity, true
 }
 
+func findingCausePriority(cause string) int {
+	switch cause {
+	case "proven_invalid_execution":
+		return 0
+	case "policy_finding":
+		return 1
+	case "knowledge_advisory":
+		return 2
+	default:
+		return 3
+	}
+}
+
+func sortStageFindingsByPriority(findings []mappedFinding) {
+	if len(findings) < 2 {
+		return
+	}
+	sort.SliceStable(findings, func(i, j int) bool {
+		pi, pj := findingCausePriority(findings[i].cause), findingCausePriority(findings[j].cause)
+		if pi != pj {
+			return pi < pj
+		}
+		return domain.SeverityRank(findings[i].severity) > domain.SeverityRank(findings[j].severity)
+	})
+}
+
 // stageValidityFunc is the pluggable data-fetching side for stage execution precondition evaluation
 // (DB path = reads from DB; ephemeral Run = built from in-memory models — RCP-20261101-EPHEMERAL-PRECHECK).
 type stageValidityFunc func(ctx context.Context, db *gorm.DB, run *persistence.ReviewRunModel,
@@ -204,6 +234,7 @@ type stageModelTurnInput struct {
 	chain            *provider.Chain
 	budgetSettings   BudgetSettings
 	perModelTimeout  int
+	deadline         time.Time
 	outputLocale     string
 	canRetry         bool
 	localeFailures   *int
@@ -234,9 +265,14 @@ func (r *AgentRunner) invokeStageModelTurn(ctx context.Context, in stageModelTur
 	}
 
 	callSeq := in.nextCallSeq()
-	callCtx, cancelCall := context.WithTimeout(ctx, time.Duration(in.perModelTimeout)*time.Second)
+	turnCtx := ctx
+	var cancelTurn context.CancelFunc = func() {}
+	if !in.deadline.IsZero() {
+		turnCtx, cancelTurn = context.WithDeadline(ctx, in.deadline)
+	}
+	callCtx := provider.WithPerAttemptTimeout(turnCtx, time.Duration(in.perModelTimeout)*time.Second)
 	result, cerr := in.chain.ReviewStructuredPerEndpoint(callCtx, in.buildReq, in.sendGuard)
-	cancelCall()
+	cancelTurn()
 
 	var localeErr error
 	if cerr == nil {
@@ -387,25 +423,28 @@ type singleBatchStageInput struct {
 	deadline       time.Time
 	precompiled    compiledPolicy
 	hasPrecompiled bool
+	validity       stageValidityFunc
 }
 
 type singleBatchStageState struct {
-	out              *stageOutcome
-	objectScope      metadataScope
-	policyObjects    []provider.AnonymizedObjectReference
-	evidenceRefs     []provider.NormalizedEvidenceRef
-	sanEvidenceRefs  []provider.NormalizedEvidenceRef
-	cachedSANGroups  *[]provider.AnonymizedGroup
-	factByHash       map[string]string
-	executedCalls    map[string]string
-	seenStoredCalls  map[string]bool
-	prehydratedBySig map[string]cachedEvidenceEntry
-	toolCalls        int
-	modelCalls       int
-	localeFailures   int
-	schemaRetries    int
-	lastResult       *provider.Result
-	lastResp         *provider.Response
+	out                       *stageOutcome
+	objectScope               metadataScope
+	policyObjects             []provider.AnonymizedObjectReference
+	evidenceRefs              []provider.NormalizedEvidenceRef
+	sanEvidenceRefs           []provider.NormalizedEvidenceRef
+	cachedSANGroups           *[]provider.AnonymizedGroup
+	explainRowsByGroup        map[string]int64
+	factByHash                map[string]string
+	executedCalls             map[string]string
+	seenStoredCalls           map[string]bool
+	prehydratedBySig          map[string]cachedEvidenceEntry
+	toolCalls                 int
+	modelCalls                int
+	localeFailures            int
+	schemaRetries             int
+	lastResult                *provider.Result
+	lastResp                  *provider.Response
+	provenInvalidShortCircuit bool
 }
 
 // buildStageEndpointRequest delegates request formatting to either the SAN
@@ -440,6 +479,9 @@ func (r *AgentRunner) buildStageEndpointRequest(
 	}
 	if in.schemaPending {
 		req.SystemPrompt += "\nThe previous response violated the required output schema. Return strictly schema-conformant structured output only; fix field types and required fields, preserve all review, evidence, privacy and severity rules.\n"
+	}
+	if in.duplicateToolRetry {
+		req.SystemPrompt += "\nAll previously requested evidence is already present in normalized_evidence. Do not emit duplicate tool_requests; return the final review_output with tool_requests=[].\n"
 	}
 	if in.evidenceIncomplete {
 		req.SystemPrompt += "\nA requested fact tool failed or returned incomplete/unknown context. This stage cannot be complete. Preserve observed findings and return outcome=partial.\n"
@@ -624,7 +666,11 @@ func classifyStageModelTurnError(ctx context.Context, in stageModelTurnInput, ce
 		if localeErr != nil && *in.localeFailures == 1 && in.canRetry {
 			return stageModelTurnOutcome{retry: modelTurnRetryLocale}
 		}
-		if *in.schemaRetries < 2 && in.canRetry {
+		maxRetries := 2
+		if errors.Is(cerr, provider.ErrOutputTruncated) {
+			maxRetries = 1
+		}
+		if *in.schemaRetries < maxRetries && in.canRetry {
 			*in.schemaRetries++
 			return stageModelTurnOutcome{retry: modelTurnRetrySchema}
 		}
@@ -635,4 +681,108 @@ func classifyStageModelTurnError(ctx context.Context, in stageModelTurnInput, ce
 		zap.Int64("stage_position", int64(in.stagePosition)),
 		zap.String("provider_error", cerr.Error()))
 	return stageModelTurnOutcome{err: &domain.Error{Code: 2011, Name: "AI_PROVIDER_FAILED"}}
+}
+
+func setIncompleteReason(out *stageOutcome, reason string) {
+	if out != nil && out.incompleteReason == "" && reason != "" {
+		out.incompleteReason = reason
+	}
+}
+
+func stageHasBlockingFinding(findings []mappedFinding) bool {
+	for i := range findings {
+		if domain.SeverityRank(findings[i].severity) >= domain.SeverityRank(domain.BlockSeverityThreshold) {
+			return true
+		}
+	}
+	return false
+}
+
+func stageHasProvenInvalidExecution(out *stageOutcome) bool {
+	if out == nil {
+		return false
+	}
+	if out.provenInvalidExecution && stageHasBlockingFinding(out.findings) {
+		return true
+	}
+	for i := range out.findings {
+		if out.findings[i].cause == "proven_invalid_execution" &&
+			domain.SeverityRank(out.findings[i].severity) >= domain.SeverityRank(domain.BlockSeverityThreshold) {
+			return true
+		}
+	}
+	return false
+}
+
+func finalizeStageOutcomeConvergence(out *stageOutcome) {
+	if out == nil {
+		return
+	}
+	sortStageFindingsByPriority(out.findings)
+	provenInvalid := stageHasProvenInvalidExecution(out)
+	canConverge := !out.hardEvidenceIncomplete &&
+		(provenInvalid || (!out.toolExecHardIncomplete && stageHasBlockingFinding(out.findings)))
+	if canConverge {
+		if out.evidenceIncomplete {
+			out.evidenceIncomplete = false
+			out.incompleteReason = ""
+		}
+		if provenInvalid {
+			out.toolExecHardIncomplete = false
+		}
+		if out.outcome == "partial" {
+			out.outcome = "complete"
+		}
+	}
+	if out.evidenceIncomplete {
+		out.outcome = "partial"
+		setIncompleteReason(out, "coverage_incomplete")
+	} else if out.outcome == "partial" {
+		setIncompleteReason(out, "model_returned_partial")
+	}
+}
+
+func validateStagePolicyParameters(
+	runID string,
+	stagePos int32,
+	stageSkills []agent.SkillInjection,
+	stageKnowledge []*knowledge.Entry,
+) error {
+	for _, skill := range stageSkills {
+		if err := agent.ValidatePolicyParameters(skill.KnowledgeText, skill.Parameters); err != nil {
+			zap.L().Error("policy_parameters_invalid",
+				zap.String("review_run_id", runID),
+				zap.Int64("stage_position", int64(stagePos)),
+				zap.String("prompt_tool_name", skill.Name))
+			return &domain.Error{Code: domain.CodeReviewCoverageIncomp, Name: "policy_parameter_invalid"}
+		}
+	}
+	for _, entry := range stageKnowledge {
+		if entry == nil || agent.ValidatePolicyParameters(entry.Definition.KnowledgeText, nil) != nil {
+			entryName := ""
+			if entry != nil {
+				entryName = entry.Name
+			}
+			zap.L().Error("policy_parameters_invalid",
+				zap.String("review_run_id", runID),
+				zap.Int64("stage_position", int64(stagePos)),
+				zap.String("knowledge_entry_name", entryName))
+			return &domain.Error{Code: domain.CodeReviewCoverageIncomp, Name: "policy_parameter_invalid"}
+		}
+	}
+	return nil
+}
+
+func stageExecutionProvenInvalid(
+	ctx context.Context,
+	in singleBatchStageInput,
+	refs []provider.NormalizedEvidenceRef,
+) bool {
+	if in.validity == nil || len(refs) == 0 {
+		return false
+	}
+	vRes, techFindings, _, verr := in.validity(
+		ctx, in.db, in.run, in.binding, in.runMapper, in.target.Engine, in.outputLocale, refs,
+	)
+	return verr == nil && vRes.Status == ValidityInvalid && stageHasBlockingFinding(techFindings)
 }

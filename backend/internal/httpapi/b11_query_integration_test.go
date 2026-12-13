@@ -1193,3 +1193,80 @@ func TestB11QueryAccessScopeAndEligibilityIntegration(t *testing.T) {
 		t.Fatalf("dual-role requester/approver must see own request in scope=reviewer with can_decide=true: %s", raw)
 	}
 }
+
+// TestB11ApprovalDisabledCurrentUserAndRequestError verifies that GET /users/me exposes query_approval_enabled
+// and that disabled approval rejects both access-request creation and grant renewal with 1010 query_approval_disabled.
+func TestB11ApprovalDisabledCurrentUserAndRequestError(t *testing.T) {
+	fx := newB11Fixture(t)
+
+	assertApprovalEnabled := func(client testClient, want bool) {
+		t.Helper()
+		c, b, r := client.do("GET", "/api/v4/users/me", nil, false)
+		if c != 200 || errCode(b) != 0 {
+			t.Fatalf("GET /users/me: %d %s", c, r)
+		}
+		got, ok := b["data"].(map[string]any)["query_approval_enabled"].(bool)
+		if !ok || got != want {
+			t.Fatalf("GET /users/me query_approval_enabled = %v (present=%v), want %v", got, ok, want)
+		}
+	}
+
+	// 1. Default is enabled=true, and create an active grant while approval is enabled.
+	assertApprovalEnabled(fx.admin, true)
+	assertApprovalEnabled(fx.requester, true)
+	sessionID := fx.b11ActiveSessionHTTP(t)
+	var grantID string
+	fx.db.Raw(`select grant_id::text from query_sessions where id = ?`, sessionID).Scan(&grantID)
+	if grantID == "" {
+		t.Fatal("expected non-empty grant_id")
+	}
+
+	// 2. Disable query approval: /users/me reflects false for both admin and requester.
+	fx.b11SetApprovalEnabled(t, false)
+	assertApprovalEnabled(fx.admin, false)
+	assertApprovalEnabled(fx.requester, false)
+
+	// 3. Creating an access request when approval is disabled returns 1010 with detail query_approval_disabled.
+	until := time.Now().Add(24 * time.Hour).UTC().Format(time.RFC3339Nano)
+	code, body, raw := fx.requester.doWithHeaders("POST", "/api/v4/query-access-requests", map[string]any{
+		"flow_id":         fx.qFlowID,
+		"datasource_ids":  []string{fx.qDsID},
+		"requested_until": until,
+		"reason":          "should fail when approval disabled",
+	}, map[string]string{
+		"Idempotency-Key": "b11-disabled-req-" + uuid.NewString()[:12],
+		"X-CSRF-Token":    fx.requester.cookies["yearning_csrf"],
+	})
+	if code != 200 || errCode(body) != 1010 {
+		t.Fatalf("POST /query-access-requests when disabled: %d %s", code, raw)
+	}
+	if _, hasName := body["name"]; hasName {
+		t.Fatalf("POST /query-access-requests unexpectedly leaked symbolic name field: %v", body["name"])
+	}
+	if meta, _ := body["meta"].(map[string]any); meta["detail"] != "query_approval_disabled" {
+		t.Fatalf("POST /query-access-requests meta = %v, want detail=query_approval_disabled", body["meta"])
+	}
+
+	// 4. Renewing an existing grant when approval is disabled also returns 1010 with detail query_approval_disabled.
+	code, body, raw = fx.requester.doWithHeaders("POST", "/api/v4/query-grants/"+grantID+"/renewal-requests", map[string]any{
+		"requested_until": until,
+		"reason":          "renewal should fail when approval disabled",
+	}, map[string]string{
+		"Idempotency-Key": "b11-disabled-renew-" + uuid.NewString()[:12],
+		"X-CSRF-Token":    fx.requester.cookies["yearning_csrf"],
+	})
+	if code != 200 || errCode(body) != 1010 {
+		t.Fatalf("POST /query-grants/{id}/renewal-requests when disabled: %d %s", code, raw)
+	}
+	if _, hasName := body["name"]; hasName {
+		t.Fatalf("POST /query-grants/{id}/renewal-requests unexpectedly leaked symbolic name field: %v", body["name"])
+	}
+	if meta, _ := body["meta"].(map[string]any); meta["detail"] != "query_approval_disabled" {
+		t.Fatalf("POST /query-grants/{id}/renewal-requests meta = %v, want detail=query_approval_disabled", body["meta"])
+	}
+
+	// 5. Re-enabling approval flips /users/me back to true.
+	fx.b11SetApprovalEnabled(t, true)
+	assertApprovalEnabled(fx.admin, true)
+	assertApprovalEnabled(fx.requester, true)
+}

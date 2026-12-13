@@ -15,6 +15,7 @@ import { Alert, AlertDescription, AlertTitle } from "@/shared/components/ui/aler
 import { Badge } from "@/shared/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/shared/components/ui/card";
 import { PasswordInput } from "@/shared/components/ui/password-input";
+import { FieldError, RequiredLabel } from "@/shared/components/form-field";
 import { Label } from "@/shared/components/ui/label";
 import {
   Select,
@@ -216,11 +217,13 @@ function PasswordChangeForm() {
   const [oldPassword, setOldPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
+  const [attemptedSubmit, setAttemptedSubmit] = useState(false);
 
   const changeMutation = useMutation({
     mutationFn: () =>
       changeMyPassword({ old_password: oldPassword, new_password: newPassword }),
     onSuccess: () => {
+      setAttemptedSubmit(false);
       toast.success(t("profile.security.changed"));
       window.dispatchEvent(new CustomEvent(SESSION_EXPIRED_EVENT));
       void navigate("/login");
@@ -240,6 +243,22 @@ function PasswordChangeForm() {
     newPassword.length < MIN_PASSWORD_LENGTH ||
     confirmPassword === "" ||
     confirmMismatch;
+  const oldPasswordError =
+    attemptedSubmit && oldPassword === ""
+      ? t("validation.required", { field: t("profile.security.oldPassword") })
+      : null;
+  const newPasswordError = attemptedSubmit
+    ? newPassword === ""
+      ? t("validation.required", { field: t("profile.security.newPassword") })
+      : newPassword.length < MIN_PASSWORD_LENGTH
+        ? t("profile.security.policyHint")
+        : null
+    : null;
+  const confirmPasswordError = confirmMismatch
+    ? t("profile.security.confirmMismatch")
+    : attemptedSubmit && confirmPassword === ""
+      ? t("validation.required", { field: t("profile.security.confirmPassword") })
+      : null;
 
   const error = changeMutation.error;
   const errorDisplay = error == null ? null : describeError(error, "changeMyPassword");
@@ -255,6 +274,7 @@ function PasswordChangeForm() {
 
   const handleSubmit = (event: SyntheticEvent<HTMLFormElement>) => {
     event.preventDefault();
+    setAttemptedSubmit(true);
     if (changeMutation.isPending || clientInvalid) return;
     changeMutation.mutate();
   };
@@ -262,44 +282,56 @@ function PasswordChangeForm() {
   return (
     <form className="flex max-w-sm flex-col gap-3" onSubmit={handleSubmit} noValidate>
       <div className="flex flex-col gap-1.5">
-        <Label htmlFor="profile-old-password">{t("profile.security.oldPassword")}</Label>
+        <RequiredLabel htmlFor="profile-old-password" required>
+          {t("profile.security.oldPassword")}
+        </RequiredLabel>
         <PasswordInput
           id="profile-old-password"
           autoComplete="current-password"
           value={oldPassword}
           onChange={(event) => { setOldPassword(event.target.value); }}
+          required
+          aria-invalid={oldPasswordError !== null}
           data-testid="profile-old-password"
         />
+        <FieldError message={oldPasswordError} testId="profile-old-password-error" />
       </div>
       <div className="flex flex-col gap-1.5">
-        <Label htmlFor="profile-new-password">{t("profile.security.newPassword")}</Label>
+        <RequiredLabel htmlFor="profile-new-password" required>
+          {t("profile.security.newPassword")}
+        </RequiredLabel>
         <PasswordInput
           id="profile-new-password"
           autoComplete="new-password"
           value={newPassword}
           onChange={(event) => { setNewPassword(event.target.value); }}
           aria-describedby="profile-new-password-hint"
+          required
+          aria-invalid={newPasswordError !== null}
           data-testid="profile-new-password"
         />
         <p id="profile-new-password-hint" className="text-muted-foreground text-xs">
           {t("profile.security.policyHint")}
         </p>
+        <FieldError message={newPasswordError} testId="profile-new-password-error" />
       </div>
       <div className="flex flex-col gap-1.5">
-        <Label htmlFor="profile-confirm-password">{t("profile.security.confirmPassword")}</Label>
+        <RequiredLabel htmlFor="profile-confirm-password" required>
+          {t("profile.security.confirmPassword")}
+        </RequiredLabel>
         <PasswordInput
           id="profile-confirm-password"
           autoComplete="new-password"
           value={confirmPassword}
           onChange={(event) => { setConfirmPassword(event.target.value); }}
-          aria-invalid={confirmMismatch || undefined}
+          required
+          aria-invalid={confirmPasswordError !== null}
           data-testid="profile-confirm-password"
         />
-        {confirmMismatch && (
-          <p className="text-destructive text-xs" data-testid="profile-confirm-mismatch">
-            {t("profile.security.confirmMismatch")}
-          </p>
-        )}
+        <FieldError
+          message={confirmPasswordError}
+          testId={confirmMismatch ? "profile-confirm-mismatch" : "profile-confirm-password-error"}
+        />
       </div>
       {messageKey !== null && (
         <Alert variant="destructive" data-testid="profile-change-password-error">
@@ -311,7 +343,6 @@ function PasswordChangeForm() {
         <PendingButton
           type="submit"
           pending={changeMutation.isPending}
-          disabled={clientInvalid}
           data-testid="profile-change-password-submit"
         >
           {t("profile.security.submit")}

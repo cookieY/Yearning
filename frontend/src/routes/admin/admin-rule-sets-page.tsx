@@ -35,6 +35,7 @@ import {
   DialogTitle,
 } from "@/shared/components/ui/dialog";
 import { Input } from "@/shared/components/ui/input";
+import { FieldError, RequiredLabel } from "@/shared/components/form-field";
 import { Label } from "@/shared/components/ui/label";
 import { ScrollArea } from "@/shared/components/ui/scroll-area";
 import {
@@ -96,6 +97,7 @@ function RuleSetFormDialog({
   // §18.80: add client-side search (name + description substring) and select-all to the combination list for
   // efficient skill selection across long skill catalogs.
   const [toolSearch, setToolSearch] = useState("");
+  const [nameError, setNameError] = useState<string | null>(null);
   const [errorKey, setErrorKey] = useState<string | null>(null);
   const [errorRequestId, setErrorRequestId] = useState<string | null>(null);
 
@@ -157,8 +159,14 @@ function RuleSetFormDialog({
   const submit = () => {
     setErrorKey(null);
     setErrorRequestId(null);
+    const trimmedName = form.name.trim();
+    if (trimmedName === "") {
+      setNameError(t("validation.required", { field: t("admin.ruleSets.name") }));
+      return;
+    }
+    setNameError(null);
     const write: RuleSetWrite = {
-      name: form.name,
+      name: trimmedName,
       enabled: form.enabled,
       // Pure prompt-tool combination: the rules object is structurally
       // empty in v4 (ai-review-production PRD 9.3.1).
@@ -213,13 +221,19 @@ function RuleSetFormDialog({
         <div className="flex flex-col gap-3">
           <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
             <div className="flex flex-col gap-1">
-              <Label htmlFor="rule-set-name">{t("admin.ruleSets.name")}</Label>
+              <RequiredLabel htmlFor="rule-set-name">{t("admin.ruleSets.name")}</RequiredLabel>
               <Input
                 id="rule-set-name"
                 value={form.name}
-                onChange={(event) => { setForm({ ...form, name: event.target.value }); }}
+                onChange={(event) => {
+                  setNameError(null);
+                  setForm({ ...form, name: event.target.value });
+                }}
+                required
+                aria-invalid={nameError !== null}
                 data-testid="rule-set-name"
               />
+              <FieldError message={nameError} testId="rule-set-name-error" />
             </div>
             <div className="flex items-center gap-2">
               <Checkbox

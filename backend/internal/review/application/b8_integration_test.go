@@ -317,19 +317,14 @@ func TestB8Gate2SkillBlockingViaModel(t *testing.T) {
 	builtinID := b.seedBuiltinRow(t, "builtin.dml-require-where")
 	b.bindRuleSetTool(t, builtinID)
 
-	injected := false
-	wrap := func(req provider.Request) ([]byte, int, error) {
-		if strings.Contains(req.SystemPrompt, "builtin.dml-require-where") &&
-			strings.Contains(req.SystemPrompt, "unbounded_mutation") &&
-			strings.Contains(req.SystemPrompt, "finding_key: builtin.dml-require-where") &&
-			strings.Contains(req.SystemPrompt, "effective_severity: critical") {
-			injected = true // Deterministic injection reaches the model context
-		}
+	providerCalls := 0
+	failFastDial := func(req provider.Request) ([]byte, int, error) {
+		providerCalls++
 		return builtinDial("builtin.dml-require-where")(req)
 	}
-	runID := b.runAgentSQL(t, b.fakeDial(wrap), "update orders set amount = 0;\n", "b8-g2-skill")
-	if !injected {
-		t.Fatal("builtin skill knowledge not injected into provider context")
+	runID := b.runAgentSQL(t, b.fakeDial(failFastDial), "update orders set amount = 0;\n", "b8-g2-skill-fast")
+	if providerCalls != 0 {
+		t.Fatalf("expected deterministic builtin fail-fast to skip provider, got %d calls", providerCalls)
 	}
 	var state string
 	var biz *int32
@@ -348,12 +343,28 @@ func TestB8Gate2SkillBlockingViaModel(t *testing.T) {
 	if stageState != "blocked" || stageGate {
 		t.Fatalf("stage %s gate=%v", stageState, stageGate)
 	}
-	// Once an injected mandatory rule is actually violated, even a raw High returned by the model must
-	// be normalized to Critical.
 	if n := count(t, b.db, `select count(*) from review_findings f
 		join stage_review_snapshots s on s.id = f.stage_review_id
 		where s.review_run_id = ? and f.severity = 'critical'`, runID); n != 1 {
 		t.Fatalf("skill finding want 1, got %d", n)
+	}
+
+	// Compliant SQL still injects the built-in skill definition into the AI prompt.
+	injected := false
+	wrap := func(req provider.Request) ([]byte, int, error) {
+		if strings.Contains(req.SystemPrompt, "builtin.dml-require-where") &&
+			strings.Contains(req.SystemPrompt, "unbounded_mutation") &&
+			strings.Contains(req.SystemPrompt, "finding_key: builtin.dml-require-where") &&
+			strings.Contains(req.SystemPrompt, "effective_severity: critical") {
+			injected = true
+		}
+		return cleanEvidenceDial(req)
+	}
+	if runID := b.runAgentSQL(t, b.fakeDial(wrap), "update orders set amount = 0 where id = 1;\n", "b8-g2-skill-pass"); runID == "" {
+		t.Fatal("expected non-empty review run id")
+	}
+	if !injected {
+		t.Fatal("builtin skill knowledge not injected into provider context for compliant SQL")
 	}
 }
 
@@ -837,16 +848,68 @@ func TestB8Gate7BuiltinSkillGovernance(t *testing.T) {
 	if disabled.State != "disabled" || disabled.Version != reread.Version+1 {
 		t.Fatalf("state transition view mismatch: %+v", disabled)
 	}
-	if err := f.svc.DeletePromptTool(ctx, builtinID, disabled.Version); err == nil {
+
+	// Built-in i18n view switches description + knowledge_text for en-US while keeping canonical DB definition & config_hash.
+	if err := f.db.Exec(`
+		update prompt_tools set description = ?, i18n = ?::jsonb where id = ?`,
+		"\u884c\u6570\u4e0d\u5f97\u8d85\u8fc7{{max_affect_rows}}",
+		`{"en-US":{"description":"Estimated affected rows must not exceed {{max_affect_rows}}","knowledge_text":"Rule: EN affected rows must not exceed {{max_affect_rows}}."},"zh-CN":{"finding_title":"zh-t","finding_message":"zh-m","finding_suggestion":"zh-s"}}`,
+		builtinID,
+	).Error; err != nil {
+		t.Fatal(err)
+	}
+	zhView, err := f.svc.GetPromptTool(ctx, builtinID, "zh-CN")
+	if err != nil {
+		t.Fatal(err)
+	}
+	enView, err := f.svc.GetPromptTool(ctx, builtinID, "en-US")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if zhView.Description == enView.Description || zhView.Definition.KnowledgeText == enView.Definition.KnowledgeText {
+		t.Fatalf("expected distinct zh-CN and en-US built-in views: zh=%+v en=%+v", zhView, enView)
+	}
+	listedEN, _, err := f.svc.ListPromptTools(ctx, 10, "", "builtin.max-affect-rows", "en-US")
+	if err != nil || len(listedEN) != 1 || listedEN[0].Description != enView.Description {
+		t.Fatalf("ListPromptTools(en-US) mismatch: items=%+v err=%v", listedEN, err)
+	}
+	tamperedEN := enView.Definition
+	tamperedEN.KnowledgeText = "tampered english rule text"
+	if _, err := f.svc.ReplacePromptToolForEngine(ctx, builtinID, enView.Version, enView.Name, enView.State, enView.Engine, enView.Parameters, tamperedEN, enView.Description, "en-US"); err == nil {
+		t.Fatal("tampered en-US built-in knowledge_text must be rejected")
+	}
+	enReenabled, err := f.svc.ReplacePromptToolForEngine(ctx, builtinID, enView.Version, enView.Name, "enabled", enView.Engine, map[string]any{"max_affect_rows": int64(2500)}, enView.Definition, enView.Description, "en-US")
+	if err != nil {
+		t.Fatalf("en-US built-in parameter update must succeed: %v", err)
+	}
+	if enReenabled.Description != enView.Description || enReenabled.Definition.KnowledgeText != enView.Definition.KnowledgeText {
+		t.Fatalf("en-US response after replace must stay localized: got=%+v wantDesc=%q", enReenabled, enView.Description)
+	}
+	zhAfterEN, err := f.svc.GetPromptTool(ctx, builtinID, "zh-CN")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if zhAfterEN.Definition.KnowledgeText != zhView.Definition.KnowledgeText || zhAfterEN.Parameters["max_affect_rows"] != int64(2500) {
+		t.Fatalf("canonical zh-CN DB definition must stay intact after en-US replace: %+v", zhAfterEN)
+	}
+
+	if err := f.svc.DeletePromptTool(ctx, builtinID, zhAfterEN.Version); err == nil {
 		t.Fatal("builtin delete must be rejected")
 	}
 
-	// User-defined custom skills are unaffected (can be deleted normally).
-	tool, err := f.svc.CreatePromptTool(ctx, f.userID, "b8-user-tool", "draft", PromptToolDefinition{
+	// User-defined custom skills are unaffected by i18n locale switching and can be deleted normally.
+	tool, err := f.svc.CreatePromptToolForEngine(ctx, f.userID, "b8-user-tool", "draft", "all", nil, PromptToolDefinition{
 		KnowledgeText: "Standard user skill", MaxSeverity: "low", Version: 1,
-	})
+	}, "Custom user rule description")
 	if err != nil {
 		t.Fatal(err)
+	}
+	toolEN, err := f.svc.GetPromptTool(ctx, tool.ID, "en-US")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if toolEN.Description != "Custom user rule description" || toolEN.Definition.KnowledgeText != "Standard user skill" {
+		t.Fatalf("custom rule must remain unaffected by locale switch: %+v", toolEN)
 	}
 	if err := f.svc.DeletePromptTool(ctx, tool.ID, tool.Version); err != nil {
 		t.Fatalf("user tool delete: %v", err)
@@ -871,19 +934,27 @@ func TestB8MigrationSkillPackageIntegrity(t *testing.T) {
 		Definition []byte
 		ConfigHash string
 		State      string
+		I18n       []byte
 	}
-	if err := db.Raw(`select name, coalesce(engine,'all') as engine, parameters, definition, config_hash, state
+	if err := db.Raw(`select name, coalesce(engine,'all') as engine, parameters, definition, config_hash, state, i18n
 		from prompt_tools where is_builtin order by name`).Scan(&rows).Error; err != nil {
 		t.Fatal(err)
 	}
-	if len(rows) != 48 {
-		t.Fatalf("builtin package want 48 skills, got %d", len(rows))
+	if len(rows) != 50 {
+		t.Fatalf("builtin package want 50 skills, got %d", len(rows))
 	}
 	mysqlCount := 0
 	for _, r := range rows {
 		def := PromptToolDefinition{}
 		if err := json.Unmarshal(r.Definition, &def); err != nil {
 			t.Fatalf("%s: %v", r.Name, err)
+		}
+		i18nMap := parsePromptToolI18n(r.I18n)
+		if enCopy := i18nMap["en-US"]; enCopy.Description == "" || enCopy.KnowledgeText == "" || enCopy.FindingTitle == "" {
+			t.Fatalf("%s missing en-US i18n copy in migrated DB: %+v", r.Name, enCopy)
+		}
+		if zhCopy := i18nMap["zh-CN"]; zhCopy.FindingTitle == "" || zhCopy.FindingMessage == "" || zhCopy.FindingSuggestion == "" {
+			t.Fatalf("%s missing zh-CN finding i18n copy in migrated DB: %+v", r.Name, zhCopy)
 		}
 		params := map[string]any{}
 		if len(r.Parameters) > 0 {
@@ -905,8 +976,8 @@ func TestB8MigrationSkillPackageIntegrity(t *testing.T) {
 			}
 		}
 	}
-	if mysqlCount != 8 {
-		t.Fatalf("mysql-engine builtins want 8, got %d", mysqlCount)
+	if mysqlCount != 9 {
+		t.Fatalf("mysql-engine builtins want 9, got %d", mysqlCount)
 	}
 }
 

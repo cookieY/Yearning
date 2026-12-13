@@ -12,6 +12,7 @@ import {
 } from "./use-assistant";
 import { describeError } from "@/shared/api/error-display";
 import { InlineCodeText } from "@/shared/components/inline-code-text";
+import { FieldError, RequiredLabel } from "@/shared/components/form-field";
 import { appToast } from "@/shared/components/shadcn-dashboard/sonner/sonner-08";
 import { writeClipboardText } from "@/shared/lib/clipboard";
 import { Alert, AlertDescription } from "@/shared/components/ui/alert";
@@ -86,6 +87,7 @@ export function SqlDraftCard({
   const [orderTitle, setOrderTitle] = useState("");
   const [orderDescription, setOrderDescription] = useState("");
   const [rollbackEnabled, setRollbackEnabled] = useState(true);
+  const [attemptedSubmit, setAttemptedSubmit] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [precheckedDraft, setPrecheckedDraft] =
     useState<AssistantSqlDraft | null>(null);
@@ -159,7 +161,13 @@ export function SqlDraftCard({
     );
   };
 
+  const orderTitleError =
+    attemptedSubmit && orderTitle.trim() === ""
+      ? t("validation.required", { field: t("assistant.submitDialog.orderTitleLabel") })
+      : null;
+
   const handleConfirmSubmitOrder = () => {
+    setAttemptedSubmit(true);
     const runId = effectiveRunId;
     if (
       !effectiveFlowId ||
@@ -417,6 +425,7 @@ export function SqlDraftCard({
                   variant="default"
                   size="sm"
                   onClick={() => {
+                    setAttemptedSubmit(false);
                     setConfirmOpen(true);
                   }}
                   data-testid={`assistant-draft-open-submit-${draft.id}`}
@@ -429,7 +438,13 @@ export function SqlDraftCard({
         </CardFooter>
       )}
 
-      <Dialog open={confirmOpen} onOpenChange={setConfirmOpen}>
+      <Dialog
+        open={confirmOpen}
+        onOpenChange={(next) => {
+          setConfirmOpen(next);
+          if (!next) setAttemptedSubmit(false);
+        }}
+      >
         <DialogContent data-testid={`assistant-submit-dialog-${draft.id}`}>
           <DialogHeader>
             <DialogTitle>{t("assistant.submitDialog.title")}</DialogTitle>
@@ -453,9 +468,9 @@ export function SqlDraftCard({
             </CodeBlock>
 
             <div className="flex flex-col gap-1.5">
-              <Label htmlFor={`order-title-${draft.id}`}>
+              <RequiredLabel htmlFor={`order-title-${draft.id}`} required>
                 {t("assistant.submitDialog.orderTitleLabel")}
-              </Label>
+              </RequiredLabel>
               <Input
                 id={`order-title-${draft.id}`}
                 value={orderTitle}
@@ -464,7 +479,13 @@ export function SqlDraftCard({
                 }}
                 placeholder={t("assistant.submitDialog.orderTitlePlaceholder")}
                 maxLength={200}
+                required
+                aria-invalid={orderTitleError !== null}
                 data-testid={`assistant-submit-title-${draft.id}`}
+              />
+              <FieldError
+                message={orderTitleError}
+                testId={`assistant-submit-title-error-${draft.id}`}
               />
             </div>
 
@@ -513,7 +534,7 @@ export function SqlDraftCard({
             <Button
               type="button"
               variant="default"
-              disabled={orderTitle.trim() === "" || submitOrderMutation.isPending}
+              disabled={submitOrderMutation.isPending}
               onClick={handleConfirmSubmitOrder}
               data-testid={`assistant-submit-confirm-${draft.id}`}
             >

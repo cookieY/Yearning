@@ -38,7 +38,8 @@ type promptToolWriteRequest struct {
 }
 
 func (d *B7Deps) HandleListPromptTools(c *gin.Context) {
-	items, next, err := d.Review.ListPromptTools(c.Request.Context(), intQuery(c, "limit", 50), c.Query("after"), c.Query("q"))
+	locale := application.ResolveOutputLocale(c.GetHeader("Accept-Language"))
+	items, next, err := d.Review.ListPromptTools(c.Request.Context(), intQuery(c, "limit", 50), c.Query("after"), c.Query("q"), locale)
 	if err != nil {
 		if !writeCodedError(c, err) {
 			WriteProblem(c, http.StatusInternalServerError, "internal error")
@@ -66,7 +67,8 @@ func (d *B7Deps) HandleCreatePromptTool(c *gin.Context) {
 }
 
 func (d *B7Deps) HandleGetPromptTool(c *gin.Context) {
-	view, err := d.Review.GetPromptTool(c.Request.Context(), c.Param("prompt_tool_id"))
+	locale := application.ResolveOutputLocale(c.GetHeader("Accept-Language"))
+	view, err := d.Review.GetPromptTool(c.Request.Context(), c.Param("prompt_tool_id"), locale)
 	if err != nil {
 		if !writeCodedError(c, err) {
 			WriteProblem(c, http.StatusInternalServerError, "internal error")
@@ -86,8 +88,9 @@ func (d *B7Deps) HandleReplacePromptTool(c *gin.Context) {
 		WriteBusinessError(c, &BusinessError{Code: bizerr.CodeValidationFailed, Name: "VALIDATION_FAILED", Message: "Invalid request parameters"})
 		return
 	}
+	locale := application.ResolveOutputLocale(c.GetHeader("Accept-Language"))
 	view, err := d.Review.ReplacePromptToolForEngine(c.Request.Context(), c.Param("prompt_tool_id"), version,
-		req.Name, req.State, req.Engine, req.Parameters, req.Definition, req.Description)
+		req.Name, req.State, req.Engine, req.Parameters, req.Definition, req.Description, locale)
 	if err != nil {
 		if !writeCodedError(c, err) {
 			WriteProblem(c, http.StatusInternalServerError, "internal error")

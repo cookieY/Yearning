@@ -65,30 +65,33 @@ func TestAdapterSuite_PostgresSearchPathProbeResolveAndApply(t *testing.T) {
 			Effective:      []string{"pg_catalog", first, second},
 			CreationSchema: first,
 		}
-		relation, found, err := database.ResolvePostgresRelation(ctx, env.review, path, "shadow")
-		if err != nil || !found {
-			t.Fatalf("resolve shadow: relation=%+v found=%v err=%v", relation, found, err)
+		lookups, err := database.LookupPostgresRelations(ctx, env.review, path, []string{"shadow", "absent_relation"})
+		if err != nil || len(lookups) != 2 {
+			t.Fatalf("lookup shadow: lookups=%+v err=%v", lookups, err)
 		}
-		if relation.Schema != first || relation.Kind != database.PostgresRelationView {
-			t.Fatalf("earlier view must shadow later table: %+v", relation)
+		if lookups[0].PresentBySchema[first] != database.PostgresRelationView {
+			t.Fatalf("earlier view must shadow later table: %+v", lookups[0])
 		}
 
 		if _, err := env.admin.ExecContext(ctx,
 			"DROP VIEW "+firstQ+`.shadow`); err != nil {
 			t.Fatal(err)
 		}
-		relation, found, err = database.ResolvePostgresRelation(ctx, env.review, path, "shadow")
-		if err != nil || !found || relation.Schema != second ||
-			relation.Kind != database.PostgresRelationTable {
-			t.Fatalf("resolve later table: relation=%+v found=%v err=%v", relation, found, err)
+		lookups, err = database.LookupPostgresRelations(ctx, env.review, path, []string{"shadow", "absent_relation"})
+		if err != nil || len(lookups) != 2 {
+			t.Fatalf("lookup after view drop: lookups=%+v err=%v", lookups, err)
 		}
-		if _, found, err = database.ResolvePostgresRelation(ctx, env.review, path, "absent_relation"); err != nil || found {
-			t.Fatalf("complete absence: found=%v err=%v", found, err)
+		if _, hasFirst := lookups[0].PresentBySchema[first]; hasFirst ||
+			lookups[0].PresentBySchema[second] != database.PostgresRelationTable {
+			t.Fatalf("resolve later table: %+v", lookups[0])
+		}
+		if len(lookups[1].PresentBySchema) != 0 {
+			t.Fatalf("complete absence: %+v", lookups[1])
 		}
 
 		ddlSQL := "CREATE TABLE path_ddl (id BIGINT)"
-		if _, err := database.ExecuteDDLWithSearchPath(
-			ctx, env.adapter, env.exec, []string{second}, ddlSQL,
+		if _, err := database.ExecuteDDLWithSearchPathInspectedBeforeSend(
+			ctx, env.adapter, env.exec, []string{second}, ddlSQL, nil,
 		); err != nil {
 			t.Fatalf("DDL with search path: %v", err)
 		}
@@ -126,9 +129,9 @@ func TestAdapterSuite_PostgresSearchPathProbeResolveAndApply(t *testing.T) {
 		beforeSendAborted := fmt.Sprintf("path_abort_%d", suffix)
 		beforeSendSQL := "CREATE TABLE " + beforeSendAborted + " (id BIGINT)"
 		callbackErr := errors.New("before-send callback rejected")
-		if _, err := database.ExecuteDDLWithSearchPathBeforeSend(
+		if _, err := database.ExecuteDDLWithSearchPathInspectedBeforeSend(
 			ctx, env.adapter, env.exec, []string{second}, beforeSendSQL,
-			func(context.Context) error { return callbackErr },
+			func(context.Context, *sql.Conn) error { return callbackErr },
 		); !errors.Is(err, callbackErr) {
 			t.Fatalf("before-send callback error = %v, want %v", err, callbackErr)
 		}

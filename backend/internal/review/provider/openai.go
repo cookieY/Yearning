@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/cookieY/YearningX/backend/internal/review/promptprofile"
 )
@@ -270,7 +271,7 @@ func (a *OpenAIAdapter) reviewStructuredMode(ctx context.Context, req Request, m
 		ReasoningEffort: configString(a.Endpoint.Configuration, "reasoning_effort"),
 	}
 	remainingBudget := maxHTTPRequestsPerStructuredCall
-	body, usage, calls, effectiveMax, healed, err := a.postWithOverflowRetry(ctx, cr, true, &remainingBudget)
+	body, finishReason, usage, calls, effectiveMax, healed, err := a.postWithOverflowRetry(ctx, cr, true, &remainingBudget)
 	if err != nil {
 		return CallOutcome{Calls: calls}, err
 	}
@@ -280,16 +281,27 @@ func (a *OpenAIAdapter) reviewStructuredMode(ctx context.Context, req Request, m
 	}
 	// Preserve reported usage on schema_failed records (Usage-02), then attempt at most one schema repair turn.
 	markLastCallOutcome(calls, CallOutcomeSchemaFailed)
+	truncated1 := strings.EqualFold(finishReason, "length")
 	if remainingBudget <= 0 {
+		if truncated1 {
+			return CallOutcome{Calls: calls}, fmt.Errorf("%w: %v", ErrOutputTruncated, decodeErr)
+		}
 		return CallOutcome{Calls: calls}, fmt.Errorf("%w: %v", ErrSchemaInvalid, decodeErr)
 	}
 	repair := cr
 	if len(repair.Messages) == 2 {
+		repairPrompt := "The previous response violated the required JSON schema (" +
+			decodeErr.Error() + "). Respond again with JSON strictly matching the schema. Do not add fields."
+		if truncated1 {
+			repairPrompt = "The previous response was truncated before completing valid JSON. Respond again with a single complete, valid JSON object strictly matching the schema. Keep summary, titles, messages, and suggestions concise so the full JSON fits well within the token limit."
+		}
 		repair.Messages = append(repair.Messages,
-			chatMessage{Role: "assistant", Content: string(body)},
-			chatMessage{Role: "user", Content: "The previous response violated the required JSON schema (" +
-				decodeErr.Error() + "). Respond again with JSON strictly matching the schema. Do not add fields."})
+			chatMessage{Role: "assistant", Content: compactRepairAssistantSnippet(body, truncated1)},
+			chatMessage{Role: "user", Content: repairPrompt})
 	} else {
+		if truncated1 {
+			return CallOutcome{Calls: calls}, fmt.Errorf("%w: %v", ErrOutputTruncated, decodeErr)
+		}
 		return CallOutcome{Calls: calls}, fmt.Errorf("%w: %v", ErrSchemaInvalid, decodeErr)
 	}
 	if healed && effectiveMax == 0 {
@@ -302,7 +314,7 @@ func (a *OpenAIAdapter) reviewStructuredMode(ctx context.Context, req Request, m
 			repair.MaxTokens = effectiveMax
 		}
 	}
-	body2, usage2, calls2, _, _, err := a.postWithOverflowRetry(ctx, repair, !healed, &remainingBudget)
+	body2, finishReason2, usage2, calls2, _, _, err := a.postWithOverflowRetry(ctx, repair, !healed, &remainingBudget)
 	calls = append(calls, calls2...)
 	if err != nil {
 		return CallOutcome{Calls: calls}, err
@@ -310,11 +322,42 @@ func (a *OpenAIAdapter) reviewStructuredMode(ctx context.Context, req Request, m
 	out2, decodeErr2 := decodeStructured(body2, req.ReviewRunID)
 	if decodeErr2 != nil {
 		markLastCallOutcome(calls, CallOutcomeSchemaFailed)
+		if strings.EqualFold(finishReason2, "length") || truncated1 {
+			return CallOutcome{Calls: calls}, fmt.Errorf("%w: %v", ErrOutputTruncated, decodeErr2)
+		}
 		return CallOutcome{Calls: calls}, fmt.Errorf("%w: %v", ErrSchemaInvalid, decodeErr2)
 	}
 	usage.InputTokens += usage2.InputTokens
 	usage.OutputTokens += usage2.OutputTokens
 	return CallOutcome{Response: out2, Usage: usage, Calls: calls}, nil
+}
+
+func compactRepairAssistantSnippet(body []byte, truncated bool) string {
+	trimmed := strings.TrimSpace(string(body))
+	limit := 1200
+	if truncated {
+		limit = 256
+	}
+	if len(trimmed) <= limit {
+		return trimmed
+	}
+	cut := 0
+	for i := range trimmed {
+		if i > limit {
+			break
+		}
+		cut = i
+	}
+	if cut == 0 {
+		for cut < len(trimmed) && cut < limit {
+			_, w := utf8.DecodeRuneInString(trimmed[cut:])
+			if cut+w > limit {
+				break
+			}
+			cut += w
+		}
+	}
+	return trimmed[:cut] + "..."
 }
 
 func toPromptMessages(msgs []chatMessage) []PromptMessage {
@@ -325,10 +368,10 @@ func toPromptMessages(msgs []chatMessage) []PromptMessage {
 	return out
 }
 
-func (a *OpenAIAdapter) postWithOverflowRetry(ctx context.Context, cr chatRequest, allowRetry bool, remaining *int) ([]byte, Usage, []CallRecord, int, bool, error) {
-	body, usage, calls, err := a.postBounded(ctx, cr, remaining)
+func (a *OpenAIAdapter) postWithOverflowRetry(ctx context.Context, cr chatRequest, allowRetry bool, remaining *int) ([]byte, string, Usage, []CallRecord, int, bool, error) {
+	body, finishReason, usage, calls, err := a.postBounded(ctx, cr, remaining)
 	if err == nil {
-		return body, usage, calls, cr.MaxTokens, false, nil
+		return body, finishReason, usage, calls, cr.MaxTokens, false, nil
 	}
 	var se *statusError
 	if allowRetry && cr.MaxTokens > 0 && errors.As(err, &se) {
@@ -337,12 +380,12 @@ func (a *OpenAIAdapter) postWithOverflowRetry(ctx context.Context, cr chatReques
 		maxCtx, promptTokens, _ := ParseContextLengthOverflow(rawBody)
 		if promptTooLong {
 			RecordOverflowHeal(OverflowHealOutcomeFastFail, "review_provider", a.Endpoint.ModelName, cr.MaxTokens, 0, maxCtx, promptTokens)
-			return nil, Usage{}, calls, cr.MaxTokens, false, fmt.Errorf("provider: prompt exceeds model context window: %w", err)
+			return nil, "", Usage{}, calls, cr.MaxTokens, false, fmt.Errorf("provider: prompt exceeds model context window: %w", err)
 		}
 		if retry && *remaining > 0 {
 			retryReq := cr
 			retryReq.MaxTokens = nextMax
-			body2, usage2, calls2, err2 := a.postBounded(ctx, retryReq, remaining)
+			body2, finishReason2, usage2, calls2, err2 := a.postBounded(ctx, retryReq, remaining)
 			calls = append(calls, calls2...)
 			if err2 != nil {
 				RecordOverflowHeal(OverflowHealOutcomeFastFail, "review_provider", a.Endpoint.ModelName, cr.MaxTokens, nextMax, maxCtx, promptTokens)
@@ -351,10 +394,10 @@ func (a *OpenAIAdapter) postWithOverflowRetry(ctx context.Context, cr chatReques
 			} else {
 				RecordOverflowHeal(OverflowHealOutcomeHealed, "review_provider", a.Endpoint.ModelName, cr.MaxTokens, nextMax, maxCtx, promptTokens)
 			}
-			return body2, usage2, calls, nextMax, true, err2
+			return body2, finishReason2, usage2, calls, nextMax, true, err2
 		}
 	}
-	return nil, Usage{}, calls, cr.MaxTokens, false, err
+	return nil, "", Usage{}, calls, cr.MaxTokens, false, err
 }
 
 func markLastCallOutcome(calls []CallRecord, outcome string) {
@@ -487,33 +530,33 @@ func retryableStatus(code int) bool {
 const maxHTTPRequestsPerStructuredCall = 4
 
 // postBounded issues at most 3 attempts with linear/exponential backoff for retryable upstream failures.
-func (a *OpenAIAdapter) postBounded(ctx context.Context, cr chatRequest, remaining *int) ([]byte, Usage, []CallRecord, error) {
+func (a *OpenAIAdapter) postBounded(ctx context.Context, cr chatRequest, remaining *int) ([]byte, string, Usage, []CallRecord, error) {
 	var calls []CallRecord
 	var lastErr error
 	for attempt := 0; attempt < 3 && *remaining > 0; attempt++ {
 		if attempt > 0 {
 			select {
 			case <-ctx.Done():
-				return nil, Usage{}, calls, ctx.Err()
+				return nil, "", Usage{}, calls, ctx.Err()
 			case <-time.After(time.Duration(attempt) * time.Second):
 			}
 		}
 		*remaining--
-		body, usage, rec, err := a.post(ctx, cr)
+		body, finishReason, usage, rec, err := a.post(ctx, cr)
 		if rec.ProviderID != "" {
 			calls = append(calls, rec)
 		}
 		if err == nil {
-			return body, usage, calls, nil
+			return body, finishReason, usage, calls, nil
 		}
 		lastErr = err
 		var se *statusError
 		if errors.As(err, &se) && retryableStatus(se.code) && !isRelayFormatError(se) {
 			continue
 		}
-		return nil, Usage{}, calls, err
+		return nil, "", Usage{}, calls, err
 	}
-	return nil, Usage{}, calls, lastErr
+	return nil, "", Usage{}, calls, lastErr
 }
 
 type statusError struct {
@@ -553,18 +596,20 @@ func boundedErrorBody(body []byte) string {
 }
 
 // post executes one HTTP POST /chat/completions call and records a CallRecord for every sent request.
-func (a *OpenAIAdapter) post(ctx context.Context, cr chatRequest) ([]byte, Usage, CallRecord, error) {
+func (a *OpenAIAdapter) post(ctx context.Context, cr chatRequest) ([]byte, string, Usage, CallRecord, error) {
+	reqCtx, cancel := withAttemptTimeout(ctx)
+	defer cancel()
 	raw, err := json.Marshal(cr)
 	if err != nil {
-		return nil, Usage{}, CallRecord{}, err
+		return nil, "", Usage{}, CallRecord{}, err
 	}
 	endpoint, err := ChatCompletionsURL(a.Endpoint.BaseURL)
 	if err != nil {
-		return nil, Usage{}, CallRecord{}, err
+		return nil, "", Usage{}, CallRecord{}, err
 	}
-	httpReq, err := NewChatCompletionsHTTPRequest(ctx, endpoint, a.Endpoint.APIKey, raw)
+	httpReq, err := NewChatCompletionsHTTPRequest(reqCtx, endpoint, a.Endpoint.APIKey, raw)
 	if err != nil {
-		return nil, Usage{}, CallRecord{}, err
+		return nil, "", Usage{}, CallRecord{}, err
 	}
 	rec := CallRecord{
 		ProviderID:      a.Endpoint.ProviderID,
@@ -577,22 +622,22 @@ func (a *OpenAIAdapter) post(ctx context.Context, cr chatRequest) ([]byte, Usage
 	resp, err := a.Client.Inner.Do(httpReq)
 	if err != nil {
 		rec.Outcome = CallOutcomeError
-		return nil, Usage{}, rec, err
+		return nil, "", Usage{}, rec, err
 	}
 	defer resp.Body.Close()
 	rec.HTTPStatus = resp.StatusCode
 	body, err := ReadBoundedResponseBody(resp.Body)
 	if err != nil {
 		rec.Outcome = CallOutcomeError
-		return nil, Usage{}, rec, err
+		return nil, "", Usage{}, rec, err
 	}
 	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
 		rec.Outcome = CallOutcomeError
-		return nil, Usage{}, rec, fmt.Errorf("%w: status %d: %s", ErrRejected, resp.StatusCode, upstreamSnapshot(body))
+		return nil, "", Usage{}, rec, fmt.Errorf("%w: status %d: %s", ErrRejected, resp.StatusCode, upstreamSnapshot(body))
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		rec.Outcome = CallOutcomeError
-		return nil, Usage{}, rec, &statusError{
+		return nil, "", Usage{}, rec, &statusError{
 			code:     resp.StatusCode,
 			snapshot: upstreamSnapshot(body),
 			rawBody:  boundedErrorBody(body),
@@ -601,7 +646,7 @@ func (a *OpenAIAdapter) post(ctx context.Context, cr chatRequest) ([]byte, Usage
 	var cr2 chatResponse
 	if err := json.Unmarshal(body, &cr2); err != nil {
 		rec.Outcome = CallOutcomeError
-		return nil, Usage{}, rec, fmt.Errorf("%w: %v", ErrSchemaInvalid, err)
+		return nil, "", Usage{}, rec, fmt.Errorf("%w: %v", ErrSchemaInvalid, err)
 	}
 	detail := parseUsageDetail(cr2.Usage)
 	rec.Detail = detail
@@ -620,15 +665,16 @@ func (a *OpenAIAdapter) post(ctx context.Context, cr chatRequest) ([]byte, Usage
 		if len(msg) > 300 {
 			msg = msg[:300]
 		}
-		return nil, Usage{}, rec, fmt.Errorf("provider: api error type=%s: %s", cr2.Error.Type, msg)
+		return nil, "", Usage{}, rec, fmt.Errorf("provider: api error type=%s: %s", cr2.Error.Type, msg)
 	}
 	if len(cr2.Choices) == 0 {
 		rec.Outcome = CallOutcomeError
-		return nil, Usage{}, rec, fmt.Errorf("%w: empty choices", ErrSchemaInvalid)
+		return nil, "", Usage{}, rec, fmt.Errorf("%w: empty choices", ErrSchemaInvalid)
 	}
 	content := cr2.Choices[0].Message.Content
+	finishReason := cr2.Choices[0].FinishReason
 	rec.Outcome = CallOutcomeOK
-	return []byte(content), usage, rec, nil
+	return []byte(content), finishReason, usage, rec, nil
 }
 
 // parseUsageDetail parses vendor usage fields into tri-state pointers (nil = unknown/invalid).
@@ -726,57 +772,6 @@ func configString(cfg map[string]any, key string) string {
 		}
 	}
 	return ""
-}
-
-// compileOutputSchema returns the strict JSON Schema enforced on model review outputs.
-func compileOutputSchema() any {
-	sev := map[string]any{"type": "string", "enum": []string{"info", "low", "medium", "high", "critical"}}
-	cat := map[string]any{"type": "string", "enum": []string{"correctness", "performance", "availability", "security", "governance", "compatibility", "operability"}}
-	uuidStr := func() map[string]any { return map[string]any{"type": "string"} }
-	return map[string]any{
-		"type": "object",
-		"properties": map[string]any{
-			"schema_version": map[string]any{"type": "integer"},
-			"review_run_id":  uuidStr(),
-			"outcome":        map[string]any{"type": "string", "enum": []string{"complete", "partial"}},
-			"summary":        map[string]any{"type": "string"},
-			"findings": map[string]any{
-				"type": "array",
-				"items": map[string]any{
-					"type": "object",
-					"properties": map[string]any{
-						"finding_key":           map[string]any{"type": "string"},
-						"category":              cat,
-						"severity":              sev,
-						"title":                 map[string]any{"type": "string"},
-						"message":               map[string]any{"type": "string"},
-						"suggestion":            map[string]any{"type": "string"},
-						"fingerprint_group_ids": map[string]any{"type": "array", "items": uuidStr()},
-						"evidence_ids":          map[string]any{"type": "array", "items": uuidStr()},
-						"fact_basis":            map[string]any{"type": "string", "enum": []string{"evidence", "model_only"}},
-					},
-					"required": []string{"finding_key", "category", "severity", "title", "message",
-						"suggestion", "fingerprint_group_ids", "evidence_ids", "fact_basis"},
-					"additionalProperties": false,
-				},
-			},
-			"tool_requests": map[string]any{
-				"type": "array",
-				"items": map[string]any{
-					"type": "object",
-					"properties": map[string]any{
-						"tool_call_id": uuidStr(),
-						"tool_name":    map[string]any{"type": "string"},
-						"arguments":    map[string]any{"type": "object"},
-					},
-					"required":             []string{"tool_call_id", "tool_name", "arguments"},
-					"additionalProperties": false,
-				},
-			},
-		},
-		"required":             []string{"schema_version", "review_run_id", "outcome", "summary", "findings", "tool_requests"},
-		"additionalProperties": false,
-	}
 }
 
 func configFloatPtr(cfg map[string]any, key string) *float64 {

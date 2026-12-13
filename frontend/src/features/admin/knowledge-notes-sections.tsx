@@ -29,6 +29,7 @@ import { Alert, AlertDescription, AlertTitle } from "@/shared/components/ui/aler
 import { Badge } from "@/shared/components/ui/badge";
 import { Button } from "@/shared/components/ui/button";
 import { Input } from "@/shared/components/ui/input";
+import { FieldError, RequiredLabel } from "@/shared/components/form-field";
 import { Label } from "@/shared/components/ui/label";
 import {
   Select,
@@ -99,6 +100,7 @@ export function KnowledgeDetailPanel({
   const validScope = selected.scope_type === "datasource" || selected.scope_type === "table";
   const validSeverity = isAdvisorySeverity(selected.definition.max_severity);
   const inlineSaveBlocked = !validScope || !validSeverity;
+  const [textError, setTextError] = useState<string | null>(null);
 
   const save = () => {
     if (
@@ -107,6 +109,11 @@ export function KnowledgeDetailPanel({
     ) {
       return;
     }
+    if (effectiveText.trim() === "") {
+      setTextError(t("validation.required", { field: t("admin.knowledge.knowledgeText") }));
+      return;
+    }
+    setTextError(null);
     replaceEntry.mutate(
       {
         id: selected.id,
@@ -182,15 +189,25 @@ export function KnowledgeDetailPanel({
       ) : null}
       {selected.purpose ? <p className="text-sm">{selected.purpose}</p> : null}
       <div className="flex flex-col gap-2">
+        <RequiredLabel htmlFor="knowledge-notes-editor" required={!inlineSaveBlocked}>
+          {t("admin.knowledge.knowledgeText")}
+        </RequiredLabel>
         <Textarea
+          id="knowledge-notes-editor"
           value={effectiveText}
-          onChange={(event) => { onDraftChange(event.target.value); }}
+          onChange={(event) => {
+            setTextError(null);
+            onDraftChange(event.target.value);
+          }}
           onBlur={() => { if (dirty && !inlineSaveBlocked) save(); }}
           disabled={inlineSaveBlocked}
+          required={!inlineSaveBlocked}
+          aria-invalid={textError !== null}
           rows={8}
           data-testid="knowledge-notes-editor"
           aria-label={t("admin.knowledge.editHeader")}
         />
+        <FieldError message={textError} testId="knowledge-notes-error" />
         {dirty && !inlineSaveBlocked ? (
           <PendingButton
             size="sm"
@@ -219,6 +236,13 @@ export function KnowledgeFormDialog({
   const session = useSession();
   const datasourcesQuery = useDatasources(session.user?.can_access_admin === true);
   const [form, setForm] = useState<KnowledgeFormState>(() => initialKnowledgeForm(editing));
+  const [fieldErrors, setFieldErrors] = useState<{
+    name: string | null;
+    datasourceId: string | null;
+    databaseName: string | null;
+    tableName: string | null;
+    knowledgeText: string | null;
+  }>({ name: null, datasourceId: null, databaseName: null, tableName: null, knowledgeText: null });
   const [errorKey, setErrorKey] = useState<string | null>(null);
   const [errorRequestId, setErrorRequestId] = useState<string | null>(null);
 
@@ -242,6 +266,39 @@ export function KnowledgeFormDialog({
     ) {
       return;
     }
+    const nextErrors = {
+      name:
+        form.name.trim() === ""
+          ? t("validation.required", { field: t("admin.reviewInput.name") })
+          : null,
+      datasourceId:
+        form.datasourceId === ""
+          ? t("validation.selectRequired", { field: t("admin.knowledge.datasource") })
+          : null,
+      databaseName:
+        form.databaseName.trim() === ""
+          ? t("validation.required", { field: t("admin.knowledge.databaseName") })
+          : null,
+      tableName:
+        form.scopeType === "table" && form.tableName.trim() === ""
+          ? t("validation.required", { field: t("admin.knowledge.tableName") })
+          : null,
+      knowledgeText:
+        form.editor.definition.knowledge_text.trim() === ""
+          ? t("validation.required", { field: t("admin.knowledge.knowledgeText") })
+          : null,
+    };
+    if (
+      nextErrors.name !== null ||
+      nextErrors.datasourceId !== null ||
+      nextErrors.databaseName !== null ||
+      nextErrors.tableName !== null ||
+      nextErrors.knowledgeText !== null
+    ) {
+      setFieldErrors(nextErrors);
+      return;
+    }
+    setFieldErrors({ name: null, datasourceId: null, databaseName: null, tableName: null, knowledgeText: null });
     const write: KnowledgeEntryWrite = {
       name: form.name,
       purpose: form.purpose === "" ? undefined : form.purpose,
@@ -298,13 +355,19 @@ export function KnowledgeFormDialog({
       fields={
         <>
           <div className="flex flex-col gap-1">
-            <Label htmlFor="review-input-name">{t("admin.reviewInput.name")}</Label>
+            <RequiredLabel htmlFor="review-input-name">{t("admin.reviewInput.name")}</RequiredLabel>
             <Input
               id="review-input-name"
               value={form.name}
-              onChange={(event) => { setForm({ ...form, name: event.target.value }); }}
+              onChange={(event) => {
+                setFieldErrors((prev) => ({ ...prev, name: null }));
+                setForm({ ...form, name: event.target.value });
+              }}
+              required
+              aria-invalid={fieldErrors.name !== null}
               data-testid="review-input-name"
             />
+            <FieldError message={fieldErrors.name} testId="review-input-name-error" />
           </div>
           <ReviewInputStateSelect
             value={form.state}
@@ -351,15 +414,19 @@ export function KnowledgeFormDialog({
           {form.scopeType !== "global" ? (
             <>
               <div className="flex flex-col gap-1">
-                <Label>{t("admin.knowledge.datasource")}</Label>
+                <RequiredLabel>{t("admin.knowledge.datasource")}</RequiredLabel>
                 <Select
                   value={form.datasourceId}
                   onValueChange={(next) => {
                     if (next === null) return;
+                    setFieldErrors((prev) => ({ ...prev, datasourceId: null }));
                     setForm({ ...form, datasourceId: next });
                   }}
                 >
-                  <SelectTrigger data-testid="knowledge-datasource">
+                  <SelectTrigger
+                    aria-invalid={fieldErrors.datasourceId !== null}
+                    data-testid="knowledge-datasource"
+                  >
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -370,33 +437,50 @@ export function KnowledgeFormDialog({
                     ))}
                   </SelectContent>
                 </Select>
+                <FieldError message={fieldErrors.datasourceId} testId="knowledge-datasource-error" />
               </div>
               <div className="flex flex-col gap-1">
-                <Label htmlFor="knowledge-database">{t("admin.knowledge.databaseName")}</Label>
+                <RequiredLabel htmlFor="knowledge-database">{t("admin.knowledge.databaseName")}</RequiredLabel>
                 <Input
                   id="knowledge-database"
                   value={form.databaseName}
-                  onChange={(event) => { setForm({ ...form, databaseName: event.target.value }); }}
+                  onChange={(event) => {
+                    setFieldErrors((prev) => ({ ...prev, databaseName: null }));
+                    setForm({ ...form, databaseName: event.target.value });
+                  }}
+                  required
+                  aria-invalid={fieldErrors.databaseName !== null}
                   data-testid="knowledge-database"
                 />
+                <FieldError message={fieldErrors.databaseName} testId="knowledge-database-error" />
               </div>
             </>
           ) : null}
           {form.scopeType === "table" ? (
             <div className="flex flex-col gap-1">
-              <Label htmlFor="knowledge-table">{t("admin.knowledge.tableName")}</Label>
+              <RequiredLabel htmlFor="knowledge-table">{t("admin.knowledge.tableName")}</RequiredLabel>
               <Input
                 id="knowledge-table"
                 value={form.tableName}
-                onChange={(event) => { setForm({ ...form, tableName: event.target.value }); }}
+                onChange={(event) => {
+                  setFieldErrors((prev) => ({ ...prev, tableName: null }));
+                  setForm({ ...form, tableName: event.target.value });
+                }}
+                required
+                aria-invalid={fieldErrors.tableName !== null}
                 data-testid="knowledge-table"
               />
+              <FieldError message={fieldErrors.tableName} testId="knowledge-table-error" />
             </div>
           ) : null}
         </>
       }
       editorValue={form.editor}
-      onEditorChange={(editor) => { setForm({ ...form, editor }); }}
+      onEditorChange={(editor) => {
+        setFieldErrors((prev) => ({ ...prev, knowledgeText: null }));
+        setForm({ ...form, editor });
+      }}
+      knowledgeTextError={fieldErrors.knowledgeText}
       errorKey={errorKey}
       errorRequestId={errorRequestId}
       pending={mutation.isPending}

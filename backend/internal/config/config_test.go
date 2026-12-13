@@ -232,6 +232,55 @@ func TestLoopbackBypassAllowedOutsideProduction(t *testing.T) {
 	}
 }
 
+func TestProductionRejectsDisableCSRFEnv(t *testing.T) {
+	base := map[string]string{
+		"YEARNING_ENVIRONMENT":            "production",
+		"YEARNING_DATABASE_HOST":          "db",
+		"YEARNING_DATABASE_PORT":          "5432",
+		"YEARNING_DATABASE_USER":          "u",
+		"YEARNING_DATABASE_PASSWORD":      "p",
+		"YEARNING_DATABASE_DBNAME":        "d",
+		"YEARNING_DATABASE_SSLMODE":       "require",
+		"YEARNING_KEY_PROVIDER_PATH":      "/keyring",
+		"YEARNING_ALLOW_LOOPBACK_TARGETS": "",
+		"YEARNING_DISABLE_CSRF":           "",
+	}
+	for _, truthy := range []string{"1", "true", "TRUE", " true "} {
+		withEnv(t, base)
+		t.Setenv("YEARNING_DISABLE_CSRF", truthy)
+		_, err := Load(nil, ModeServe, "")
+		if err == nil {
+			t.Fatalf("production with YEARNING_DISABLE_CSRF=%q must fail", truthy)
+		}
+		if !strings.Contains(err.Error(), "YEARNING_DISABLE_CSRF") {
+			t.Fatalf("error must name YEARNING_DISABLE_CSRF, got: %v", err)
+		}
+	}
+}
+
+func TestDisableCSRFAllowedOutsideProduction(t *testing.T) {
+	for _, env := range []string{"", "development"} {
+		withEnv(t, map[string]string{
+			"YEARNING_DISABLE_CSRF": "true",
+		})
+		if env != "" {
+			t.Setenv("YEARNING_ENVIRONMENT", env)
+		}
+		if _, err := Load(nil, ModeMock, ""); err != nil {
+			t.Fatalf("environment=%q with YEARNING_DISABLE_CSRF must load: %v", env, err)
+		}
+		if !DisableCSRFEnabled() {
+			t.Fatalf("expected DisableCSRFEnabled() == true for environment=%q", env)
+		}
+	}
+	for _, falsy := range []string{"", "0", "false", "no"} {
+		t.Setenv("YEARNING_DISABLE_CSRF", falsy)
+		if DisableCSRFEnabled() {
+			t.Fatalf("expected DisableCSRFEnabled() == false for %q", falsy)
+		}
+	}
+}
+
 // TestProductionRequiresRetentionDSN NEW-QUERY-02 regression: production serve must explicitly
 // provide a dedicated retention-role DSN (YEARNING_RETENTION_DATABASE_DSN). The application role
 // lacks DELETE privileges on managed tables like evidence_raw_payloads and idempotency_records,
@@ -571,5 +620,40 @@ func TestRetentionDSNProductionRequiresVerifyAndRole(t *testing.T) {
 	cfg.Retention.DatabaseDSN = "host=db user=yearning_retention password=x dbname=y sslmode=verify-full"
 	if err := Validate(ModeServe, cfg); err != nil {
 		t.Fatalf("valid retention DSN rejected: %v", err)
+	}
+}
+
+func TestOutboundAllowedHostsCSVAndValidation(t *testing.T) {
+	withEnv(t, map[string]string{
+		"YEARNING_OUTBOUND_ALLOWED_HOSTS": "api.internal.example, gateway.corp.example ,,",
+	})
+	cfg, err := Load(nil, ModeMock, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"api.internal.example", "gateway.corp.example"}
+	if len(cfg.Outbound.AllowedHosts) != len(want) {
+		t.Fatalf("unexpected allowed hosts: %v", cfg.Outbound.AllowedHosts)
+	}
+	for i := range want {
+		if cfg.Outbound.AllowedHosts[i] != want[i] {
+			t.Fatalf("allowed host %d = %s, want %s", i, cfg.Outbound.AllowedHosts[i], want[i])
+		}
+	}
+
+	for _, bad := range []string{
+		"*.internal.example",
+		"198.18.2.218",
+		"[::1]",
+		"https://api.internal.example",
+		"api.internal.example:443",
+		"api internal.example",
+	} {
+		withEnv(t, map[string]string{
+			"YEARNING_OUTBOUND_ALLOWED_HOSTS": bad,
+		})
+		if _, verr := Load(nil, ModeMock, ""); verr == nil {
+			t.Fatalf("expected error for invalid YEARNING_OUTBOUND_ALLOWED_HOSTS entry %q", bad)
+		}
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"testing"
 
 	"github.com/cookieY/YearningX/backend/internal/assistant/domain"
 	"github.com/cookieY/YearningX/backend/internal/assistant/help"
@@ -20,7 +21,7 @@ func (d *DeterministicSynthesizer) Synthesize(ctx context.Context, in Synthesize
 	}
 	isEN := isEnglishLocale(in.OutputLocale)
 	// Simulate the Prompt-Based Scope Gate rejection for out-of-scope non-database requests in offline tests.
-	if help.IsOutOfScope(in.AnonymizedPrompt, string(in.Capability)) {
+	if testIsOutOfScope(in.AnonymizedPrompt, string(in.Capability)) {
 		msg := "\u6570\u636e\u5e93 AI \u52a9\u624b\u4ec5\u652f\u6301\u300c\u5e73\u53f0\u4f7f\u7528\u54a8\u8be2\u300d\u300c\u81ea\u7136\u8bed\u8a00\u751f\u6210 SQL\u300d\u4e0e\u300cSQL \u5206\u6790\u4f18\u5316\u300d\u4e09\u9879\u80fd\u529b\uff0c\u4e0d\u652f\u6301\u6570\u636e\u5e93\u9886\u57df\u4e4b\u5916\u7684\u8bf7\u6c42\u3002"
 		if isEN {
 			msg = "The Database AI Assistant only supports Platform Usage Help, Natural Language SQL Generation, and SQL Analysis & Optimization; non-database requests are out of scope."
@@ -41,7 +42,7 @@ func (d *DeterministicSynthesizer) Synthesize(ctx context.Context, in Synthesize
 	case domain.CapabilitySQLGenerate:
 		out, err = d.synthesizeGeneration(in)
 	default:
-		replyText, citations := help.AnswerPlatformHelpWithLocale(in.Actor, in.AnonymizedPrompt, in.OutputLocale)
+		replyText, citations := testAnswerPlatformHelp(in.Actor, in.AnonymizedPrompt)
 		var citedIDs []string
 		for _, c := range citations {
 			citedIDs = append(citedIDs, c.CitationID)
@@ -58,6 +59,78 @@ func (d *DeterministicSynthesizer) Synthesize(ctx context.Context, in Synthesize
 		in.OnDelta("delta", out.AssistantReply)
 	}
 	return out, err
+}
+
+var testNonDatabaseOutOfScopeSignals = []string{
+	"weather", "stock price", "recipe", "horoscope", "write a poem", "poem",
+}
+
+func testIsOutOfScope(prompt string, requestedCapability string) bool {
+	if requestedCapability == string(domain.CapabilityOutOfScope) {
+		return true
+	}
+	low := strings.ToLower(strings.TrimSpace(prompt))
+	if low == "" {
+		return false
+	}
+	for _, kw := range testNonDatabaseOutOfScopeSignals {
+		if strings.Contains(low, kw) {
+			return true
+		}
+	}
+	return false
+}
+
+func TestIsOutOfScope(t *testing.T) {
+	if !testIsOutOfScope("What is the weather in Hangzhou today? Write a poem for me", "") {
+		t.Fatalf("expected weather/poem prompt to be out of scope")
+	}
+	if testIsOutOfScope("Please insert a warehouse row into table C of database A and generate SQL", "sql_generate") {
+		t.Fatalf("expected SQL generation prompt to be in scope")
+	}
+	if testIsOutOfScope("Please analyze and optimize this slow query SELECT * FROM orders", "sql_optimize") {
+		t.Fatalf("expected SQL optimization prompt to be in scope")
+	}
+}
+
+func testAnswerPlatformHelp(actor domain.Actor, question string) (string, []domain.CitationView) {
+	ranked := help.RetrieveRelevantArticles(actor, question, "", 3)
+	var b strings.Builder
+	if !actor.IsBuiltinAdmin {
+		adminRanked := help.RetrieveRelevantArticles(domain.Actor{IsBuiltinAdmin: true}, question, "", 3)
+		for _, art := range adminRanked {
+			if art.PrimaryMatch && art.AdminOnly {
+				b.WriteString("Note: Part of your inquiry involves platform administrator (`builtin_admin`) configuration. Please contact a platform administrator for assistance.\n\n")
+				break
+			}
+		}
+	}
+	b.WriteString("Here are the matching YearningX v4.0.0 operational guides:\n")
+	var citations []domain.CitationView
+	for _, art := range ranked {
+		if !art.PrimaryMatch {
+			continue
+		}
+		b.WriteString("\n### ")
+		b.WriteString(art.TitleEN)
+		b.WriteString("\n")
+		b.WriteString(art.SummaryEN)
+		b.WriteString("\n")
+		for stepIdx, step := range art.StepsEN {
+			fmt.Fprintf(&b, "- **Step %d**: %s\n", stepIdx+1, step)
+		}
+		b.WriteString("- **Route Entry**: `")
+		b.WriteString(art.RoutePath)
+		b.WriteString("`\n")
+		rp := art.RoutePath
+		citations = append(citations, domain.CitationView{
+			CitationID: art.ID,
+			Title:      art.TitleEN,
+			SourceRef:  art.SourceRef,
+			RoutePath:  &rp,
+		})
+	}
+	return strings.TrimSpace(b.String()), citations
 }
 
 func (d *DeterministicSynthesizer) synthesizeGeneration(in SynthesizeInput) (*SynthesizeOutput, error) {

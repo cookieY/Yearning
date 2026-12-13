@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
+import { FieldError, RequiredLabel } from "@/shared/components/form-field";
 import { AlertTriangle, CheckCircle2, FlaskConical, Pencil, Trash2 } from "lucide-react";
 import type { NotificationChannel } from "@/api/generated/client/yearningV4HTTPAPI.schemas";
 import {
@@ -28,7 +29,6 @@ import {
 } from "@/shared/components/ui/dialog";
 import { DropdownMenuItem } from "@/shared/components/ui/dropdown-menu";
 import { Input } from "@/shared/components/ui/input";
-import { Label } from "@/shared/components/ui/label";
 import { Spinner } from "@/shared/components/ui/spinner";
 import { TableCell, TableRow } from "@/shared/components/ui/table";
 
@@ -55,6 +55,7 @@ export function ChannelRow({ channel, onEdit }: { channel: NotificationChannel; 
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [testDialogOpen, setTestDialogOpen] = useState(false);
   const [testRecipient, setTestRecipient] = useState("");
+  const [recipientError, setRecipientError] = useState<string | null>(null);
   const [errorText, setErrorText] = useState<string | null>(null);
 
   const triggerTestDelivery = (recipient?: string) => {
@@ -111,6 +112,7 @@ export function ChannelRow({ channel, onEdit }: { channel: NotificationChannel; 
                 if (channel.kind === "email") {
                   const defaultRecipient = (user?.email ?? "").trim() || channelFromAddress(channel);
                   setTestRecipient(defaultRecipient);
+                  setRecipientError(null);
                   setErrorText(null);
                   setTestDialogOpen(true);
                   return;
@@ -241,27 +243,43 @@ export function ChannelRow({ channel, onEdit }: { channel: NotificationChannel; 
           </DialogHeader>
           <form
             className="flex flex-col gap-3"
+            noValidate
             onSubmit={(event) => {
               event.preventDefault();
-              if (testDelivery.isPending || testRecipientInvalid) return;
+              if (testDelivery.isPending) return;
+              if (trimmedTestRecipient === "") {
+                setRecipientError(t("validation.required", { field: t("adminNotifications.testEmailDialog.recipientLabel") }));
+                return;
+              }
+              if (testRecipientInvalid) {
+                setRecipientError(t("adminNotifications.testEmailDialog.recipientHint"));
+                return;
+              }
+              setRecipientError(null);
               triggerTestDelivery(trimmedTestRecipient);
             }}
           >
             <div className="flex flex-col gap-2">
-              <Label htmlFor={`channel-test-recipient-${channel.id}`}>
+              <RequiredLabel htmlFor={`channel-test-recipient-${channel.id}`}>
                 {t("adminNotifications.testEmailDialog.recipientLabel")}
-              </Label>
+              </RequiredLabel>
               <Input
                 id={`channel-test-recipient-${channel.id}`}
                 type="email"
                 value={testRecipient}
                 placeholder={t("adminNotifications.testEmailDialog.recipientPlaceholder")}
-                onChange={(event) => { setTestRecipient(event.target.value); }}
+                onChange={(event) => {
+                  setRecipientError(null);
+                  setTestRecipient(event.target.value);
+                }}
+                required
+                aria-invalid={recipientError !== null}
                 data-testid="channel-test-recipient"
               />
               <p className="text-muted-foreground text-xs">
                 {t("adminNotifications.testEmailDialog.recipientHint")}
               </p>
+              <FieldError message={recipientError} testId="channel-test-recipient-error" />
             </div>
             {errorText !== null && (
               <Alert variant="destructive" data-testid="channel-test-email-error">
@@ -275,7 +293,6 @@ export function ChannelRow({ channel, onEdit }: { channel: NotificationChannel; 
               <PendingButton
                 type="submit"
                 pending={testDelivery.isPending}
-                disabled={testRecipientInvalid}
                 data-testid="channel-test-submit"
               >
                 {t("adminNotifications.testEmailDialog.submit")}

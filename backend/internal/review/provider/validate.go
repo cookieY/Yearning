@@ -4,6 +4,7 @@ package provider
 
 import (
 	"fmt"
+	"strings"
 	"unicode/utf8"
 
 	"github.com/google/uuid"
@@ -25,7 +26,11 @@ func ValidateOutput(r *Response, expectRunID string) error {
 		return fmt.Errorf("schema_version must be 1, got %d", r.SchemaVersion)
 	}
 	if r.ReviewRunID != expectRunID {
-		return fmt.Errorf("review_run_id mismatch")
+		if isCloseUUIDCopyDrift(r.ReviewRunID, expectRunID, 2) {
+			r.ReviewRunID = expectRunID
+		} else {
+			return fmt.Errorf("review_run_id mismatch")
+		}
 	}
 	if r.Outcome != "complete" && r.Outcome != "partial" {
 		return fmt.Errorf("outcome %q invalid", r.Outcome)
@@ -137,4 +142,103 @@ func uniqueStrings(ss []string) bool {
 		seen[s] = true
 	}
 	return true
+}
+
+// isCloseUUIDCopyDrift reports whether got and want are distinct valid 36-char UUIDs within maxDist edits.
+func isCloseUUIDCopyDrift(got, want string, maxDist int) bool {
+	if len(got) != 36 || len(want) != 36 || got == want {
+		return false
+	}
+	if _, err := uuid.Parse(got); err != nil {
+		return false
+	}
+	if _, err := uuid.Parse(want); err != nil {
+		return false
+	}
+	return ASCIIEditDistance(strings.ToLower(got), strings.ToLower(want)) <= maxDist
+}
+
+// ASCIIEditDistance computes Levenshtein edit distance over byte sequences.
+func ASCIIEditDistance(a, b string) int {
+	if len(a) == 0 {
+		return len(b)
+	}
+	if len(b) == 0 {
+		return len(a)
+	}
+	prev := make([]int, len(b)+1)
+	curr := make([]int, len(b)+1)
+	for j := range prev {
+		prev[j] = j
+	}
+	for i := 1; i <= len(a); i++ {
+		curr[0] = i
+		for j := 1; j <= len(b); j++ {
+			cost := 1
+			if a[i-1] == b[j-1] {
+				cost = 0
+			}
+			best := prev[j] + 1
+			if ins := curr[j-1] + 1; ins < best {
+				best = ins
+			}
+			if sub := prev[j-1] + cost; sub < best {
+				best = sub
+			}
+			curr[j] = best
+		}
+		prev, curr = curr, prev
+	}
+	return prev[len(b)]
+}
+
+// compileOutputSchema returns the strict JSON Schema enforced on model review outputs.
+func compileOutputSchema() any {
+	sev := map[string]any{"type": "string", "enum": []string{"info", "low", "medium", "high", "critical"}}
+	cat := map[string]any{"type": "string", "enum": []string{"correctness", "performance", "availability", "security", "governance", "compatibility", "operability"}}
+	uuidStr := func() map[string]any { return map[string]any{"type": "string"} }
+	return map[string]any{
+		"type": "object",
+		"properties": map[string]any{
+			"schema_version": map[string]any{"type": "integer"},
+			"review_run_id":  uuidStr(),
+			"outcome":        map[string]any{"type": "string", "enum": []string{"complete", "partial"}},
+			"summary":        map[string]any{"type": "string"},
+			"findings": map[string]any{
+				"type": "array",
+				"items": map[string]any{
+					"type": "object",
+					"properties": map[string]any{
+						"finding_key":           map[string]any{"type": "string"},
+						"category":              cat,
+						"severity":              sev,
+						"title":                 map[string]any{"type": "string"},
+						"message":               map[string]any{"type": "string"},
+						"suggestion":            map[string]any{"type": "string"},
+						"fingerprint_group_ids": map[string]any{"type": "array", "items": uuidStr()},
+						"evidence_ids":          map[string]any{"type": "array", "items": uuidStr()},
+						"fact_basis":            map[string]any{"type": "string", "enum": []string{"evidence", "model_only"}},
+					},
+					"required": []string{"finding_key", "category", "severity", "title", "message",
+						"suggestion", "fingerprint_group_ids", "evidence_ids", "fact_basis"},
+					"additionalProperties": false,
+				},
+			},
+			"tool_requests": map[string]any{
+				"type": "array",
+				"items": map[string]any{
+					"type": "object",
+					"properties": map[string]any{
+						"tool_call_id": uuidStr(),
+						"tool_name":    map[string]any{"type": "string"},
+						"arguments":    map[string]any{"type": "object"},
+					},
+					"required":             []string{"tool_call_id", "tool_name", "arguments"},
+					"additionalProperties": false,
+				},
+			},
+		},
+		"required":             []string{"schema_version", "review_run_id", "outcome", "summary", "findings", "tool_requests"},
+		"additionalProperties": false,
+	}
 }

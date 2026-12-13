@@ -4,6 +4,8 @@ import { apiRoute } from "@/shared/mock/api-route";
 import { readStoredAuthBehavior } from "@/shared/mock/auth-scenario-store";
 import { currentIdentity, effectiveCanAccessAdmin } from "@/shared/mock/identity-store";
 import { createMockResponder } from "@/shared/mock/kit";
+import { ensureQueryWorld } from "@/shared/mock/query/seed";
+import { approvalRequired } from "@/shared/mock/query/state";
 import { mockPublicBranding, mockSystemTimezone } from "@/shared/mock/settings-bridge";
 
 /**
@@ -77,6 +79,7 @@ function mockUser(canAccessAdmin: boolean) {
   // Identity dimension (§18.44): /users/me answers with the stored mock
   // identity — henry by default; e2e and manual testing flip it to act as
   // the frozen reviewer or the executor without a second login.
+  ensureQueryWorld();
   const identity = currentIdentity();
   return {
     id: identity.id,
@@ -91,6 +94,7 @@ function mockUser(canAccessAdmin: boolean) {
     // the profile security tab is covered by tests overriding /users/me.
     auth_provider: "local",
     system_timezone: mockSystemTimezone(),
+    query_approval_enabled: approvalRequired(),
   };
 }
 

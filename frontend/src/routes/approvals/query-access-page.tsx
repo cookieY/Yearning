@@ -3,7 +3,8 @@ import { useTranslation } from "react-i18next";
 import { Check, Eye, Stamp, X } from "lucide-react";
 import type { QueryAccessRequest } from "@/api/generated/client/yearningV4HTTPAPI.schemas";
 import { useSession } from "@/features/auth/session-provider";
-import { describeError, describeErrorText } from "@/shared/api/error-display";
+import { describeError } from "@/shared/api/error-display";
+import { describeQueryErrorText } from "@/features/query/query-error-text";
 import { appToast } from "@/shared/components/shadcn-dashboard/sonner/sonner-08";
 import { ErrorState } from "@/shared/components/status/status-components";
 import { LoadingState } from "@/shared/components/status/loading-state";
@@ -198,7 +199,9 @@ export function QueryAccessApprovalsContent() {
       setDeciding(null);
       setComment("");
     } catch (error) {
-      const errText = describeErrorText(describeError(error, "decideQueryAccess"));
+      const errText = describeQueryErrorText(describeError(error, "decideQueryAccess"), {
+        approvalDisabledKey: "query.errors.approvalDisabledDecision",
+      });
       setErrorText(errText);
       appToast.error(errText);
     }

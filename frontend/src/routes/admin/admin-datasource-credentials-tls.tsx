@@ -3,6 +3,7 @@ import type { Datasource } from "@/api/generated/client/yearningV4HTTPAPI.schema
 import { Alert, AlertDescription, AlertTitle } from "@/shared/components/ui/alert";
 import { Badge } from "@/shared/components/ui/badge";
 import { Input } from "@/shared/components/ui/input";
+import { FieldError, RequiredLabel } from "@/shared/components/form-field";
 import { Label } from "@/shared/components/ui/label";
 import { PasswordInput } from "@/shared/components/ui/password-input";
 import {
@@ -135,6 +136,7 @@ export function CredentialPurposeRow({
   purpose,
   state,
   storedStatus,
+  attemptedSubmit = false,
   onChange,
 }: {
   purpose: CredentialGroup;
@@ -144,6 +146,7 @@ export function CredentialPurposeRow({
    * view's credential_status — a group newly added in the same payload
    * cannot source a stored secret. */
   storedStatus: Record<string, boolean> | null;
+  attemptedSubmit?: boolean;
   onChange: (next: PurposeFormState) => void;
 }) {
   const { t } = useTranslation();
@@ -151,6 +154,18 @@ export function CredentialPurposeRow({
   const reuseSources = CREDENTIAL_GROUPS.filter(
     (candidate) => candidate !== purpose && hasStoredCredentialGroup(storedStatus, candidate),
   );
+  const usernameError =
+    attemptedSubmit && state.included && state.mode !== "keep" && state.username.trim() === ""
+      ? t("validation.required", { field: t("admin.datasources.username") })
+      : null;
+  const passwordError =
+    attemptedSubmit && state.included && state.mode === "replace" && state.password === ""
+      ? t("validation.required", { field: t("admin.datasources.password") })
+      : null;
+  const reuseError =
+    attemptedSubmit && state.included && state.mode === "reuse" && state.reuseSource === ""
+      ? t("validation.selectRequired", { field: t("admin.datasources.reuseFrom") })
+      : null;
   return (
     <div className="rounded-lg border p-3" data-testid={`credential-row-${purpose}`}>
       <div className="mb-2 flex items-center gap-2">
@@ -218,39 +233,40 @@ export function CredentialPurposeRow({
           {state.mode !== "keep" ? (
             <div className="grid grid-cols-1 gap-2 md:grid-cols-2">
               <div className="flex flex-col gap-1">
-                <Label htmlFor={`credential-username-${purpose}`}>
+                <RequiredLabel htmlFor={`credential-username-${purpose}`}>
                   {t("admin.datasources.username")}
-                  <span className="text-destructive" aria-hidden>*</span>
-                </Label>
+                </RequiredLabel>
                 <Input
                   id={`credential-username-${purpose}`}
                   value={state.username}
                   onChange={(event) => { onChange({ ...state, username: event.target.value }); }}
                   autoComplete="off"
+                  required
+                  aria-invalid={usernameError !== null}
                   data-testid={`credential-username-${purpose}`}
                 />
+                <FieldError message={usernameError} testId={`credential-username-error-${purpose}`} />
               </div>
               {state.mode === "replace" ? (
                 <div className="flex flex-col gap-1">
-                  <Label htmlFor={`credential-password-${purpose}`}>
+                  <RequiredLabel htmlFor={`credential-password-${purpose}`}>
                     {t("admin.datasources.password")}
-                    <span className="text-destructive" aria-hidden>*</span>
-                  </Label>
+                  </RequiredLabel>
                   <PasswordInput
                     id={`credential-password-${purpose}`}
                     value={state.password}
                     onChange={(event) => { onChange({ ...state, password: event.target.value }); }}
                     autoComplete="new-password"
+                    required
+                    aria-invalid={passwordError !== null}
                     data-testid={`credential-password-${purpose}`}
                   />
+                  <FieldError message={passwordError} testId={`credential-password-error-${purpose}`} />
                 </div>
               ) : null}
               {state.mode === "reuse" ? (
                 <div className="flex flex-col gap-1">
-                  <Label>
-                    {t("admin.datasources.reuseFrom")}
-                    <span className="text-destructive" aria-hidden>*</span>
-                  </Label>
+                  <RequiredLabel>{t("admin.datasources.reuseFrom")}</RequiredLabel>
                   <Select
                     value={state.reuseSource === "" ? null : state.reuseSource}
                     onValueChange={(next) => {
@@ -258,7 +274,7 @@ export function CredentialPurposeRow({
                       onChange({ ...state, reuseSource: next });
                     }}
                   >
-                    <SelectTrigger data-testid={`credential-reuse-${purpose}`}>
+                    <SelectTrigger aria-invalid={reuseError !== null} data-testid={`credential-reuse-${purpose}`}>
                       <SelectValue placeholder={t("admin.datasources.reusePlaceholder")} />
                     </SelectTrigger>
                     <SelectContent>
@@ -269,6 +285,7 @@ export function CredentialPurposeRow({
                       ))}
                     </SelectContent>
                   </Select>
+                  <FieldError message={reuseError} testId={`credential-reuse-error-${purpose}`} />
                 </div>
               ) : null}
             </div>
@@ -334,7 +351,9 @@ export function TLSMaterialSection({
           </p>
           <div className="flex flex-col gap-2">
             <div className="flex flex-col gap-1">
-              <Label htmlFor="ds-tls-ca">{t("admin.datasources.tlsCa")}</Label>
+              <RequiredLabel htmlFor="ds-tls-ca" required={noMaterial}>
+                {t("admin.datasources.tlsCa")}
+              </RequiredLabel>
               <Textarea
                 id="ds-tls-ca"
                 rows={3}
@@ -344,11 +363,14 @@ export function TLSMaterialSection({
                 spellCheck={false}
                 className="font-mono text-xs"
                 placeholder="-----BEGIN CERTIFICATE-----"
+                aria-invalid={noMaterial}
                 data-testid="ds-tls-ca"
               />
             </div>
             <div className="flex flex-col gap-1">
-              <Label htmlFor="ds-tls-cert">{t("admin.datasources.tlsCert")}</Label>
+              <RequiredLabel htmlFor="ds-tls-cert" required={state.clientKeyPem !== ""}>
+                {t("admin.datasources.tlsCert")}
+              </RequiredLabel>
               <Textarea
                 id="ds-tls-cert"
                 rows={3}
@@ -358,11 +380,14 @@ export function TLSMaterialSection({
                 spellCheck={false}
                 className="font-mono text-xs"
                 placeholder="-----BEGIN CERTIFICATE-----"
+                aria-invalid={noMaterial || (pairingBroken && state.clientCertPem === "")}
                 data-testid="ds-tls-cert"
               />
             </div>
             <div className="flex flex-col gap-1">
-              <Label htmlFor="ds-tls-key">{t("admin.datasources.tlsKey")}</Label>
+              <RequiredLabel htmlFor="ds-tls-key" required={state.clientCertPem !== ""}>
+                {t("admin.datasources.tlsKey")}
+              </RequiredLabel>
               <Textarea
                 id="ds-tls-key"
                 rows={3}
@@ -372,6 +397,7 @@ export function TLSMaterialSection({
                 spellCheck={false}
                 className="font-mono text-xs"
                 placeholder="-----BEGIN PRIVATE KEY-----"
+                aria-invalid={noMaterial || (pairingBroken && state.clientKeyPem === "")}
                 data-testid="ds-tls-key"
               />
               <p className="text-muted-foreground text-xs">{t("admin.datasources.tlsPairHint")}</p>

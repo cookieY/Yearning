@@ -25,6 +25,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/shared/components/ui/dialog";
+import { FieldError, RequiredLabel } from "@/shared/components/form-field";
 import { Label } from "@/shared/components/ui/label";
 import { NumberInput } from "@/shared/components/ui/number-input";
 import {
@@ -134,6 +135,7 @@ export function DatasourceDiagnosticsConfigDialog({
     useState<UpdateDatasourceDiagnosticsConfigRequestIntervalSeconds>(60);
   const [topN, setTopN] = useState("200");
   const [resumeFromPause, setResumeFromPause] = useState(false);
+  const [topNError, setTopNError] = useState<string | null>(null);
   const [errorKey, setErrorKey] = useState<string | null>(null);
 
   if (configQuery.data !== undefined && initializedForVersion !== configQuery.data.version) {
@@ -152,7 +154,12 @@ export function DatasourceDiagnosticsConfigDialog({
     : null;
 
   const submit = () => {
-    if (configQuery.data === undefined || !topNValid) return;
+    if (configQuery.data === undefined) return;
+    if (!topNValid) {
+      setTopNError(t("validation.range", { field: t("diagnostics.configTopN"), min: 50, max: 500 }));
+      return;
+    }
+    setTopNError(null);
     setErrorKey(null);
     updateConfig.mutate(
       {
@@ -261,15 +268,21 @@ export function DatasourceDiagnosticsConfigDialog({
               </Select>
             </div>
             <div className="flex flex-col gap-1">
-              <Label htmlFor="ds-diag-topn">{t("diagnostics.configTopN")}</Label>
+              <RequiredLabel htmlFor="ds-diag-topn">{t("diagnostics.configTopN")}</RequiredLabel>
               <NumberInput
                 id="ds-diag-topn"
                 min={50}
                 max={500}
                 value={topN}
-                onChange={(event) => { setTopN(event.target.value); }}
+                onChange={(event) => {
+                  setTopNError(null);
+                  setTopN(event.target.value);
+                }}
+                required
+                aria-invalid={topNError !== null}
                 data-testid="ds-diag-topn"
               />
+              <FieldError message={topNError} testId="ds-diag-topn-error" />
             </div>
             {configQuery.data.state === "paused_on_failure" ||
             configQuery.data.state === "degraded" ? (
@@ -300,7 +313,7 @@ export function DatasourceDiagnosticsConfigDialog({
           </Button>
           <PendingButton
             pending={updateConfig.isPending}
-            disabled={configQuery.data === undefined || !topNValid}
+            disabled={configQuery.data === undefined}
             onClick={submit}
             data-testid="ds-diag-config-save"
           >

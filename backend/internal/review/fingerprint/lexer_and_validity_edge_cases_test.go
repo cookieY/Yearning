@@ -142,8 +142,8 @@ func TestCoverageBoostClassifyDDL(t *testing.T) {
 		`ALTER TABLE app.users DROP CONSTRAINT IF EXISTS chk_u RESTRICT`,
 		`ALTER TABLE app.users DROP CHECK IF EXISTS chk_u`,
 		`ALTER TABLE app.users DROP IF EXISTS nick`,
-		`ALTER TABLE app.users MODIFY COLUMN nick nick_def VARCHAR(64) NOT NULL AFTER id`,
-		`ALTER TABLE app.users CHANGE COLUMN nick nickname nickname_def VARCHAR(64) FIRST`,
+		`ALTER TABLE app.users MODIFY COLUMN nick VARCHAR(64) NOT NULL AFTER id`,
+		`ALTER TABLE app.users CHANGE COLUMN nick nickname VARCHAR(64) FIRST`,
 		`ALTER TABLE app.users RENAME COLUMN nick TO nickname`,
 		`ALTER TABLE app.users RENAME INDEX idx_nick TO idx_nickname`,
 		`ALTER TABLE app.users RENAME KEY idx_nick TO idx_nickname`,
@@ -666,8 +666,8 @@ func TestCoverageBoostInternalValidityAndWalkerBranches(t *testing.T) {
 		"ALTER TABLE x DROP INDEX idx",
 		"ALTER TABLE x DROP COLUMN c",
 		"ALTER TABLE x DROP UNKNOWN_ITEM",
-		"ALTER TABLE x MODIFY COLUMN c c_def INT",
-		"ALTER TABLE x CHANGE COLUMN c c2 c2_def INT",
+		"ALTER TABLE x MODIFY COLUMN c INT",
+		"ALTER TABLE x CHANGE COLUMN c c2 INT",
 		"ALTER TABLE x ALTER COLUMN c DROP DEFAULT",
 		"ALTER TABLE x UNKNOWN_ALTER_ACT",
 		"ALTER TABLE x RENAME COLUMN c TO c2",
@@ -960,5 +960,26 @@ func TestCoverageBoostInternalValidityAndWalkerBranches(t *testing.T) {
 	stWithQuoted := newRenderState([]Token{{Kind: TokQuotedIdent, Text: "unclassified_q"}}, walkResult{})
 	if len(stWithQuoted.CanonicalSequence()) == 0 {
 		t.Fatal("expected non-empty CanonicalSequence")
+	}
+}
+
+func TestAlterModifyAndFirstAfterParseCleanly(t *testing.T) {
+	sqls := []string{
+		"ALTER TABLE accounts MODIFY COLUMN name VARCHAR(128) NOT NULL AFTER id",
+		"ALTER TABLE accounts ADD COLUMN remark VARCHAR(64) NOT NULL DEFAULT '' FIRST",
+		"ALTER TABLE accounts CHANGE COLUMN name full_name VARCHAR(128) NOT NULL AFTER id",
+	}
+	eng := testEngine(t)
+	for _, sql := range sqls {
+		res, err := eng.Analyze(Profile{Engine: "mysql", Mode: "mysql"}, []byte(sql), privacy.NewRunMapper())
+		if err != nil {
+			t.Fatalf("Analyze(%q): %v", sql, err)
+		}
+		if !res.MetadataContextComplete {
+			t.Fatalf("Analyze(%q) MetadataContextComplete=false, want true", sql)
+		}
+		if len(res.Objects) == 0 {
+			t.Fatalf("Analyze(%q) Objects empty, want extracted objects", sql)
+		}
 	}
 }

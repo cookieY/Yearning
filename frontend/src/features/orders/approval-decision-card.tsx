@@ -23,7 +23,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/shared/components/ui/dialog";
-import { Label } from "@/shared/components/ui/label";
+import { FieldError, RequiredLabel } from "@/shared/components/form-field";
 import { Textarea } from "@/shared/components/ui/textarea";
 import { CircleAlert, ShieldCheck } from "lucide-react";
 
@@ -56,20 +56,27 @@ export function ApprovalDecisionCard({
   const [dialog, setDialog] = useState<"approve" | "reject" | null>(null);
   const [comment, setComment] = useState("");
   const [dialogError, setDialogError] = useState<string | null>(null);
+  const [attemptedConfirm, setAttemptedConfirm] = useState(false);
 
   if (pending === null) return null;
+
+  const commentError =
+    attemptedConfirm && dialog === "reject" && comment.trim() === ""
+      ? t("approvals.decision.rejectReasonRequired")
+      : null;
 
   const closeDialog = (): void => {
     setDialog(null);
     setComment("");
     setDialogError(null);
+    setAttemptedConfirm(false);
   };
 
   const confirmDecision = (): void => {
+    setAttemptedConfirm(true);
     const trimmed = comment.trim();
     // UX-003 ruling: rejection requires a reason (after BUG-004 fix, the reason enters the approval timeline).
     if (dialog === "reject" && trimmed === "") {
-      setDialogError(t("approvals.decision.rejectReasonRequired"));
       return;
     }
     decision.mutate(
@@ -115,7 +122,7 @@ export function ApprovalDecisionCard({
         <p className="text-muted-foreground text-xs">{t("approvals.decision.frozenReviewNote")}</p>
         <div className="flex flex-wrap gap-2">
           <Button
-            onClick={() => { setDialog("approve"); setDialogError(null); }}
+            onClick={() => { setDialog("approve"); setDialogError(null); setAttemptedConfirm(false); }}
             disabled={decision.isPending}
             data-testid="approval-approve"
           >
@@ -123,7 +130,7 @@ export function ApprovalDecisionCard({
           </Button>
           <Button
             variant="destructive"
-            onClick={() => { setDialog("reject"); setDialogError(null); }}
+            onClick={() => { setDialog("reject"); setDialogError(null); setAttemptedConfirm(false); }}
             disabled={decision.isPending}
             data-testid="approval-reject"
           >
@@ -147,15 +154,20 @@ export function ApprovalDecisionCard({
             </DialogDescription>
           </DialogHeader>
           <div className="flex flex-col gap-2">
-            <Label htmlFor="approval-decision-comment">{t("approvals.decision.commentLabel")}</Label>
+            <RequiredLabel htmlFor="approval-decision-comment" required={dialog === "reject"}>
+              {t("approvals.decision.commentLabel")}
+            </RequiredLabel>
             <Textarea
               id="approval-decision-comment"
               value={comment}
               onChange={(event) => { setComment(event.target.value); }}
               rows={3}
               maxLength={4096}
+              required={dialog === "reject"}
+              aria-invalid={commentError !== null}
               data-testid="approval-decision-comment"
             />
+            <FieldError message={commentError} testId="approval-decision-comment-error" />
           </div>
           {dialogError !== null && (
             <Alert variant="destructive" data-testid="approval-decision-error">
@@ -176,7 +188,6 @@ export function ApprovalDecisionCard({
               variant={dialog === "reject" ? "destructive" : "default"}
               onClick={confirmDecision}
               pending={decision.isPending}
-              disabled={dialog === "reject" && comment.trim() === ""}
               data-testid="approval-decision-confirm"
             >
               {dialog === "approve"

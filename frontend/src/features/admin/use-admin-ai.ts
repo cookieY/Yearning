@@ -1,4 +1,5 @@
 import { keepPreviousData, useMutation, useQuery } from "@tanstack/react-query";
+import { useTranslation } from "react-i18next";
 import {
   createAiProvider,
   createAiProviderRateVersion,
@@ -91,8 +92,10 @@ export function useTestAiProviderConnection() {
 // ---- prompt tools ----------------------------------------------------------
 
 export function usePromptTools(enabled: boolean, paging?: { limit?: number; after?: string; q?: string }) {
+  const { i18n } = useTranslation();
+  const locale = i18n.language || "zh-CN";
   return useQuery({
-    queryKey: ["admin", "prompt-tools", paging?.after ?? "", paging?.limit ?? 0, paging?.q ?? ""],
+    queryKey: ["admin", "prompt-tools", locale, paging?.after ?? "", paging?.limit ?? 0, paging?.q ?? ""],
     queryFn: async () =>
       normalizePage(
         await unwrapApi(

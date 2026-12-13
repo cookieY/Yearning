@@ -47,6 +47,10 @@ const (
 	// ephemeralMaxTerminalRuns caps retained terminal ephemeral Runs per instance.
 	ephemeralMaxTerminalRuns = 200
 
+	// ephemeralTerminalPollGrace protects recently finished terminal Runs from immediate cap eviction
+	// while clients poll terminal status and fetch findings.
+	ephemeralTerminalPollGrace = 60 * time.Second
+
 	// ephemeralInlineStatementLimit keeps per-statement DB models in memory only for small batches;
 	// larger batches reconstruct rows incrementally at submit materialization time.
 	ephemeralInlineStatementLimit = 500
@@ -354,6 +358,6 @@ func (s *Services) StartEphemeralRun(ctx context.Context, actor Actor, runner *A
 	}
 	s.Ephemeral.rememberIdem(actor.UserID, in.IdempotencyKey, er.ID)
 	s.Ephemeral.sweep()
-	go runner.ExecuteEphemeralRun(context.Background(), er)
+	go runner.ExecuteEphemeralRun(s.lifecycleCtx(), er)
 	return runID, nil
 }

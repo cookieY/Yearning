@@ -1,7 +1,7 @@
 {
   "contract_version": 1,
-  "openapi_sha": "15ef2bfde4c2d867ce3d95c600b69035dc1d94f09b935352d16b7a2fa5ee1aba",
-  "zod_runtime_sha256": "3e9acbacbe499e107d510d3d45a0441d8dfc36c21e5b939a536285b30da183a4",
+  "openapi_sha": "a207017e3f3a0d66392e700cf322765cd3844f7bf1a47bf4806c990dcd4db90c",
+  "zod_runtime_sha256": "b340ccec2685a827252c073b9aa777cfe34bcbb75aeeedf2b5566ebf833881e3",
   "operation_id": "precheckDiagnosticOptimizationDraft",
   "case_id": "optimize",
   "http_status": 200,
@@ -18,132 +18,132 @@
         "desensitized_context_summary": "dialect=postgresql template=\"SELECT column_3 . column_1 , column_3 . column_2 FROM schema_2 . table_1 column_3 JOIN schema_2 . table_1 column_4 ON column_3 . column_1 <= column_4 . column_1 WHERE column_3 . column_2 >= $1 ORDER BY column_3 . column_2 DESC LIMIT $2\" metadata=[schema_1.table_1(column_1:bigint, column_2:text)]",
         "observed_facts": [
           {
-            "metric": "平均单次执行时间 avg_exec_time_ms",
+            "metric": "\u5e73\u5747\u5355\u6b21\u6267\u884c\u65f6\u95f4 avg_exec_time_ms",
             "value": "10.265 ms",
             "window": "2026-11-28T02:49:18Z ~ 2026-11-28T03:49:18Z (cumulative_only)"
           },
           {
-            "metric": "窗口内累计执行时间 total_exec_time_ms",
+            "metric": "\u7a97\u53e3\u5185\u7d2f\u8ba1\u6267\u884c\u65f6\u95f4 total_exec_time_ms",
             "value": "821.228 ms",
             "window": "2026-11-28T02:49:18Z ~ 2026-11-28T03:49:18Z (cumulative_only)"
           },
           {
-            "metric": "调用次数 calls",
+            "metric": "\u8c03\u7528\u6b21\u6570 calls",
             "value": "80",
             "window": "2026-11-28T02:49:18Z ~ 2026-11-28T03:49:18Z (cumulative_only)"
           },
           {
-            "metric": "窗口内返回行数 rows_returned",
-            "value": "800（按调用次数折算，平均每次约 10 行属于推算值，非直接采集项）",
+            "metric": "\u7a97\u53e3\u5185\u8fd4\u56de\u884c\u6570 rows_returned",
+            "value": "800\uff08\u6309\u8c03\u7528\u6b21\u6570\u6298\u7b97\uff0c\u5e73\u5747\u6bcf\u6b21\u7ea6 10 \u884c\u5c5e\u4e8e\u63a8\u7b97\u503c\uff0c\u975e\u76f4\u63a5\u91c7\u96c6\u9879\uff09",
             "window": "2026-11-28T02:49:18Z ~ 2026-11-28T03:49:18Z (cumulative_only)"
           },
           {
-            "metric": "扫描行数/块数 rows_or_blocks_scanned",
-            "value": "0（该口径下不可用或未被采集，不能据此推断实际扫描量接近 0）",
+            "metric": "\u626b\u63cf\u884c\u6570/\u5757\u6570 rows_or_blocks_scanned",
+            "value": "0\uff08\u8be5\u53e3\u5f84\u4e0b\u4e0d\u53ef\u7528\u6216\u672a\u88ab\u91c7\u96c6\uff0c\u4e0d\u80fd\u636e\u6b64\u63a8\u65ad\u5b9e\u9645\u626b\u63cf\u91cf\u63a5\u8fd1 0\uff09",
             "window": "2026-11-28T02:49:18Z ~ 2026-11-28T03:49:18Z (cumulative_only)"
           },
           {
-            "metric": "锁等待或临时块 lock_ms_or_temp_blocks",
-            "value": "0（同为累计口径，存在未采集或未落盘临时块的可能，不能排除内存中大数据量排序）",
+            "metric": "\u9501\u7b49\u5f85\u6216\u4e34\u65f6\u5757 lock_ms_or_temp_blocks",
+            "value": "0\uff08\u540c\u4e3a\u7d2f\u8ba1\u53e3\u5f84\uff0c\u5b58\u5728\u672a\u91c7\u96c6\u6216\u672a\u843d\u76d8\u4e34\u65f6\u5757\u7684\u53ef\u80fd\uff0c\u4e0d\u80fd\u6392\u9664\u5185\u5b58\u4e2d\u5927\u6570\u636e\u91cf\u6392\u5e8f\uff09",
             "window": "2026-11-28T02:49:18Z ~ 2026-11-28T03:49:18Z (cumulative_only)"
           },
           {
-            "metric": "SQL 模板结构特征",
-            "value": "public.f12_demo 自连接（d1 与 d2 为同一表的两个别名），连接条件为唯一谓词 d1.id <= d2.id 的非等值比较；过滤谓词 d1.note >= $1；排序 ORDER BY d1.note DESC；LIMIT $2",
+            "metric": "SQL \u6a21\u677f\u7ed3\u6784\u7279\u5f81",
+            "value": "public.f12_demo \u81ea\u8fde\u63a5\uff08d1 \u4e0e d2 \u4e3a\u540c\u4e00\u8868\u7684\u4e24\u4e2a\u522b\u540d\uff09\uff0c\u8fde\u63a5\u6761\u4ef6\u4e3a\u552f\u4e00\u8c13\u8bcd d1.id <= d2.id \u7684\u975e\u7b49\u503c\u6bd4\u8f83\uff1b\u8fc7\u6ee4\u8c13\u8bcd d1.note >= $1\uff1b\u6392\u5e8f ORDER BY d1.note DESC\uff1bLIMIT $2",
             "window": "2026-11-28T02:49:18Z ~ 2026-11-28T03:49:18Z (cumulative_only)"
           },
           {
-            "metric": "投影列分布",
-            "value": "输出仅包含 d1 别名的 id 与 note，d2 别名不贡献任何输出列，仅参与连接谓词",
+            "metric": "\u6295\u5f71\u5217\u5206\u5e03",
+            "value": "\u8f93\u51fa\u4ec5\u5305\u542b d1 \u522b\u540d\u7684 id \u4e0e note\uff0cd2 \u522b\u540d\u4e0d\u8d21\u732e\u4efb\u4f55\u8f93\u51fa\u5217\uff0c\u4ec5\u53c2\u4e0e\u8fde\u63a5\u8c13\u8bcd",
             "window": "2026-11-28T02:49:18Z ~ 2026-11-28T03:49:18Z (cumulative_only)"
           },
           {
-            "metric": "表元数据（脱敏）",
-            "value": "target.f12_demo(id:bigint, note:text)；未提供任何索引定义信息（无 index_* 条目）",
-            "window": "窗口开始前采集的静态元数据"
+            "metric": "\u8868\u5143\u6570\u636e\uff08\u8131\u654f\uff09",
+            "value": "target.f12_demo(id:bigint, note:text)\uff1b\u672a\u63d0\u4f9b\u4efb\u4f55\u7d22\u5f15\u5b9a\u4e49\u4fe1\u606f\uff08\u65e0 index_* \u6761\u76ee\uff09",
+            "window": "\u7a97\u53e3\u5f00\u59cb\u524d\u91c7\u96c6\u7684\u9759\u6001\u5143\u6570\u636e"
           }
         ],
         "root_cause_hypotheses": [
           {
-            "hypothesis": "自连接使用非等值谓词 d1.id <= d2.id，等价于在 f12_demo 内部做近似笛卡尔式的区间配凑：每一条外层行都会与大量内层行配对，中间结果的行数量级可能远超最终 LIMIT 返回量，是当前耗时的主要来源。",
+            "hypothesis": "\u81ea\u8fde\u63a5\u4f7f\u7528\u975e\u7b49\u503c\u8c13\u8bcd d1.id <= d2.id\uff0c\u7b49\u4ef7\u4e8e\u5728 f12_demo \u5185\u90e8\u505a\u8fd1\u4f3c\u7b1b\u5361\u5c14\u5f0f\u7684\u533a\u95f4\u914d\u51d1\uff1a\u6bcf\u4e00\u6761\u5916\u5c42\u884c\u90fd\u4f1a\u4e0e\u5927\u91cf\u5185\u5c42\u884c\u914d\u5bf9\uff0c\u4e2d\u95f4\u7ed3\u679c\u7684\u884c\u6570\u91cf\u7ea7\u53ef\u80fd\u8fdc\u8d85\u6700\u7ec8 LIMIT \u8fd4\u56de\u91cf\uff0c\u662f\u5f53\u524d\u8017\u65f6\u7684\u4e3b\u8981\u6765\u6e90\u3002",
             "confidence": "high",
-            "evidence_basis": "模板中唯一的连接谓词是同一张表的列之间的 <= 比较，不存在等值连接键；投影列全部来自 d1，说明配对的 multiplicity 由内层匹配数量决定。行数量放大在关系代数上可由该谓词结构直接推导，无需执行计划即可判断（未获取 EXPLAIN，因此不宣称实际算子形态）。"
+            "evidence_basis": "\u6a21\u677f\u4e2d\u552f\u4e00\u7684\u8fde\u63a5\u8c13\u8bcd\u662f\u540c\u4e00\u5f20\u8868\u7684\u5217\u4e4b\u95f4\u7684 <= \u6bd4\u8f83\uff0c\u4e0d\u5b58\u5728\u7b49\u503c\u8fde\u63a5\u952e\uff1b\u6295\u5f71\u5217\u5168\u90e8\u6765\u81ea d1\uff0c\u8bf4\u660e\u914d\u5bf9\u7684 multiplicity \u7531\u5185\u5c42\u5339\u914d\u6570\u91cf\u51b3\u5b9a\u3002\u884c\u6570\u91cf\u653e\u5927\u5728\u5173\u7cfb\u4ee3\u6570\u4e0a\u53ef\u7531\u8be5\u8c13\u8bcd\u7ed3\u6784\u76f4\u63a5\u63a8\u5bfc\uff0c\u65e0\u9700\u6267\u884c\u8ba1\u5212\u5373\u53ef\u5224\u65ad\uff08\u672a\u83b7\u53d6 EXPLAIN\uff0c\u56e0\u6b64\u4e0d\u5ba3\u79f0\u5b9e\u9645\u7b97\u5b50\u5f62\u6001\uff09\u3002"
           },
           {
-            "hypothesis": "该自连接在语义上可能只是“存在性”过滤（semi-join），即只判断是否存在满足条件的 d2 行；若业务不需要重复行，则当前写法在语义层面产生冗余重复行，并迫使数据库先完成连接再排序截断，LIMIT 无法提前削减连接与排序的开销。",
+            "hypothesis": "\u8be5\u81ea\u8fde\u63a5\u5728\u8bed\u4e49\u4e0a\u53ef\u80fd\u53ea\u662f\u201c\u5b58\u5728\u6027\u201d\u8fc7\u6ee4\uff08semi-join\uff09\uff0c\u5373\u53ea\u5224\u65ad\u662f\u5426\u5b58\u5728\u6ee1\u8db3\u6761\u4ef6\u7684 d2 \u884c\uff1b\u82e5\u4e1a\u52a1\u4e0d\u9700\u8981\u91cd\u590d\u884c\uff0c\u5219\u5f53\u524d\u5199\u6cd5\u5728\u8bed\u4e49\u5c42\u9762\u4ea7\u751f\u5197\u4f59\u91cd\u590d\u884c\uff0c\u5e76\u8feb\u4f7f\u6570\u636e\u5e93\u5148\u5b8c\u6210\u8fde\u63a5\u518d\u6392\u5e8f\u622a\u65ad\uff0cLIMIT \u65e0\u6cd5\u63d0\u524d\u524a\u51cf\u8fde\u63a5\u4e0e\u6392\u5e8f\u7684\u5f00\u9500\u3002",
             "confidence": "medium",
-            "evidence_basis": "输出列仅包含 d1 的两个列，d2 无任何投影或聚合；ORDER BY 与 LIMIT 均作用于 d1，说明 LIMIT 只能在外层连接与排序完成后生效。实际是否允许重复行取决于应用语义，因此置信度定为 medium。"
+            "evidence_basis": "\u8f93\u51fa\u5217\u4ec5\u5305\u542b d1 \u7684\u4e24\u4e2a\u5217\uff0cd2 \u65e0\u4efb\u4f55\u6295\u5f71\u6216\u805a\u5408\uff1bORDER BY \u4e0e LIMIT \u5747\u4f5c\u7528\u4e8e d1\uff0c\u8bf4\u660e LIMIT \u53ea\u80fd\u5728\u5916\u5c42\u8fde\u63a5\u4e0e\u6392\u5e8f\u5b8c\u6210\u540e\u751f\u6548\u3002\u5b9e\u9645\u662f\u5426\u5141\u8bb8\u91cd\u590d\u884c\u53d6\u51b3\u4e8e\u5e94\u7528\u8bed\u4e49\uff0c\u56e0\u6b64\u7f6e\u4fe1\u5ea6\u5b9a\u4e3a medium\u3002"
           },
           {
-            "hypothesis": "ORDER BY d1.note DESC 作用在 text 类型列上，若缺少 (note, ...) 形式的可用索引，排序需在连接结果集上完成，text 比较与排序成本较高，且会放大前述行数膨胀带来的开销。",
+            "hypothesis": "ORDER BY d1.note DESC \u4f5c\u7528\u5728 text \u7c7b\u578b\u5217\u4e0a\uff0c\u82e5\u7f3a\u5c11 (note, ...) \u5f62\u5f0f\u7684\u53ef\u7528\u7d22\u5f15\uff0c\u6392\u5e8f\u9700\u5728\u8fde\u63a5\u7ed3\u679c\u96c6\u4e0a\u5b8c\u6210\uff0ctext \u6bd4\u8f83\u4e0e\u6392\u5e8f\u6210\u672c\u8f83\u9ad8\uff0c\u4e14\u4f1a\u653e\u5927\u524d\u8ff0\u884c\u6570\u81a8\u80c0\u5e26\u6765\u7684\u5f00\u9500\u3002",
             "confidence": "medium",
-            "evidence_basis": "模板存在 ORDER BY note DESC + LIMIT，且元数据中 note 为 text 类型；同时提供的表元数据未包含任何索引定义，无法确认是否存在可反向扫描的排序索引。由于 rows_or_blocks_scanned 与 lock_ms_or_temp_blocks 在本口径下均为 0/不可用，不能据此判断排序是否落盘，故仅列为假设。"
+            "evidence_basis": "\u6a21\u677f\u5b58\u5728 ORDER BY note DESC + LIMIT\uff0c\u4e14\u5143\u6570\u636e\u4e2d note \u4e3a text \u7c7b\u578b\uff1b\u540c\u65f6\u63d0\u4f9b\u7684\u8868\u5143\u6570\u636e\u672a\u5305\u542b\u4efb\u4f55\u7d22\u5f15\u5b9a\u4e49\uff0c\u65e0\u6cd5\u786e\u8ba4\u662f\u5426\u5b58\u5728\u53ef\u53cd\u5411\u626b\u63cf\u7684\u6392\u5e8f\u7d22\u5f15\u3002\u7531\u4e8e rows_or_blocks_scanned \u4e0e lock_ms_or_temp_blocks \u5728\u672c\u53e3\u5f84\u4e0b\u5747\u4e3a 0/\u4e0d\u53ef\u7528\uff0c\u4e0d\u80fd\u636e\u6b64\u5224\u65ad\u6392\u5e8f\u662f\u5426\u843d\u76d8\uff0c\u6545\u4ec5\u5217\u4e3a\u5047\u8bbe\u3002"
           },
           {
-            "hypothesis": "过滤条件 d1.note >= $1 可能缺少可用的前导索引列支持，导致对 f12_demo 的访问可能回退为较宽的扫描；这会让外层行数偏大，并在非等值自连接下被进一步放大。",
+            "hypothesis": "\u8fc7\u6ee4\u6761\u4ef6 d1.note >= $1 \u53ef\u80fd\u7f3a\u5c11\u53ef\u7528\u7684\u524d\u5bfc\u7d22\u5f15\u5217\u652f\u6301\uff0c\u5bfc\u81f4\u5bf9 f12_demo \u7684\u8bbf\u95ee\u53ef\u80fd\u56de\u9000\u4e3a\u8f83\u5bbd\u7684\u626b\u63cf\uff1b\u8fd9\u4f1a\u8ba9\u5916\u5c42\u884c\u6570\u504f\u5927\uff0c\u5e76\u5728\u975e\u7b49\u503c\u81ea\u8fde\u63a5\u4e0b\u88ab\u8fdb\u4e00\u6b65\u653e\u5927\u3002",
             "confidence": "low",
-            "evidence_basis": "唯一可见的过滤谓词落在 note 上，而元数据未给出任何索引信息；扫描行数指标在本窗口不可用，无法量化实际访问行数。因此只能作为低置信度假设，需以索引清单与 EXPLAIN 输出进一步确认。"
+            "evidence_basis": "\u552f\u4e00\u53ef\u89c1\u7684\u8fc7\u6ee4\u8c13\u8bcd\u843d\u5728 note \u4e0a\uff0c\u800c\u5143\u6570\u636e\u672a\u7ed9\u51fa\u4efb\u4f55\u7d22\u5f15\u4fe1\u606f\uff1b\u626b\u63cf\u884c\u6570\u6307\u6807\u5728\u672c\u7a97\u53e3\u4e0d\u53ef\u7528\uff0c\u65e0\u6cd5\u91cf\u5316\u5b9e\u9645\u8bbf\u95ee\u884c\u6570\u3002\u56e0\u6b64\u53ea\u80fd\u4f5c\u4e3a\u4f4e\u7f6e\u4fe1\u5ea6\u5047\u8bbe\uff0c\u9700\u4ee5\u7d22\u5f15\u6e05\u5355\u4e0e EXPLAIN \u8f93\u51fa\u8fdb\u4e00\u6b65\u786e\u8ba4\u3002"
           }
         ],
         "optimization_recommendations": [
           {
             "kind": "sql_rewrite",
-            "title": "将非等值自连接改写为 EXISTS 半连接（在不需要重复行的前提下）",
-            "rationale": "既然 d2 别名不贡献任何输出列，连接只承担“是否存在满足 d1.id <= d2.id 的行”这一过滤职责，可改写为 EXISTS 半连接。半连接在找到第一条匹配后即可短路，从而避免同一外层行被内层多次配对造成的行数膨胀，同时消除因此产生的重复行，使 LIMIT 更有机会提前收敛。",
+            "title": "\u5c06\u975e\u7b49\u503c\u81ea\u8fde\u63a5\u6539\u5199\u4e3a EXISTS \u534a\u8fde\u63a5\uff08\u5728\u4e0d\u9700\u8981\u91cd\u590d\u884c\u7684\u524d\u63d0\u4e0b\uff09",
+            "rationale": "\u65e2\u7136 d2 \u522b\u540d\u4e0d\u8d21\u732e\u4efb\u4f55\u8f93\u51fa\u5217\uff0c\u8fde\u63a5\u53ea\u627f\u62c5\u201c\u662f\u5426\u5b58\u5728\u6ee1\u8db3 d1.id <= d2.id \u7684\u884c\u201d\u8fd9\u4e00\u8fc7\u6ee4\u804c\u8d23\uff0c\u53ef\u6539\u5199\u4e3a EXISTS \u534a\u8fde\u63a5\u3002\u534a\u8fde\u63a5\u5728\u627e\u5230\u7b2c\u4e00\u6761\u5339\u914d\u540e\u5373\u53ef\u77ed\u8def\uff0c\u4ece\u800c\u907f\u514d\u540c\u4e00\u5916\u5c42\u884c\u88ab\u5185\u5c42\u591a\u6b21\u914d\u5bf9\u9020\u6210\u7684\u884c\u6570\u81a8\u80c0\uff0c\u540c\u65f6\u6d88\u9664\u56e0\u6b64\u4ea7\u751f\u7684\u91cd\u590d\u884c\uff0c\u4f7f LIMIT \u66f4\u6709\u673a\u4f1a\u63d0\u524d\u6536\u655b\u3002",
             "applicable_conditions": [
-              "业务语义不依赖重复行（即调用方不需要按 d2 的匹配条数返回多份相同 d1 行）；若确实需要重复行，请勿使用该改写",
-              "若业务需要去重但不排斥半连接语义，可改用 SELECT DISTINCT d1.id, d1.note 加原连接，语义等于半连接但可能仍需完整去重代价",
-              "需先确认 f12_demo 上存在能支撑 c4.id 范围探测的索引，才能获得短路收益"
+              "\u4e1a\u52a1\u8bed\u4e49\u4e0d\u4f9d\u8d56\u91cd\u590d\u884c\uff08\u5373\u8c03\u7528\u65b9\u4e0d\u9700\u8981\u6309 d2 \u7684\u5339\u914d\u6761\u6570\u8fd4\u56de\u591a\u4efd\u76f8\u540c d1 \u884c\uff09\uff1b\u82e5\u786e\u5b9e\u9700\u8981\u91cd\u590d\u884c\uff0c\u8bf7\u52ff\u4f7f\u7528\u8be5\u6539\u5199",
+              "\u82e5\u4e1a\u52a1\u9700\u8981\u53bb\u91cd\u4f46\u4e0d\u6392\u65a5\u534a\u8fde\u63a5\u8bed\u4e49\uff0c\u53ef\u6539\u7528 SELECT DISTINCT d1.id, d1.note \u52a0\u539f\u8fde\u63a5\uff0c\u8bed\u4e49\u7b49\u4e8e\u534a\u8fde\u63a5\u4f46\u53ef\u80fd\u4ecd\u9700\u5b8c\u6574\u53bb\u91cd\u4ee3\u4ef7",
+              "\u9700\u5148\u786e\u8ba4 f12_demo \u4e0a\u5b58\u5728\u80fd\u652f\u6491 c4.id \u8303\u56f4\u63a2\u6d4b\u7684\u7d22\u5f15\uff0c\u624d\u80fd\u83b7\u5f97\u77ed\u8def\u6536\u76ca"
             ],
             "candidate_sql": "SELECT d1.id, d1.note FROM public.f12_demo d1 WHERE d1.note >= $1 AND EXISTS (SELECT 1 FROM public.f12_demo d2 WHERE d1.id <= d2.id) ORDER BY d1.note DESC LIMIT $2",
             "risk_notes": [
-              "改写会改变结果集的重复行数量，属于语义变更：必须与应用侧确认是否依赖重复行或多重计数",
-              "若期望保留重复行，可退回为 SELECT DISTINCT 或保留原连接并仅在索引层面优化",
-              "上线前建议对比改写前后的结果集行数与摘要，避免静默的语义偏差"
+              "\u6539\u5199\u4f1a\u6539\u53d8\u7ed3\u679c\u96c6\u7684\u91cd\u590d\u884c\u6570\u91cf\uff0c\u5c5e\u4e8e\u8bed\u4e49\u53d8\u66f4\uff1a\u5fc5\u987b\u4e0e\u5e94\u7528\u4fa7\u786e\u8ba4\u662f\u5426\u4f9d\u8d56\u91cd\u590d\u884c\u6216\u591a\u91cd\u8ba1\u6570",
+              "\u82e5\u671f\u671b\u4fdd\u7559\u91cd\u590d\u884c\uff0c\u53ef\u9000\u56de\u4e3a SELECT DISTINCT \u6216\u4fdd\u7559\u539f\u8fde\u63a5\u5e76\u4ec5\u5728\u7d22\u5f15\u5c42\u9762\u4f18\u5316",
+              "\u4e0a\u7ebf\u524d\u5efa\u8bae\u5bf9\u6bd4\u6539\u5199\u524d\u540e\u7684\u7ed3\u679c\u96c6\u884c\u6570\u4e0e\u6458\u8981\uff0c\u907f\u514d\u9759\u9ed8\u7684\u8bed\u4e49\u504f\u5dee"
             ]
           },
           {
             "kind": "index_ddl",
-            "title": "为 f12_demo 建立 (note, id) 复合索引，覆盖过滤、排序与投影",
-            "rationale": "该索引以过滤列 note 作为前导列，可支撑 d1.note >= $1 的范围过滤；在 PostgreSQL 下 btree 索引可反向扫描，从而为 ORDER BY d1.note DESC 提供有序输出路径，减少显式排序；第二个列 id 使该索引同时可用于投影，具备 index-only 访问的潜力，并可作为自连接中 d1 侧的取值来源，降低堆表访问次数。",
+            "title": "\u4e3a f12_demo \u5efa\u7acb (note, id) \u590d\u5408\u7d22\u5f15\uff0c\u8986\u76d6\u8fc7\u6ee4\u3001\u6392\u5e8f\u4e0e\u6295\u5f71",
+            "rationale": "\u8be5\u7d22\u5f15\u4ee5\u8fc7\u6ee4\u5217 note \u4f5c\u4e3a\u524d\u5bfc\u5217\uff0c\u53ef\u652f\u6491 d1.note >= $1 \u7684\u8303\u56f4\u8fc7\u6ee4\uff1b\u5728 PostgreSQL \u4e0b btree \u7d22\u5f15\u53ef\u53cd\u5411\u626b\u63cf\uff0c\u4ece\u800c\u4e3a ORDER BY d1.note DESC \u63d0\u4f9b\u6709\u5e8f\u8f93\u51fa\u8def\u5f84\uff0c\u51cf\u5c11\u663e\u5f0f\u6392\u5e8f\uff1b\u7b2c\u4e8c\u4e2a\u5217 id \u4f7f\u8be5\u7d22\u5f15\u540c\u65f6\u53ef\u7528\u4e8e\u6295\u5f71\uff0c\u5177\u5907 index-only \u8bbf\u95ee\u7684\u6f5c\u529b\uff0c\u5e76\u53ef\u4f5c\u4e3a\u81ea\u8fde\u63a5\u4e2d d1 \u4fa7\u7684\u53d6\u503c\u6765\u6e90\uff0c\u964d\u4f4e\u5806\u8868\u8bbf\u95ee\u6b21\u6570\u3002",
             "applicable_conditions": [
-              "确认 f12_demo 现有索引中尚无 (note) 前导或 (note, id) 相同的索引（当前脱敏元数据未提供索引清单，必须先核对 pg_indexes）",
-              "note 选择率足够（过滤后行数明显小于表基数），否则优化器可能仍选择其他访问路径",
-              "表写入频率可接受新增索引带来的写放大与 WAL 开销"
+              "\u786e\u8ba4 f12_demo \u73b0\u6709\u7d22\u5f15\u4e2d\u5c1a\u65e0 (note) \u524d\u5bfc\u6216 (note, id) \u76f8\u540c\u7684\u7d22\u5f15\uff08\u5f53\u524d\u8131\u654f\u5143\u6570\u636e\u672a\u63d0\u4f9b\u7d22\u5f15\u6e05\u5355\uff0c\u5fc5\u987b\u5148\u6838\u5bf9 pg_indexes\uff09",
+              "note \u9009\u62e9\u7387\u8db3\u591f\uff08\u8fc7\u6ee4\u540e\u884c\u6570\u660e\u663e\u5c0f\u4e8e\u8868\u57fa\u6570\uff09\uff0c\u5426\u5219\u4f18\u5316\u5668\u53ef\u80fd\u4ecd\u9009\u62e9\u5176\u4ed6\u8bbf\u95ee\u8def\u5f84",
+              "\u8868\u5199\u5165\u9891\u7387\u53ef\u63a5\u53d7\u65b0\u589e\u7d22\u5f15\u5e26\u6765\u7684\u5199\u653e\u5927\u4e0e WAL \u5f00\u9500"
             ],
             "candidate_sql": "CREATE INDEX idx_table_1_rr6uqyrn_4pjj45p3 ON public.f12_demo (note, id)",
             "risk_notes": [
-              "在线业务表建议使用 CREATE INDEX CONCURRENTLY 以降低阻塞风险，但该语句不能在事务块内执行，且失败会留下 INVALID 索引需手工清理",
-              "新增索引会增加 INSERT/UPDATE 的写放大与存储占用，需评估写入比例后在业务低峰执行",
-              "text 类型的索引键若较长，需关注索引体积与页分裂"
+              "\u5728\u7ebf\u4e1a\u52a1\u8868\u5efa\u8bae\u4f7f\u7528 CREATE INDEX CONCURRENTLY \u4ee5\u964d\u4f4e\u963b\u585e\u98ce\u9669\uff0c\u4f46\u8be5\u8bed\u53e5\u4e0d\u80fd\u5728\u4e8b\u52a1\u5757\u5185\u6267\u884c\uff0c\u4e14\u5931\u8d25\u4f1a\u7559\u4e0b INVALID \u7d22\u5f15\u9700\u624b\u5de5\u6e05\u7406",
+              "\u65b0\u589e\u7d22\u5f15\u4f1a\u589e\u52a0 INSERT/UPDATE \u7684\u5199\u653e\u5927\u4e0e\u5b58\u50a8\u5360\u7528\uff0c\u9700\u8bc4\u4f30\u5199\u5165\u6bd4\u4f8b\u540e\u5728\u4e1a\u52a1\u4f4e\u5cf0\u6267\u884c",
+              "text \u7c7b\u578b\u7684\u7d22\u5f15\u952e\u82e5\u8f83\u957f\uff0c\u9700\u5173\u6ce8\u7d22\u5f15\u4f53\u79ef\u4e0e\u9875\u5206\u88c2"
             ]
           },
           {
             "kind": "index_ddl",
-            "title": "为 f12_demo 的 id 建立单列索引，加速自连接的区间探测",
-            "rationale": "自连接谓词 d1.id <= d2.id 在按外层行逐个探测内层时，本质上是对内层表按 id 的范围查找；在存在该列索引的情况下，尤其在改写为 EXISTS 后只需找到第一条满足条件的行即可返回，探测成本可能显著下降。",
+            "title": "\u4e3a f12_demo \u7684 id \u5efa\u7acb\u5355\u5217\u7d22\u5f15\uff0c\u52a0\u901f\u81ea\u8fde\u63a5\u7684\u533a\u95f4\u63a2\u6d4b",
+            "rationale": "\u81ea\u8fde\u63a5\u8c13\u8bcd d1.id <= d2.id \u5728\u6309\u5916\u5c42\u884c\u9010\u4e2a\u63a2\u6d4b\u5185\u5c42\u65f6\uff0c\u672c\u8d28\u4e0a\u662f\u5bf9\u5185\u5c42\u8868\u6309 id \u7684\u8303\u56f4\u67e5\u627e\uff1b\u5728\u5b58\u5728\u8be5\u5217\u7d22\u5f15\u7684\u60c5\u51b5\u4e0b\uff0c\u5c24\u5176\u5728\u6539\u5199\u4e3a EXISTS \u540e\u53ea\u9700\u627e\u5230\u7b2c\u4e00\u6761\u6ee1\u8db3\u6761\u4ef6\u7684\u884c\u5373\u53ef\u8fd4\u56de\uff0c\u63a2\u6d4b\u6210\u672c\u53ef\u80fd\u663e\u8457\u4e0b\u964d\u3002",
             "applicable_conditions": [
-              "确认 f12_demo 上 id 已存在主键或唯一/普通索引，避免重复创建（当前元数据未提供索引信息）",
-              "配合 EXISTS 改写或半连接执行方式使用，单列索引的短路收益才更明显；纯配凑式连接仍会返回大量匹配行",
-              "适用于 id 上数据分布较分散的场景"
+              "\u786e\u8ba4 f12_demo \u4e0a id \u5df2\u5b58\u5728\u4e3b\u952e\u6216\u552f\u4e00/\u666e\u901a\u7d22\u5f15\uff0c\u907f\u514d\u91cd\u590d\u521b\u5efa\uff08\u5f53\u524d\u5143\u6570\u636e\u672a\u63d0\u4f9b\u7d22\u5f15\u4fe1\u606f\uff09",
+              "\u914d\u5408 EXISTS \u6539\u5199\u6216\u534a\u8fde\u63a5\u6267\u884c\u65b9\u5f0f\u4f7f\u7528\uff0c\u5355\u5217\u7d22\u5f15\u7684\u77ed\u8def\u6536\u76ca\u624d\u66f4\u660e\u663e\uff1b\u7eaf\u914d\u51d1\u5f0f\u8fde\u63a5\u4ecd\u4f1a\u8fd4\u56de\u5927\u91cf\u5339\u914d\u884c",
+              "\u9002\u7528\u4e8e id \u4e0a\u6570\u636e\u5206\u5e03\u8f83\u5206\u6563\u7684\u573a\u666f"
             ],
             "candidate_sql": "CREATE INDEX idx_table_1_4pjj45p3 ON public.f12_demo (id)",
             "risk_notes": [
-              "若 id 已被主键或唯一索引覆盖，则该索引冗余，不应创建",
-              "该索引对“几乎所有内层行都满足条件”的情形收益有限，仍需结合数据分布验证",
-              "与上一条复合索引存在部分列重叠，建议按实际核对结果只保留必要索引，避免索引膨胀"
+              "\u82e5 id \u5df2\u88ab\u4e3b\u952e\u6216\u552f\u4e00\u7d22\u5f15\u8986\u76d6\uff0c\u5219\u8be5\u7d22\u5f15\u5197\u4f59\uff0c\u4e0d\u5e94\u521b\u5efa",
+              "\u8be5\u7d22\u5f15\u5bf9\u201c\u51e0\u4e4e\u6240\u6709\u5185\u5c42\u884c\u90fd\u6ee1\u8db3\u6761\u4ef6\u201d\u7684\u60c5\u5f62\u6536\u76ca\u6709\u9650\uff0c\u4ecd\u9700\u7ed3\u5408\u6570\u636e\u5206\u5e03\u9a8c\u8bc1",
+              "\u4e0e\u4e0a\u4e00\u6761\u590d\u5408\u7d22\u5f15\u5b58\u5728\u90e8\u5206\u5217\u91cd\u53e0\uff0c\u5efa\u8bae\u6309\u5b9e\u9645\u6838\u5bf9\u7ed3\u679c\u53ea\u4fdd\u7559\u5fc5\u8981\u7d22\u5f15\uff0c\u907f\u514d\u7d22\u5f15\u81a8\u80c0"
             ]
           }
         ],
         "verification_steps": [
-          "先在目标库查询 pg_indexes / pg_class 与 pg_attribute，核对 public.f12_demo 现有索引定义（当前脱敏元数据未包含任何 index_* 信息），确认两个候选 DDL 是否冗余。",
-          "对原始模板执行 EXPLAIN (ANALYZE, BUFFERS, VERBOSE)（$1、$2 用真实绑定值替换），记录连接节点与排序节点的 actual rows、loops 以及 Buffers，用于验证“非等值自连接导致行数膨胀”与“排序为额外成本”两项假设；不得以推测结果替代实际输出。",
-          "单独执行 SELECT count(*) FROM public.f12_demo d1 WHERE d1.note >= $1，并与原模板在去掉 LIMIT 后的结果行数对比，量化连接带来的行放大倍率。",
-          "对比 SELECT count(*) 与 SELECT count(DISTINCT (id, note)) 在新旧写法下的差异，确认结果集中重复行规模，从而判定 EXISTS / DISTINCT 改写是否符合业务语义。",
-          "在灰度环境应用索引后重跑同一 EXPLAIN (ANALYZE, BUFFERS)，对比排序方式是否由显式 Sort 转为索引有序扫描、Buffers 读取量是否下降，以及是否出现 index-only scan。",
-          "索引创建后持续观察 pg_stat_user_indexes 中 idx_scan 的增长与 pg_stat_all_tables 的写入延迟，确认新索引被实际使用且未造成明显写放大。",
-          "在相同的 cumulative_only 统计窗口口径下，对比 avg_exec_time_ms（当前 10.265 ms）、calls（当前 80）与 total_exec_time_ms（当前 821.228 ms）的变化；注意该窗口口径下 rows_or_blocks_scanned 与 lock_ms_or_temp_blocks 为 0 或未采集，不能作为绝对基线，建议同时采集 EXPLAIN 的实测指标。",
-          "改写上线前进行结果集比对（行数、校验和、抽样明细），确认语义变更被应用侧接受后再全量切换。"
+          "\u5148\u5728\u76ee\u6807\u5e93\u67e5\u8be2 pg_indexes / pg_class \u4e0e pg_attribute\uff0c\u6838\u5bf9 public.f12_demo \u73b0\u6709\u7d22\u5f15\u5b9a\u4e49\uff08\u5f53\u524d\u8131\u654f\u5143\u6570\u636e\u672a\u5305\u542b\u4efb\u4f55 index_* \u4fe1\u606f\uff09\uff0c\u786e\u8ba4\u4e24\u4e2a\u5019\u9009 DDL \u662f\u5426\u5197\u4f59\u3002",
+          "\u5bf9\u539f\u59cb\u6a21\u677f\u6267\u884c EXPLAIN (ANALYZE, BUFFERS, VERBOSE)\uff08$1\u3001$2 \u7528\u771f\u5b9e\u7ed1\u5b9a\u503c\u66ff\u6362\uff09\uff0c\u8bb0\u5f55\u8fde\u63a5\u8282\u70b9\u4e0e\u6392\u5e8f\u8282\u70b9\u7684 actual rows\u3001loops \u4ee5\u53ca Buffers\uff0c\u7528\u4e8e\u9a8c\u8bc1\u201c\u975e\u7b49\u503c\u81ea\u8fde\u63a5\u5bfc\u81f4\u884c\u6570\u81a8\u80c0\u201d\u4e0e\u201c\u6392\u5e8f\u4e3a\u989d\u5916\u6210\u672c\u201d\u4e24\u9879\u5047\u8bbe\uff1b\u4e0d\u5f97\u4ee5\u63a8\u6d4b\u7ed3\u679c\u66ff\u4ee3\u5b9e\u9645\u8f93\u51fa\u3002",
+          "\u5355\u72ec\u6267\u884c SELECT count(*) FROM public.f12_demo d1 WHERE d1.note >= $1\uff0c\u5e76\u4e0e\u539f\u6a21\u677f\u5728\u53bb\u6389 LIMIT \u540e\u7684\u7ed3\u679c\u884c\u6570\u5bf9\u6bd4\uff0c\u91cf\u5316\u8fde\u63a5\u5e26\u6765\u7684\u884c\u653e\u5927\u500d\u7387\u3002",
+          "\u5bf9\u6bd4 SELECT count(*) \u4e0e SELECT count(DISTINCT (id, note)) \u5728\u65b0\u65e7\u5199\u6cd5\u4e0b\u7684\u5dee\u5f02\uff0c\u786e\u8ba4\u7ed3\u679c\u96c6\u4e2d\u91cd\u590d\u884c\u89c4\u6a21\uff0c\u4ece\u800c\u5224\u5b9a EXISTS / DISTINCT \u6539\u5199\u662f\u5426\u7b26\u5408\u4e1a\u52a1\u8bed\u4e49\u3002",
+          "\u5728\u7070\u5ea6\u73af\u5883\u5e94\u7528\u7d22\u5f15\u540e\u91cd\u8dd1\u540c\u4e00 EXPLAIN (ANALYZE, BUFFERS)\uff0c\u5bf9\u6bd4\u6392\u5e8f\u65b9\u5f0f\u662f\u5426\u7531\u663e\u5f0f Sort \u8f6c\u4e3a\u7d22\u5f15\u6709\u5e8f\u626b\u63cf\u3001Buffers \u8bfb\u53d6\u91cf\u662f\u5426\u4e0b\u964d\uff0c\u4ee5\u53ca\u662f\u5426\u51fa\u73b0 index-only scan\u3002",
+          "\u7d22\u5f15\u521b\u5efa\u540e\u6301\u7eed\u89c2\u5bdf pg_stat_user_indexes \u4e2d idx_scan \u7684\u589e\u957f\u4e0e pg_stat_all_tables \u7684\u5199\u5165\u5ef6\u8fdf\uff0c\u786e\u8ba4\u65b0\u7d22\u5f15\u88ab\u5b9e\u9645\u4f7f\u7528\u4e14\u672a\u9020\u6210\u660e\u663e\u5199\u653e\u5927\u3002",
+          "\u5728\u76f8\u540c\u7684 cumulative_only \u7edf\u8ba1\u7a97\u53e3\u53e3\u5f84\u4e0b\uff0c\u5bf9\u6bd4 avg_exec_time_ms\uff08\u5f53\u524d 10.265 ms\uff09\u3001calls\uff08\u5f53\u524d 80\uff09\u4e0e total_exec_time_ms\uff08\u5f53\u524d 821.228 ms\uff09\u7684\u53d8\u5316\uff1b\u6ce8\u610f\u8be5\u7a97\u53e3\u53e3\u5f84\u4e0b rows_or_blocks_scanned \u4e0e lock_ms_or_temp_blocks \u4e3a 0 \u6216\u672a\u91c7\u96c6\uff0c\u4e0d\u80fd\u4f5c\u4e3a\u7edd\u5bf9\u57fa\u7ebf\uff0c\u5efa\u8bae\u540c\u65f6\u91c7\u96c6 EXPLAIN \u7684\u5b9e\u6d4b\u6307\u6807\u3002",
+          "\u6539\u5199\u4e0a\u7ebf\u524d\u8fdb\u884c\u7ed3\u679c\u96c6\u6bd4\u5bf9\uff08\u884c\u6570\u3001\u6821\u9a8c\u548c\u3001\u62bd\u6837\u660e\u7ec6\uff09\uff0c\u786e\u8ba4\u8bed\u4e49\u53d8\u66f4\u88ab\u5e94\u7528\u4fa7\u63a5\u53d7\u540e\u518d\u5168\u91cf\u5207\u6362\u3002"
         ],
         "candidate_sql": "CREATE TABLE IF NOT EXISTS f12_diag_opt_58f96bcf (id bigint primary key, note text);",
         "candidate_statement_kind": "ddl",

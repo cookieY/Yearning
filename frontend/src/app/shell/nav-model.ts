@@ -111,10 +111,10 @@ export const NAV_GROUPS: NavGroup[] = [
     labelKey: "nav.group.reviewEngine",
     items: [
       { labelKey: "nav.reviewEngine.providers", to: "/admin/review-engine/providers", icon: KeyRound, visibility: "admin" },
-      { labelKey: "nav.reviewEngine.skills", to: "/admin/review-engine/skills", icon: Puzzle, visibility: "admin" },
-      { labelKey: "nav.reviewEngine.knowledge", to: "/admin/review-engine/knowledge", icon: BookOpen, visibility: "admin" },
       // AI Budget moved from System Settings (owner 2026-10-31) — cost control sits next to the Provider domain.
       { labelKey: "nav.reviewEngine.aiBudget", to: "/admin/review-engine/ai-budget", icon: CircleDollarSign, visibility: "admin" },
+      { labelKey: "nav.reviewEngine.skills", to: "/admin/review-engine/skills", icon: Puzzle, visibility: "admin" },
+      { labelKey: "nav.reviewEngine.knowledge", to: "/admin/review-engine/knowledge", icon: BookOpen, visibility: "admin" },
       { labelKey: "nav.reviewEngine.ruleSets", to: "/admin/rule-sets", icon: Layers, visibility: "admin" },
     ],
   },

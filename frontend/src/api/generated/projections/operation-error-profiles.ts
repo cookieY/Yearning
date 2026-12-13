@@ -549,6 +549,7 @@ export const OPERATION_ERROR_PROFILES: {
       1002,
       2014,
       1005,
+      1010,
       3010,
       1007,
       1008
@@ -621,6 +622,7 @@ export const OPERATION_ERROR_PROFILES: {
       2014,
       4004,
       4005,
+      1010,
       3010,
       1007,
       1008

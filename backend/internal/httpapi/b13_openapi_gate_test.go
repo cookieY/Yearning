@@ -233,8 +233,12 @@ func TestResponsesMatchFrozenOpenAPI(t *testing.T) {
 		}
 	}
 
+	// GET /users/me -> CurrentUser.
+	_, body, _ := fx.admin.do("GET", "/api/v4/users/me", nil, false)
+	mustValidate("getCurrentUser", "CurrentUser", body)
+
 	// GET settings namespace -> SettingsNamespace.
-	_, body, _ := fx.admin.do("GET", "/api/v4/admin/settings/query", nil, false)
+	_, body, _ = fx.admin.do("GET", "/api/v4/admin/settings/query", nil, false)
 	mustValidate("getSettingsNamespace", "SettingsNamespace", body)
 
 	// assess -> SettingsImpactAssessment (including effects{kind, count, consequence}).

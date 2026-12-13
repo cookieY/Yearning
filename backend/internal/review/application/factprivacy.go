@@ -225,6 +225,19 @@ func tokenizeToolFactWithBindings(
 			}
 		}
 	}
+	if constraints, ok := fact["constraints"].([]any); ok {
+		for _, item := range constraints {
+			m, ok := item.(map[string]any)
+			if !ok {
+				continue
+			}
+			if err := replaceStringWithReferences(
+				m, "constraint_name", privacy.KindConstraint,
+			); err != nil {
+				return ErrFactTokenize
+			}
+		}
+	}
 	// Defense in depth (NEW-AI-02 Layer 2): assert that all remaining string values (all text other than
 	// engine vocabulary and rendered aggregate statistics) contain no raw identifiers. The forbidden set is
 	// taken from the full Run mapping of mapper.Snapshot() — including identifiers tokenized across all prior
@@ -343,6 +356,8 @@ func emptyListLike(v any) any {
 
 // collectFactStringValues recursively collects all string values inside a fact (map keys do not
 // participate — keys are fixed contract key names, whereas values are content that might carry identifiers).
+// The controlled enum under constraint_type is exempt so MySQL constraint_name "PRIMARY" never collides
+// with the controlled enum value "PRIMARY KEY".
 func collectFactStringValues(v any) []string {
 	var out []string
 	var walk func(any)
@@ -351,7 +366,12 @@ func collectFactStringValues(v any) []string {
 		case string:
 			out = append(out, t)
 		case map[string]any:
-			for _, vv := range t {
+			for k, vv := range t {
+				if k == "constraint_type" {
+					if s, ok := vv.(string); ok && isControlledConstraintEnum(s) {
+						continue
+					}
+				}
 				walk(vv)
 			}
 		case []any:
@@ -362,6 +382,15 @@ func collectFactStringValues(v any) []string {
 	}
 	walk(v)
 	return out
+}
+
+func isControlledConstraintEnum(s string) bool {
+	switch s {
+	case "PRIMARY KEY", "UNIQUE", "FOREIGN KEY", "CHECK", "EXCLUDE", "OTHER":
+		return true
+	default:
+		return false
+	}
 }
 
 // detokenizeToolArgs returns a copy of tool arguments: if a schema/table argument value is a token

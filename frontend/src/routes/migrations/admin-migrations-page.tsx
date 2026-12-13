@@ -13,6 +13,7 @@ import { EmptyState } from "@/shared/components/status/empty-state";
 import { StatusBadge } from "@/shared/components/status/status-badge";
 import { ListToolbar, PageHeader, PageLayout } from "@/shared/components/page-layout";
 import { PendingButton } from "@/shared/components/pending-button";
+import { FieldError, RequiredLabel } from "@/shared/components/form-field";
 import { Alert, AlertDescription, AlertTitle } from "@/shared/components/ui/alert";
 import { Badge } from "@/shared/components/ui/badge";
 import { Button } from "@/shared/components/ui/button";
@@ -171,6 +172,9 @@ function RunDetail({ run }: { run: LegacyMigrationRun }) {
     );
   };
 
+  const expectedPhrase = `APPROVE ${run.id}`;
+  const phraseMismatch = phrase !== "" && phrase !== expectedPhrase;
+
   return (
     <>
       <Card>
@@ -313,15 +317,21 @@ function RunDetail({ run }: { run: LegacyMigrationRun }) {
             </code>
           </div>
           <div className="flex flex-col gap-2">
-            <Label htmlFor="migration-phrase">{t("adminMigrations.approval.phrase")}</Label>
+            <RequiredLabel htmlFor="migration-phrase">{t("adminMigrations.approval.phrase")}</RequiredLabel>
             <Input
               id="migration-phrase"
               value={phrase}
               onChange={(event) => { setPhrase(event.target.value); }}
               className="font-mono"
+              required
+              aria-invalid={phraseMismatch}
               data-testid="migration-phrase"
             />
-            <p className="text-muted-foreground font-mono text-xs">APPROVE {run.id}</p>
+            <p className="text-muted-foreground font-mono text-xs">{expectedPhrase}</p>
+            <FieldError
+              message={phraseMismatch ? t("adminMigrations.approval.phraseMismatch") : null}
+              testId="migration-phrase-error"
+            />
           </div>
           {errorText !== null && (
             <Alert variant="destructive" data-testid="migration-approval-error">

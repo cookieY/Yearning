@@ -5,6 +5,7 @@ import type { SettingsNamespace } from "@/api/generated/client/yearningV4HTTPAPI
 import { Alert, AlertDescription, AlertTitle } from "@/shared/components/ui/alert";
 import { Button } from "@/shared/components/ui/button";
 import { Input } from "@/shared/components/ui/input";
+import { FieldError, RequiredLabel } from "@/shared/components/form-field";
 import { Label } from "@/shared/components/ui/label";
 import { ScrollArea } from "@/shared/components/ui/scroll-area";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/shared/components/ui/select";
@@ -61,25 +62,31 @@ export type RateDraft = ReturnType<typeof emptyRateDraft>;
 
 /** Price input: accessible name (aria-label, placeholder does not act as label) + per-field error
  * targeting (PRD §6). */
-function PriceInput({ testId, label, value, onChange, error }: {
+function PriceInput({ testId, label, value, onChange, error, required = false }: {
   testId: string;
   label: string;
   value: string;
   onChange: (value: string) => void;
   error: string | null;
+  required?: boolean;
 }): ReactElement {
   return (
     <div className="flex flex-col gap-1">
+      <RequiredLabel htmlFor={testId} required={required} className="text-xs font-normal text-muted-foreground">
+        {label}
+      </RequiredLabel>
       <Input
+        id={testId}
         aria-label={label}
         placeholder={label}
         value={value}
         onChange={(event) => { onChange(event.target.value); }}
+        required={required}
         aria-invalid={error !== null}
         data-testid={testId}
         className="font-mono text-xs"
       />
-      {error !== null && <p className="text-destructive text-xs">{error}</p>}
+      <FieldError message={error} />
     </div>
   );
 }
@@ -175,7 +182,7 @@ export function ProviderRateForm({
     <div className="flex flex-col gap-3 rounded-lg border p-3" data-testid="provider-rate-form">
       <div className="grid gap-3 sm:grid-cols-2">
         <div className="flex flex-col gap-1">
-          <Label htmlFor="rate-currency">{t("admin.providers.pricing.currency")}</Label>
+          <RequiredLabel htmlFor="rate-currency">{t("admin.providers.pricing.currency")}</RequiredLabel>
           <Select
             value={draft.currency}
             onValueChange={(value) => {
@@ -195,7 +202,7 @@ export function ProviderRateForm({
           </Select>
         </div>
         <div className="flex flex-col gap-1">
-          <Label htmlFor="rate-timezone">{t("admin.providers.pricing.timezone")}</Label>
+          <RequiredLabel htmlFor="rate-timezone">{t("admin.providers.pricing.timezone")}</RequiredLabel>
           {/* Owner feedback 2026-11-05: the billing zone is picked from the
               IANA list, not typed (server still validates the name). */}
           <Select
@@ -226,14 +233,17 @@ export function ProviderRateForm({
           )}
         </div>
         <div className="flex flex-col gap-1">
-          <Label htmlFor="rate-from">{t("admin.providers.pricing.effectiveFrom")}</Label>
+          <RequiredLabel htmlFor="rate-from">{t("admin.providers.pricing.effectiveFrom")}</RequiredLabel>
           <Input
             id="rate-from"
             type="date"
             value={draft.effective_from}
             onChange={(event) => { setDraft({ ...draft, effective_from: event.target.value }); }}
+            required
+            aria-invalid={fieldErrors.effectiveFrom !== undefined}
             data-testid="rate-from"
           />
+          <FieldError message={fieldErrors.effectiveFrom} testId="rate-from-error" />
         </div>
         <div className="flex flex-col gap-1">
           <Label htmlFor="rate-until">{t("admin.providers.pricing.effectiveUntil")}</Label>
@@ -325,6 +335,7 @@ export function ProviderRateForm({
               value={window.input_price}
               onChange={(value) => { updateWindow(index, { input_price: value }); }}
               error={priceError(index, "input_price")}
+              required
             />
             <PriceInput
               testId={`rate-output-price-${String(index)}`}
@@ -332,6 +343,7 @@ export function ProviderRateForm({
               value={window.output_price}
               onChange={(value) => { updateWindow(index, { output_price: value }); }}
               error={priceError(index, "output_price")}
+              required
             />
             <PriceInput
               testId={`rate-cached-read-${String(index)}`}

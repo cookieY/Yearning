@@ -88,7 +88,7 @@ func validateRequestedUntil(now, requestedUntil time.Time, maxDurationMinutes in
 func (s *Services) createRequestOnce(ctx context.Context, tx *gorm.DB, in CreateAccessRequestInput) (*AccessRequestView, error) {
 	settings := s.loadQuerySettings(ctx, tx)
 	if !settings.ApprovalEnabled {
-		return nil, domain.ErrIllegal()
+		return nil, domain.ErrIllegal().WithDetail("query_approval_disabled")
 	}
 	if in.Reason == "" || len(in.Reason) > 4096 {
 		return nil, domain.ErrValidation()
@@ -293,7 +293,7 @@ func (s *Services) decideOnce(ctx context.Context, tx *gorm.DB, in DecideInput) 
 	}
 	settings := s.loadQuerySettings(ctx, tx)
 	if !settings.ApprovalEnabled {
-		return nil, domain.ErrIllegal()
+		return nil, domain.ErrIllegal().WithDetail("query_approval_disabled")
 	}
 	var req persistence.QueryAccessRequestModel
 	if err := tx.WithContext(ctx).Clauses(txutil.ForUpdate()).

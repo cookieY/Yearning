@@ -35,6 +35,9 @@ func BuildServeDeps(ctx context.Context, deps ServeDeps) (ServeDeps, error) {
 		}
 		deps.B6 = b6
 	}
+	if deps.B6 != nil && deps.B6.Review != nil && deps.B6.Review.LifecycleCtx == nil {
+		deps.B6.Review.LifecycleCtx = ctx
+	}
 	if deps.B13 == nil {
 		deps.B13 = &B13Deps{Settings: settings.New(deps.B3.DB, deps.B3.Crypter)}
 	}
@@ -82,6 +85,9 @@ func BuildServeDeps(ctx context.Context, deps ServeDeps) (ServeDeps, error) {
 			b10.Sessions = deps.B3.Sessions
 		}
 		deps.B10 = b10
+	}
+	if deps.B10 != nil && deps.B10.Exec != nil && deps.B10.Exec.Logger == nil && deps.Logger != nil {
+		deps.B10.Exec.Logger = deps.Logger
 	}
 	if deps.B11 == nil {
 		b11, err := buildB11FromB10(deps.B10)

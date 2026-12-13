@@ -37,7 +37,7 @@ import {
   DialogTitle,
 } from "@/shared/components/ui/dialog";
 import { Input } from "@/shared/components/ui/input";
-import { Label } from "@/shared/components/ui/label";
+import { FieldError, RequiredLabel } from "@/shared/components/form-field";
 import { Progress } from "@/shared/components/ui/progress";
 import {
   Select,
@@ -200,6 +200,7 @@ function VerificationCard({ order, attempt, onRecover, showActions }: {
     { kind: "database_fact", content: "" },
   ]);
   const [dialogError, setDialogError] = useState<string | null>(null);
+  const [attemptedSubmit, setAttemptedSubmit] = useState(false);
 
   // The verification right follows the attempt's frozen stage, not the
   // current workflow position; the form only exists while the order itself
@@ -221,8 +222,22 @@ function VerificationCard({ order, attempt, onRecover, showActions }: {
 
   const evidenceComplete = evidence.every((entry) => entry.content.trim() !== "");
   const canSubmit = result !== "" && reason.trim() !== "" && evidenceComplete;
+  const resultError =
+    attemptedSubmit && result === ""
+      ? t("validation.selectRequired", { field: t("orders.execution.verifyResult") })
+      : null;
+  const reasonError =
+    attemptedSubmit && reason.trim() === ""
+      ? t("validation.required", { field: t("orders.execution.verifyReason") })
+      : null;
+  const evidenceError =
+    attemptedSubmit && !evidenceComplete
+      ? t("validation.required", { field: t("orders.execution.verifyEvidence") })
+      : null;
 
   const submit = (): void => {
+    setAttemptedSubmit(true);
+    if (!canSubmit) return;
     verify.mutate(
       {
         result: result as "confirmed_succeeded" | "confirmed_failed" | "confirmed_partial" | "still_unknown",
@@ -255,34 +270,47 @@ function VerificationCard({ order, attempt, onRecover, showActions }: {
         <AlertTitle>{t("orders.execution.verifyTitle")}</AlertTitle>
         <AlertDescription>{t("orders.execution.verifyDescription")}</AlertDescription>
       </Alert>
-      <div className="flex flex-wrap gap-2" role="radiogroup" aria-label={t("orders.execution.verifyResult")} data-testid="verification-result-group">
-        {(["confirmed_succeeded", "confirmed_failed", "confirmed_partial", "still_unknown"] as const).map((value) => (
-          <Button
-            key={value}
-            type="button"
-            role="radio"
-            aria-checked={result === value}
-            variant={result === value ? "default" : "outline"}
-            onClick={() => { setResult(value); setDialogError(null); }}
-            data-testid={`verification-result-${value}`}
-          >
-            {t(`orders.execution.verifyResult.${value}`)}
-          </Button>
-        ))}
+      <div className="flex flex-col gap-1.5">
+        <RequiredLabel required>{t("orders.execution.verifyResult")}</RequiredLabel>
+        <div
+          className="flex flex-wrap gap-2"
+          role="radiogroup"
+          aria-label={t("orders.execution.verifyResult")}
+          aria-invalid={resultError !== null}
+          data-testid="verification-result-group"
+        >
+          {(["confirmed_succeeded", "confirmed_failed", "confirmed_partial", "still_unknown"] as const).map((value) => (
+            <Button
+              key={value}
+              type="button"
+              role="radio"
+              aria-checked={result === value}
+              variant={result === value ? "default" : "outline"}
+              onClick={() => { setResult(value); setDialogError(null); }}
+              data-testid={`verification-result-${value}`}
+            >
+              {t(`orders.execution.verifyResult.${value}`)}
+            </Button>
+          ))}
+        </div>
+        <FieldError message={resultError} testId="verification-result-error" />
       </div>
       <div className="flex flex-col gap-1">
-        <Label htmlFor="verification-reason">{t("orders.execution.verifyReason")}</Label>
+        <RequiredLabel htmlFor="verification-reason" required>{t("orders.execution.verifyReason")}</RequiredLabel>
         <Textarea
           id="verification-reason"
           value={reason}
           onChange={(event) => { setReason(event.target.value); }}
           rows={2}
           maxLength={4096}
+          required
+          aria-invalid={reasonError !== null}
           data-testid="verification-reason"
         />
+        <FieldError message={reasonError} testId="verification-reason-error" />
       </div>
       <div className="flex flex-col gap-2">
-        <Label className="text-xs">{t("orders.execution.verifyEvidence")}</Label>
+        <RequiredLabel className="text-xs" required>{t("orders.execution.verifyEvidence")}</RequiredLabel>
         {evidence.map((entry, index) => (
           <div key={index} className="flex items-center gap-2">
             <Select
@@ -312,6 +340,8 @@ function VerificationCard({ order, attempt, onRecover, showActions }: {
                 setEvidence((entries) => entries.map((item, itemIndex) => (itemIndex === index ? { ...item, content: event.target.value } : item)));
               }}
               placeholder={t("orders.execution.evidencePlaceholder")}
+              required
+              aria-invalid={attemptedSubmit && entry.content.trim() === ""}
               data-testid={`verification-evidence-content-${String(index)}`}
             />
             {evidence.length > 1 && (
@@ -334,11 +364,12 @@ function VerificationCard({ order, attempt, onRecover, showActions }: {
         >
           {t("orders.execution.evidenceAdd")}
         </Button>
+        <FieldError message={evidenceError} testId="verification-evidence-error" />
       </div>
       {dialogError !== null && (
         <p role="alert" className="text-destructive text-sm" data-testid="verification-error">{dialogError}</p>
       )}
-      <PendingButton pending={verify.isPending} onClick={submit} disabled={!canSubmit} data-testid="verification-submit">
+      <PendingButton pending={verify.isPending} onClick={submit} data-testid="verification-submit">
         {t("orders.execution.verifySubmit")}
       </PendingButton>
     </div>
@@ -360,6 +391,7 @@ export function ExecutionAttemptCard({ order, attemptId, onRecover, showActions 
   const [cancelOpen, setCancelOpen] = useState(false);
   const [cancelReason, setCancelReason] = useState("");
   const [cancelError, setCancelError] = useState<string | null>(null);
+  const [attemptedCancel, setAttemptedCancel] = useState(false);
 
   if (attemptQuery.isPending) {
     return (
@@ -400,12 +432,20 @@ export function ExecutionAttemptCard({ order, attemptId, onRecover, showActions 
   const stageOfAttempt = order.stages.find((candidate) => candidate.id === attempt.stage_id) ?? null;
   const isExecutor = stageOfAttempt?.execution_actors.some((actor) => actor.id === session.user?.id) ?? false;
 
+  const cancelReasonError =
+    attemptedCancel && cancelReason.trim() === ""
+      ? t("validation.required", { field: t("orders.execution.cancelReason") })
+      : null;
+
   const submitCancel = (): void => {
+    setAttemptedCancel(true);
+    if (cancelReason.trim() === "") return;
     cancel.mutate(cancelReason.trim(), {
       onSuccess: () => {
         setCancelOpen(false);
         setCancelReason("");
         setCancelError(null);
+        setAttemptedCancel(false);
         appToast.info(t("orders.execution.cancel"));
       },
       onError: (error) => {
@@ -444,7 +484,7 @@ export function ExecutionAttemptCard({ order, attemptId, onRecover, showActions 
           <Button
             variant="outline"
             className="self-start"
-            onClick={() => { setCancelOpen(true); setCancelError(null); }}
+            onClick={() => { setCancelOpen(true); setCancelError(null); setAttemptedCancel(false); }}
             disabled={cancel.isPending}
             data-testid="execution-cancel"
           >
@@ -454,35 +494,37 @@ export function ExecutionAttemptCard({ order, attemptId, onRecover, showActions 
         )}
       </CardContent>
 
-      <Dialog open={showActions && cancelOpen} onOpenChange={(open) => { if (!open) { setCancelOpen(false); setCancelError(null); } }}>
+      <Dialog open={showActions && cancelOpen} onOpenChange={(open) => { if (!open) { setCancelOpen(false); setCancelError(null); setAttemptedCancel(false); } }}>
         <DialogContent data-testid="execution-cancel-dialog">
           <DialogHeader>
             <DialogTitle>{t("orders.execution.cancelTitle")}</DialogTitle>
             <DialogDescription>{t("orders.execution.cancelDescription")}</DialogDescription>
           </DialogHeader>
           <div className="flex flex-col gap-2">
-            <Label htmlFor="execution-cancel-reason">{t("orders.execution.cancelReason")}</Label>
+            <RequiredLabel htmlFor="execution-cancel-reason" required>{t("orders.execution.cancelReason")}</RequiredLabel>
             <Textarea
               id="execution-cancel-reason"
               value={cancelReason}
               onChange={(event) => { setCancelReason(event.target.value); }}
               rows={3}
               maxLength={4096}
+              required
+              aria-invalid={cancelReasonError !== null}
               data-testid="execution-cancel-reason"
             />
+            <FieldError message={cancelReasonError} testId="execution-cancel-reason-error" />
           </div>
           {cancelError !== null && (
             <p role="alert" className="text-destructive text-sm" data-testid="execution-cancel-error">{cancelError}</p>
           )}
           <DialogFooter>
-            <Button variant="outline" onClick={() => { setCancelOpen(false); setCancelError(null); }} data-testid="execution-cancel-cancel">
+            <Button variant="outline" onClick={() => { setCancelOpen(false); setCancelError(null); setAttemptedCancel(false); }} data-testid="execution-cancel-cancel">
               {t("common.cancel")}
             </Button>
             <PendingButton
               variant="destructive"
               onClick={submitCancel}
               pending={cancel.isPending}
-              disabled={cancelReason.trim() === ""}
               data-testid="execution-cancel-confirm"
             >
               {t("orders.execution.cancel")}

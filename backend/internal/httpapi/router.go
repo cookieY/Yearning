@@ -71,6 +71,9 @@ type ServeDeps struct {
 	// DevViewAsEnabled activates the development-only X-Yearning-Dev-View-As role downgrade
 	// middleware (D18); must remain false in production so the header is unconditionally ignored.
 	DevViewAsEnabled bool
+	// DisableCSRF disables double-submit CSRF and login same-origin checks for local development/testing
+	// via YEARNING_DISABLE_CSRF; must remain false in production.
+	DisableCSRF bool
 }
 
 // NewServeRouter builds the production serve router.
@@ -106,6 +109,7 @@ func NewServeRouter(deps ServeDeps) *gin.Engine {
 		engine.Use(session.Middleware(deps.SessionStore, deps.SessionOption))
 	}
 	engine.Use(DevViewAsMiddleware(deps.DevViewAsEnabled))
+	engine.Use(DevDisableCSRFMiddleware(deps.DisableCSRF))
 
 	// BE-B13-LEFTOVER-CLOSURE (F001): when `-tags assets` release builds embed locked
 	// Frontend static assets, unmatched routes serve the SPA while API prefixes (including bare "/api")
@@ -252,6 +256,9 @@ func NewServeRouter(deps ServeDeps) *gin.Engine {
 	}
 	if deps.Diagnostics != nil {
 		mountDiagnosticsRoutes(engine, deps)
+	}
+	if deps.LifecycleCtx != nil && deps.B6 != nil && deps.B6.Review != nil && deps.B6.Review.LifecycleCtx == nil {
+		deps.B6.Review.LifecycleCtx = deps.LifecycleCtx
 	}
 	attachRealtimeHub(deps)
 	if deps.StartBackgroundLoops {

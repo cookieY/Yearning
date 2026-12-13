@@ -20,6 +20,16 @@ func TestExtractBatchStatementKinds(t *testing.T) {
 		if len(ops) != 2 || !ops["update"] || !ops["alter"] {
 			t.Fatalf("unexpected ops set: %+v", ops)
 		}
+
+		replaceOps, replacePassAll := extractBatchStatementKinds([]provider.AnonymizedGroup{
+			{GroupID: "g3", RepresentativeShape: "kind=dml op=replace where=true"},
+		})
+		if replacePassAll {
+			t.Fatal("expected passAll=false for op=replace")
+		}
+		if len(replaceOps) != 1 || !replaceOps["replace"] {
+			t.Fatalf("unexpected replace ops set: %+v", replaceOps)
+		}
 	})
 
 	t.Run("extracts from single-word shape and statistics fallback", func(t *testing.T) {
@@ -107,6 +117,11 @@ func TestClassifySkillOps_WordBoundariesAndConservativeFailOpen(t *testing.T) {
 				skill:  agent.SkillInjection{Name: "custom.pk-check", FindingKey: "custom.pk-check", KnowledgeText: "\u5efa\u8868\u5fc5\u987b\u58f0\u660e\u4e3b\u952e"},
 				wantOp: "create",
 			},
+			{
+				name:   "replace only rule",
+				skill:  agent.SkillInjection{Name: "custom.only-replace", FindingKey: "custom.only-replace", KnowledgeText: "Forbid REPLACE statements."},
+				wantOp: "replace",
+			},
 		}
 		for _, tc := range cases {
 			t.Run(tc.name, func(t *testing.T) {
@@ -140,6 +155,16 @@ func TestClassifySkillOps_WordBoundariesAndConservativeFailOpen(t *testing.T) {
 		ops, isAll = classifySkillOps(dropTruncate)
 		if isAll || len(ops) != 2 || !ops["drop"] || !ops["truncate"] {
 			t.Fatalf("expected {drop, truncate}, got ops=%+v isAll=%v", ops, isAll)
+		}
+
+		forbidReplace := agent.SkillInjection{
+			Name:          "custom.dml-forbid-replace-into",
+			FindingKey:    "custom.dml-forbid-replace-into",
+			KnowledgeText: "Forbid REPLACE INTO; use INSERT ... ON DUPLICATE KEY UPDATE instead.",
+		}
+		ops, isAll = classifySkillOps(forbidReplace)
+		if isAll || len(ops) != 3 || !ops["replace"] || !ops["insert"] || !ops["update"] {
+			t.Fatalf("expected {replace, insert, update}, got ops=%+v isAll=%v", ops, isAll)
 		}
 	})
 
@@ -273,5 +298,74 @@ func TestSortSkillsByDeterminism(t *testing.T) {
 	// Ensure original slice was not mutated.
 	if in[0].ToolID != "3" {
 		t.Fatalf("input slice mutated: %+v", in)
+	}
+}
+
+func TestFilterStageSkills_BuiltinRuleBucketsCutDDLNoise(t *testing.T) {
+	skills := []agent.SkillInjection{
+		{ToolID: "1", Name: "builtin.ddl-column-default-check", FindingKey: "builtin.ddl-column-default-check", KnowledgeText: "ddl_default_count < ddl_column_count"},
+		{ToolID: "2", Name: "builtin.ddl-pk-integer", FindingKey: "builtin.ddl-pk-integer", KnowledgeText: "ddl_pk_is_integer=false"},
+		{ToolID: "3", Name: "builtin.max-affect-rows", FindingKey: "builtin.max-affect-rows", KnowledgeText: "safe_explain EstimatedRows"},
+		{ToolID: "4", Name: "builtin.ddl-max-affect-rows", FindingKey: "builtin.ddl-max-affect-rows", KnowledgeText: "table_statistics rows"},
+		{ToolID: "5", Name: "builtin.forbid-truncate", FindingKey: "builtin.forbid-truncate", KnowledgeText: "Forbid TRUNCATE"},
+		{ToolID: "6", Name: "builtin.dml-forbid-limit", FindingKey: "builtin.dml-forbid-limit", KnowledgeText: "UPDATE/DELETE LIMIT"},
+		{ToolID: "7", Name: "builtin.ddl-implicit-type-conversion", FindingKey: "builtin.ddl-implicit-type-conversion", KnowledgeText: "WHERE literal type check"},
+	}
+
+	truncateOut := filterStageSkills(skills, []provider.AnonymizedGroup{{GroupID: "g1", RepresentativeShape: "kind=ddl op=truncate where=true"}})
+	for _, sk := range truncateOut {
+		if sk.FindingKey == "builtin.ddl-column-default-check" || sk.FindingKey == "builtin.max-affect-rows" || sk.FindingKey == "builtin.dml-forbid-limit" {
+			t.Fatalf("truncate batch unexpectedly kept %s", sk.FindingKey)
+		}
+	}
+
+	updateOut := filterStageSkills(skills, []provider.AnonymizedGroup{{GroupID: "g1", RepresentativeShape: "kind=dml op=update where=true"}})
+	wantUpdate := map[string]bool{
+		"builtin.max-affect-rows":              true,
+		"builtin.dml-forbid-limit":             true,
+		"builtin.ddl-implicit-type-conversion": true,
+	}
+	if len(updateOut) != len(wantUpdate) {
+		t.Fatalf("update batch kept %d skills, want %d: %+v", len(updateOut), len(wantUpdate), updateOut)
+	}
+	for _, sk := range updateOut {
+		if !wantUpdate[sk.FindingKey] {
+			t.Fatalf("update batch unexpectedly kept %s", sk.FindingKey)
+		}
+	}
+
+	alterOut := filterStageSkills(skills, []provider.AnonymizedGroup{{GroupID: "g1", RepresentativeShape: "kind=ddl op=alter where=true"}})
+	for _, sk := range alterOut {
+		if sk.FindingKey == "builtin.ddl-column-default-check" || sk.FindingKey == "builtin.ddl-pk-integer" || sk.FindingKey == "builtin.max-affect-rows" {
+			t.Fatalf("alter batch unexpectedly kept %s", sk.FindingKey)
+		}
+	}
+
+	createOut := filterStageSkills(skills, []provider.AnonymizedGroup{{GroupID: "g1", RepresentativeShape: "kind=ddl op=create where=true"}})
+	for _, sk := range createOut {
+		if sk.FindingKey == "builtin.max-affect-rows" {
+			t.Fatalf("create batch unexpectedly kept explain-only %s", sk.FindingKey)
+		}
+	}
+
+	replaceSkills := []agent.SkillInjection{
+		{ToolID: "r1", Name: "custom.dml-forbid-replace-into", FindingKey: "custom.dml-forbid-replace-into", KnowledgeText: "Forbid REPLACE INTO; use INSERT ... ON DUPLICATE KEY UPDATE."},
+		{ToolID: "r2", Name: "builtin.max-affect-rows", FindingKey: "builtin.max-affect-rows", KnowledgeText: "safe_explain EstimatedRows"},
+		{ToolID: "r3", Name: "builtin.ddl-require-primary-key", FindingKey: "builtin.ddl-require-primary-key", KnowledgeText: "CREATE TABLE primary key"},
+		{ToolID: "r4", Name: "builtin.dml-require-where", FindingKey: "builtin.dml-require-where", KnowledgeText: "UPDATE/DELETE must include WHERE"},
+		{ToolID: "r5", Name: "builtin.forbid-truncate", FindingKey: "builtin.forbid-truncate", KnowledgeText: "Forbid TRUNCATE"},
+	}
+	replaceOut := filterStageSkills(replaceSkills, []provider.AnonymizedGroup{{GroupID: "g1", RepresentativeShape: "kind=dml op=replace where=false"}})
+	wantReplace := map[string]bool{
+		"custom.dml-forbid-replace-into": true,
+		"builtin.max-affect-rows":        true,
+	}
+	if len(replaceOut) != len(wantReplace) {
+		t.Fatalf("replace batch kept %d skills, want %d: %+v", len(replaceOut), len(wantReplace), replaceOut)
+	}
+	for _, sk := range replaceOut {
+		if !wantReplace[sk.FindingKey] {
+			t.Fatalf("replace batch unexpectedly kept %s", sk.FindingKey)
+		}
 	}
 }

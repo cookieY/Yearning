@@ -121,6 +121,7 @@ const (
 
 // Provider error sentinels used for failover eligibility checks.
 var ErrSchemaInvalid = errors.New("provider: output schema invalid")
+var ErrOutputTruncated = fmt.Errorf("%w: output truncated at max_tokens", ErrSchemaInvalid)
 var ErrRejected = errors.New("provider: request rejected")
 var ErrNoProvider = errors.New("provider: no eligible provider")
 
@@ -337,6 +338,26 @@ func NewHTTPClient() *HTTPClient {
 			ForceAttemptHTTP2:   true,
 		},
 	}}
+}
+
+type perAttemptTimeoutKey struct{}
+
+// WithPerAttemptTimeout attaches an independent per-HTTP-attempt timeout to ctx so retries,
+// schema repair turns, overflow recovery, and failovers each receive a fresh upstream window
+// while remaining bounded by the caller's outer deadline.
+func WithPerAttemptTimeout(ctx context.Context, d time.Duration) context.Context {
+	if d <= 0 {
+		return ctx
+	}
+	return context.WithValue(ctx, perAttemptTimeoutKey{}, d)
+}
+
+func withAttemptTimeout(ctx context.Context) (context.Context, context.CancelFunc) {
+	d, ok := ctx.Value(perAttemptTimeoutKey{}).(time.Duration)
+	if !ok || d <= 0 {
+		return ctx, func() {}
+	}
+	return context.WithTimeout(ctx, d)
 }
 
 func isHex64(s string) bool {

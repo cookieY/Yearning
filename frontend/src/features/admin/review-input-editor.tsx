@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { CircleAlert, Info } from "lucide-react";
+import { FieldError, RequiredLabel } from "@/shared/components/form-field";
 import { Label } from "@/shared/components/ui/label";
 import { Textarea } from "@/shared/components/ui/textarea";
 import { Badge } from "@/shared/components/ui/badge";
@@ -43,6 +44,7 @@ export function ReviewInputDefinitionEditor({
   disabled = false,
   headerAction,
   mode = "skill",
+  knowledgeTextError = null,
 }: {
   value: ReviewInputEditorValue;
   onChange: (next: ReviewInputEditorValue) => void;
@@ -51,6 +53,7 @@ export function ReviewInputDefinitionEditor({
   disabled?: boolean;
   headerAction?: ReactNode;
   mode?: "skill" | "knowledge";
+  knowledgeTextError?: string | null;
 }) {
   const { t } = useTranslation();
   const { definition } = value;
@@ -77,9 +80,9 @@ export function ReviewInputDefinitionEditor({
     <div className="flex flex-col gap-3" data-testid="review-input-editor">
       <div className="flex flex-col gap-1.5">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <Label htmlFor="review-input-knowledge-text">
+          <RequiredLabel htmlFor="review-input-knowledge-text" required={!disabled}>
             {t(mode === "knowledge" ? "admin.knowledge.knowledgeText" : "admin.reviewInput.knowledgeText")}
-          </Label>
+          </RequiredLabel>
           {headerAction}
         </div>
         <Textarea
@@ -88,8 +91,11 @@ export function ReviewInputDefinitionEditor({
           value={definition.knowledge_text}
           onChange={(event) => { updateKnowledgeText(event.target.value); }}
           disabled={disabled}
+          required={!disabled}
+          aria-invalid={knowledgeTextError !== null}
           data-testid="review-input-knowledge-text"
         />
+        <FieldError message={knowledgeTextError} testId="review-input-knowledge-text-error" />
         <p className="text-muted-foreground text-xs">
           {t(mode === "knowledge" ? "admin.knowledge.knowledgeTextHint" : "admin.reviewInput.knowledgeTextHint")}
         </p>

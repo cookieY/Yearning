@@ -9,11 +9,9 @@ import (
 	"sort"
 	"time"
 
-	"github.com/cookieY/YearningX/backend/internal/crypto"
 	"github.com/cookieY/YearningX/backend/internal/platform/pagecursor"
 	"github.com/cookieY/YearningX/backend/internal/platform/pagination"
 	"github.com/cookieY/YearningX/backend/internal/review/display"
-	"github.com/cookieY/YearningX/backend/internal/review/domain"
 	"github.com/cookieY/YearningX/backend/internal/review/persistence"
 )
 
@@ -30,76 +28,26 @@ func (s *Services) GetEphemeralRunOwned(ctx context.Context, actor Actor, runID 
 	}
 	er.mu.RLock()
 	run := er.Run
+	state := er.state
 	snapshots := append([]persistence.StageReviewSnapshotModel(nil), er.Snapshots...)
 	findings := append([]ephemeralFinding(nil), er.Findings...)
 	facts := append([]ephemeralFact(nil), er.Facts...)
 	er.mu.RUnlock()
-	stages := make([]StageResultView, 0, len(snapshots))
-	inputs := make([]domain.GateInput, 0, len(snapshots))
-	for i := range snapshots {
-		row := &snapshots[i]
-		var findingCount int64
-		for j := range findings {
-			if findings[j].SnapID == row.ID {
-				findingCount++
-			}
-		}
-		var evidenceCount int64
-		for j := range facts {
-			if facts[j].SnapID == row.ID {
-				evidenceCount++
-			}
-		}
-		summary, summaryLocale, err := acceptedSummaryAndLocaleFromStageContext(s.Crypter, er.ID, row.StagePosition, crypto.Envelope{
-			Ciphertext: row.NormalizedContextCiphertext,
-			Nonce:      row.NormalizedContextNonce,
-			KeyID:      row.NormalizedContextKeyID,
-			Algorithm:  row.NormalizedContextAlgorithm,
-		})
-		if err != nil {
-			return nil, err
-		}
-		stages = append(stages, StageResultView{
-			StagePosition: int(row.StagePosition), DatasourceID: row.DatasourceID,
-			State: row.State, HighestSeverity: row.HighestSeverity,
-			GatePassed: row.GatePassed, FindingCount: findingCount,
-			EvidenceCount: evidenceCount, SnapshotHash: row.SnapshotHash,
-			Summary: summary, SummaryLocale: summaryLocale,
-		})
-		inputs = append(inputs, domain.GateInput{
-			StagePosition: int(row.StagePosition),
-			State:         domain.StageReviewState(row.State),
-			HighestFound:  domain.Severity(row.HighestSeverity),
-		})
+	findingCounts := make(map[string]int64, len(snapshots))
+	for i := range findings {
+		findingCounts[findings[i].SnapID]++
 	}
-	gate := domain.EvaluateGate(inputs)
-	var failure *string
-	if run.FailureName != nil {
-		failure = run.FailureName
+	evidenceCounts := make(map[string]int64, len(snapshots))
+	for i := range facts {
+		evidenceCounts[facts[i].SnapID]++
 	}
 	usage, uerr := s.runUsageOf(ctx, s.DB, er.ID)
 	if uerr != nil {
 		return nil, uerr
 	}
-	view := &RunView{
-		ID: er.ID, DraftID: er.DraftID, DraftRevision: run.DraftRevision,
-		State: string(er.State()), StatementCount: int64(run.StatementCount),
-		FingerprintGroupCount: int64(run.FingerprintGroupCount),
-		StageResults:          stages,
-		Gate:                  domain.GatePayload{Passed: gate.Passed, ReasonCodes: gate.ReasonCodes},
-		FailureCode:           failure, Version: run.Version,
-		CreatedAt: run.CreatedAt.UTC().Format(timeFormat),
-	}
-	if run.StartedAt != nil {
-		t := run.StartedAt.UTC().Format(timeFormat)
-		view.StartedAt = &t
-	}
-	if run.FinishedAt != nil {
-		t := run.FinishedAt.UTC().Format(timeFormat)
-		view.FinishedAt = &t
-	}
-	if usage != nil {
-		view.Usage = usage
+	view, err := assembleRunView(s.Crypter, er.ID, er.DraftID, string(state), &run, snapshots, findingCounts, evidenceCounts, usage)
+	if err != nil {
+		return nil, err
 	}
 	return s.restoreEphemeralRunDisplay(ctx, actor, displayMeta(meta), er, view)
 }

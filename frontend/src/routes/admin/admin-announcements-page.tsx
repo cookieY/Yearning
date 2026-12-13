@@ -15,7 +15,7 @@ import { Button } from "@/shared/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/shared/components/ui/card";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/shared/components/ui/dialog";
 import { Input } from "@/shared/components/ui/input";
-import { Label } from "@/shared/components/ui/label";
+import { FieldError, RequiredLabel } from "@/shared/components/form-field";
 import { ScrollArea } from "@/shared/components/ui/scroll-area";
 import { Spinner } from "@/shared/components/ui/spinner";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/shared/components/ui/table";
@@ -53,6 +53,10 @@ export default function AdminAnnouncementsPage() {
   const [title, setTitle] = useState("");
   const [markdown, setMarkdown] = useState("");
   const [errorText, setErrorText] = useState<string | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<{ title: string | null; markdown: string | null }>({
+    title: null,
+    markdown: null,
+  });
 
   const revisions = revisionsQuery.data?.items ?? [];
   // Announcement revisions only paginate without filtering; tween row position changes when the row set changes.
@@ -62,12 +66,30 @@ export default function AdminAnnouncementsPage() {
   const revisionsPage = revisionsQuery.data?.page;
   const current = currentQuery.data ?? null;
 
+  const openCreateDialog = () => {
+    setFieldErrors({ title: null, markdown: null });
+    setCreateOpen(true);
+  };
+
+  const closeCreateDialog = () => {
+    setFieldErrors({ title: null, markdown: null });
+    setCreateOpen(false);
+  };
+
   const submitCreate = async () => {
+    const titleErr = title.trim() === "" ? t("adminAnnouncements.titleRequired") : null;
+    const markdownErr = markdown.trim() === "" ? t("adminAnnouncements.markdownRequired") : null;
+    if (titleErr !== null || markdownErr !== null) {
+      setFieldErrors({ title: titleErr, markdown: markdownErr });
+      return;
+    }
+    setFieldErrors({ title: null, markdown: null });
     setErrorText(null);
     try {
-      await createRevision.mutateAsync({ title, markdown_source: markdown });
+      await createRevision.mutateAsync({ title: title.trim(), markdown_source: markdown });
       setTitle("");
       setMarkdown("");
+      setFieldErrors({ title: null, markdown: null });
       setCreateOpen(false);
       appToast.success(t("adminAnnouncements.create"));
     } catch (error) {
@@ -84,7 +106,7 @@ export default function AdminAnnouncementsPage() {
         description={t("adminAnnouncements.description")}
         icon={Megaphone}
         actions={
-          <Button onClick={() => { setCreateOpen(true); }} data-testid="admin-announcements-create">
+          <Button onClick={openCreateDialog} data-testid="admin-announcements-create">
             <Plus />
             {t("adminAnnouncements.create")}
           </Button>
@@ -227,7 +249,7 @@ export default function AdminAnnouncementsPage() {
         </Alert>
       )}
 
-      <Dialog open={createOpen} onOpenChange={(next) => { if (!next) setCreateOpen(false); }}>
+      <Dialog open={createOpen} onOpenChange={(next) => { if (!next) closeCreateDialog(); }}>
         <DialogContent className="sm:max-w-2xl" data-testid="admin-announcement-create-dialog">
           <DialogHeader>
             <DialogTitle>{t("adminAnnouncements.createTitle")}</DialogTitle>
@@ -235,35 +257,46 @@ export default function AdminAnnouncementsPage() {
           </DialogHeader>
           <div className="flex flex-col gap-3">
             <div className="flex flex-col gap-2">
-              <Label htmlFor="announcement-title">{t("adminAnnouncements.column.title")}</Label>
+              <RequiredLabel htmlFor="announcement-title">{t("adminAnnouncements.column.title")}</RequiredLabel>
               <Input
                 id="announcement-title"
                 value={title}
-                onChange={(event) => { setTitle(event.target.value); }}
+                onChange={(event) => {
+                  setTitle(event.target.value);
+                  setFieldErrors((prev) => ({ ...prev, title: null }));
+                }}
                 maxLength={200}
+                required
+                aria-invalid={fieldErrors.title !== null}
                 data-testid="announcement-title"
               />
+              <FieldError message={fieldErrors.title} testId="announcement-title-error" />
             </div>
             <div className="flex flex-col gap-2">
-              <Label htmlFor="announcement-markdown">{t("adminAnnouncements.markdown")}</Label>
+              <RequiredLabel htmlFor="announcement-markdown">{t("adminAnnouncements.markdown")}</RequiredLabel>
               <Textarea
                 id="announcement-markdown"
                 value={markdown}
-                onChange={(event) => { setMarkdown(event.target.value); }}
+                onChange={(event) => {
+                  setMarkdown(event.target.value);
+                  setFieldErrors((prev) => ({ ...prev, markdown: null }));
+                }}
                 className="min-h-64"
                 maxLength={20000}
+                required
+                aria-invalid={fieldErrors.markdown !== null}
                 data-testid="announcement-markdown"
               />
               <p className="text-muted-foreground text-xs">{t("adminAnnouncements.markdownHint")}</p>
+              <FieldError message={fieldErrors.markdown} testId="announcement-markdown-error" />
             </div>
           </div>
           <DialogFooter>
-            <Button variant="outline" onClick={() => { setCreateOpen(false); }}>
+            <Button variant="outline" onClick={closeCreateDialog}>
               {t("common.cancel")}
             </Button>
             <PendingButton
               pending={createRevision.isPending}
-              disabled={title.trim() === "" || markdown.trim() === ""}
               onClick={() => void submitCreate()}
               data-testid="announcement-create-submit"
             >

@@ -154,17 +154,28 @@ func mergeStageBatchResults(runID string, out *stageOutcome, batchResults []rule
 		if br.evidenceIncomplete {
 			out.evidenceIncomplete = true
 		}
+		if br.hardEvidenceIncomplete {
+			out.hardEvidenceIncomplete = true
+		}
+		if br.toolExecHardIncomplete {
+			out.toolExecHardIncomplete = true
+		}
 		if br.outcome == "partial" {
 			anyPartial = true
+		}
+		if br.incompleteReason != "" {
+			setIncompleteReason(out, br.incompleteReason)
 		}
 		if br.lastResp == nil {
 			anyNilResp = true
 			out.evidenceIncomplete = true
+			out.hardEvidenceIncomplete = true
 			continue
 		}
 		if len(br.lastResp.ToolRequests) > 0 {
 			anyOpenTools = true
 			out.evidenceIncomplete = true
+			out.hardEvidenceIncomplete = true
 		}
 		allBatchFindings = append(allBatchFindings, br.lastResp.Findings)
 	}
@@ -205,20 +216,21 @@ type stagePlanningInput struct {
 }
 
 type stagePlanningResult struct {
-	runSingleBatch   bool
-	precompiled      compiledPolicy
-	hasPrecompiled   bool
-	objectScope      metadataScope
-	policyObjects    []provider.AnonymizedObjectReference
-	prehydratedStore *stageEvidenceStore
-	evidenceRefs     []provider.NormalizedEvidenceRef
-	sanEvidenceRefs  []provider.NormalizedEvidenceRef
-	cachedSANGroups  []provider.AnonymizedGroup
-	groupShardCount  int
-	ruleBatchCount   int
-	workItemCount    int
-	lastResp         *provider.Response
-	lastResult       *provider.Result
+	runSingleBatch     bool
+	precompiled        compiledPolicy
+	hasPrecompiled     bool
+	objectScope        metadataScope
+	policyObjects      []provider.AnonymizedObjectReference
+	prehydratedStore   *stageEvidenceStore
+	evidenceRefs       []provider.NormalizedEvidenceRef
+	sanEvidenceRefs    []provider.NormalizedEvidenceRef
+	cachedSANGroups    []provider.AnonymizedGroup
+	explainRowsByGroup map[string]int64
+	groupShardCount    int
+	ruleBatchCount     int
+	workItemCount      int
+	lastResp           *provider.Response
+	lastResult         *provider.Result
 }
 
 type stagePreplanState struct {
@@ -269,7 +281,7 @@ func advanceNoOpToolTurnCount(prevCount int, addedNewEvidence, incompleteChanged
 		return 0, false
 	}
 	next := prevCount + 1
-	return next, next >= 2
+	return next, next >= 3
 }
 
 func newBaseStagePromptRequest(
@@ -369,6 +381,12 @@ func (r *AgentRunner) runAndMergeStageWorkItems(
 	in.out.toolCalls = append(in.out.toolCalls, storeCalls...)
 	if storeIncomplete {
 		in.out.evidenceIncomplete = true
+		if store.hasHardIncomplete() {
+			in.out.hardEvidenceIncomplete = true
+		}
+		if store.hasToolExecHardIncomplete() {
+			in.out.toolExecHardIncomplete = true
+		}
 		if in.out.incompleteReason == "" && storeReason != "" {
 			in.out.incompleteReason = storeReason
 		}
@@ -590,35 +608,37 @@ func (r *AgentRunner) planAndExecuteGroupShards(
 	if execErr != nil {
 		return stagePlanningResult{}, execErr
 	}
-	return executedStagePlanningResult(pre, storeRefs, max(1, totalShards), maxRuleBatches, len(workItems), lastResp, lastResult), nil
+	return executedStagePlanningResult(pre, storeRefs, store.explainRowsSnapshot(), max(1, totalShards), maxRuleBatches, len(workItems), lastResp, lastResult), nil
 }
 
 func executedStagePlanningResult(
 	pre *stagePreplanState,
 	storeRefs []provider.NormalizedEvidenceRef,
+	explainRowsByGroup map[string]int64,
 	groupShardCount, ruleBatchCount, workItemCount int,
 	lastResp *provider.Response,
 	lastResult *provider.Result,
 ) stagePlanningResult {
 	return stagePlanningResult{
-		runSingleBatch:  false,
-		precompiled:     pre.precompiled,
-		hasPrecompiled:  pre.hasPrecompiled,
-		objectScope:     pre.objectScope,
-		policyObjects:   pre.policyObjects,
-		evidenceRefs:    storeRefs,
-		sanEvidenceRefs: pre.sanEvidenceRefs,
-		cachedSANGroups: pre.cachedSANGroups,
-		groupShardCount: groupShardCount,
-		ruleBatchCount:  ruleBatchCount,
-		workItemCount:   workItemCount,
-		lastResp:        lastResp,
-		lastResult:      lastResult,
+		runSingleBatch:     false,
+		precompiled:        pre.precompiled,
+		hasPrecompiled:     pre.hasPrecompiled,
+		objectScope:        pre.objectScope,
+		policyObjects:      pre.policyObjects,
+		evidenceRefs:       storeRefs,
+		sanEvidenceRefs:    pre.sanEvidenceRefs,
+		cachedSANGroups:    pre.cachedSANGroups,
+		explainRowsByGroup: explainRowsByGroup,
+		groupShardCount:    groupShardCount,
+		ruleBatchCount:     ruleBatchCount,
+		workItemCount:      workItemCount,
+		lastResp:           lastResp,
+		lastResult:         lastResult,
 	}
 }
 
 func singleBatchPlanningResult(pre *stagePreplanState) stagePlanningResult {
-	res := executedStagePlanningResult(pre, pre.evidenceRefs, 1, 1, 1, nil, nil)
+	res := executedStagePlanningResult(pre, pre.evidenceRefs, nil, 1, 1, 1, nil, nil)
 	res.runSingleBatch = true
 	res.prehydratedStore = pre.prehydratedStore
 	return res
@@ -684,7 +704,7 @@ func (r *AgentRunner) planAndExecuteMultiRuleBatches(
 	if execErr != nil {
 		return stagePlanningResult{}, execErr
 	}
-	return executedStagePlanningResult(pre, storeRefs, 1, len(batches), len(items), lastResp, lastResult), nil
+	return executedStagePlanningResult(pre, storeRefs, store.explainRowsSnapshot(), 1, len(batches), len(items), lastResp, lastResult), nil
 }
 
 func (r *AgentRunner) planAndExecuteStageBatches(
@@ -695,8 +715,16 @@ func (r *AgentRunner) planAndExecuteStageBatches(
 	if err != nil {
 		return stagePlanningResult{}, err
 	}
+	return r.planAndExecuteStageBatchesWithPreplan(ctx, in, &pre)
+}
+
+func (r *AgentRunner) planAndExecuteStageBatchesWithPreplan(
+	ctx context.Context,
+	in stagePlanningInput,
+	pre *stagePreplanState,
+) (stagePlanningResult, error) {
 	if !pre.hasContextWindow && !pre.needGroupCheck {
-		return singleBatchPlanningResult(&pre), nil
+		return singleBatchPlanningResult(pre), nil
 	}
 
 	needGroupSharding := len(in.groups) > groupShardTriggerCount
@@ -710,10 +738,10 @@ func (r *AgentRunner) planAndExecuteStageBatches(
 		needGroupSharding = shouldShardGroups(in.groups, basePlan.contextWindow, basePlan.baseTokens)
 	}
 	if needGroupSharding {
-		return r.planAndExecuteGroupShards(ctx, in, &pre, pre.prehydratedStore)
+		return r.planAndExecuteGroupShards(ctx, in, pre, pre.prehydratedStore)
 	}
 	if !pre.hasContextWindow || !pre.hasPolicies {
-		return singleBatchPlanningResult(&pre), nil
+		return singleBatchPlanningResult(pre), nil
 	}
-	return r.planAndExecuteMultiRuleBatches(ctx, in, &pre)
+	return r.planAndExecuteMultiRuleBatches(ctx, in, pre)
 }

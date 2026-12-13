@@ -58,13 +58,15 @@ describe("profile security tab password change (§18.52)", () => {
     await openSecurityTab();
 
     const submit = screen.getByTestId("profile-change-password-submit");
-    expect(submit).toBeDisabled();
+    expect(submit).toBeEnabled();
+    await userEvent.click(submit);
+    expect(await screen.findByTestId("profile-old-password-error")).toBeVisible();
+    expect(screen.getByTestId("profile-new-password-error")).toBeVisible();
 
     await userEvent.type(screen.getByTestId("profile-old-password"), "old-fixture-pw");
     await userEvent.type(screen.getByTestId("profile-new-password"), "new-fixture-pw-12");
     await userEvent.type(screen.getByTestId("profile-confirm-password"), "different-fixture");
     expect(await screen.findByTestId("profile-confirm-mismatch")).toBeVisible();
-    expect(submit).toBeDisabled();
 
     await userEvent.clear(screen.getByTestId("profile-confirm-password"));
     await userEvent.type(screen.getByTestId("profile-confirm-password"), "new-fixture-pw-12");

@@ -18,6 +18,7 @@ import (
 	"github.com/cookieY/YearningX/backend/internal/review/provider"
 	"go.uber.org/zap"
 	"runtime/debug"
+	"strings"
 	"time"
 )
 
@@ -254,8 +255,21 @@ func (r *AgentRunner) ephemeralFreezeInjections(
 		touchedTablesByStage:         map[string][]string{},
 		knowledgeScopeComplete:       map[string]bool{},
 	}
+	outputLocale := ResolveOutputLocale(er.OutputLocale)
 	for _, raw := range er.Policy.PromptTools {
-		inj.Skills = append(inj.Skills, agent.SkillInjection{ToolID: raw.ID, Name: raw.Name, Engine: raw.Engine, Parameters: deepCopyMap(raw.Parameters), KnowledgeText: raw.Definition.KnowledgeText, ConfigHash: raw.ConfigHash, FindingKey: raw.FindingKey, MaxSeverity: raw.Definition.MaxSeverity})
+		kt := raw.Definition.KnowledgeText
+		if outputLocale == "en-US" {
+			if loc, ok := raw.I18n["en-US"]; ok && strings.TrimSpace(loc.KnowledgeText) != "" {
+				kt = loc.KnowledgeText
+			}
+		}
+		inj.Skills = append(inj.Skills, agent.SkillInjection{
+			ToolID: raw.ID, Name: raw.Name, Engine: raw.Engine,
+			Parameters: deepCopyMap(raw.Parameters), KnowledgeText: kt,
+			ConfigHash: raw.ConfigHash, FindingKey: raw.FindingKey,
+			MaxSeverity: raw.Definition.MaxSeverity,
+			I18n:        clonePromptToolI18n(raw.I18n),
+		})
 	}
 	now := time.Now().UTC()
 	for i := range snapshots {
@@ -386,12 +400,13 @@ func ephemeralCommitStage(s *Services, er *EphemeralRun, snap *persistence.Stage
 		})
 	}
 	er.ToolCalls = append(er.ToolCalls, out.toolCalls...)
+	baseTime := now.UTC().Truncate(time.Microsecond)
 	for i, f := range out.findings {
 		er.Findings = append(er.Findings, ephemeralFinding{
 			ID: findingIDs[i], SnapID: snap.ID, GroupID: f.groupID,
 			Category: f.category, Severity: string(f.severity),
 			Title: f.title, Message: f.message, Suggestion: f.suggest,
-			Evidence: append([]string(nil), f.evidence...), CreatedAt: now,
+			Evidence: append([]string(nil), f.evidence...), CreatedAt: baseTime.Add(-time.Duration(i) * time.Microsecond),
 		})
 	}
 	// Reseal normalized context (accepted_summary/execution_validity/provenance).

@@ -1,10 +1,13 @@
 package application
 
 import (
+	"fmt"
 	"reflect"
 	"testing"
 
 	"github.com/cookieY/YearningX/backend/internal/review/fingerprint"
+	"github.com/cookieY/YearningX/backend/internal/review/privacy"
+	"github.com/cookieY/YearningX/backend/internal/review/provider"
 )
 
 func testPostgresPath() FrozenPostgresSearchPath {
@@ -515,5 +518,78 @@ func TestStagePostgresSchemasExcludeImplicitLookupOnlyMembers(t *testing.T) {
 	}}
 	if got, want := binding.allPostgresSchemas(), []string{"app", "public"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("SET candidate schemas = %v, want %v", got, want)
+	}
+}
+
+func TestPostgresExplicitSchemaAbsentCreateAndCommentShareSingleTableScope(t *testing.T) {
+	t.Parallel()
+	mapper := privacy.NewRunMapper()
+	eng := newPerfTestEngine(t)
+	profile := fingerprint.Profile{Engine: "postgresql", Mode: "postgresql"}
+	sqls := []string{
+		"CREATE TABLE demo.t_pg (id BIGSERIAL PRIMARY KEY)",
+		"COMMENT ON TABLE demo.t_pg IS 'orders'",
+		"COMMENT ON COLUMN demo.t_pg.id IS 'id'",
+	}
+	var stmts []StatementValidityAtOrdinal
+	var lookups []postgresRelationLookup
+	var groups []provider.AnonymizedGroup
+	var tableTok, demoTok string
+	for i, sql := range sqls {
+		res, err := eng.Analyze(profile, []byte(sql), mapper)
+		if err != nil {
+			t.Fatalf("Analyze(%q): %v", sql, err)
+		}
+		ord := int32(i + 1)
+		stmts = append(stmts, StatementValidityAtOrdinal{Ordinal: ord, Facts: res.Validity})
+		var objs []provider.AnonymizedObjectReference
+		for _, o := range res.Objects {
+			objs = append(objs, provider.AnonymizedObjectReference{
+				Token: o.Token, Kind: o.Kind, Relation: string(o.Relation),
+				SchemaToken: o.SchemaToken, ParentToken: o.ParentToken,
+				StatementOrdinal: ord,
+			})
+			if o.Kind == "table" {
+				tableTok = o.Token
+				demoTok = o.SchemaToken
+				lookups = append(lookups, postgresRelationLookup{
+					Ordinal: ord, TableToken: o.Token, TableName: "t_pg",
+					PresentBySchema: map[string]string{},
+					Complete:        true,
+				})
+			}
+		}
+		groups = append(groups, provider.AnonymizedGroup{
+			GroupID: fmt.Sprintf("g-%d", ord), StatementCount: 1,
+			RepresentativeAnonymizedSQL: res.AnonymizedSQL,
+			MetadataContextComplete:     res.MetadataContextComplete,
+			Objects:                     objs,
+		})
+	}
+
+	path := FrozenPostgresSearchPath{
+		Version: postgresSearchPathSnapshotVersion, CurrentUser: "yearning_exec",
+		Configured: `"$user", public`,
+		Explicit:   []string{"public"}, Effective: []string{"pg_catalog", "public"},
+		CreationSchema: "public",
+	}
+	binding, complete := preparePostgresObjectBindingsWithOptions(path, stmts, lookups, nil, true, []string{"demo"}, "", func(token string) (string, bool) {
+		_, orig, ok := mapper.Original(token)
+		return orig, ok
+	})
+	if !complete || !binding.Complete {
+		t.Fatalf("expected complete binding, got complete=%v binding=%+v", complete, binding)
+	}
+	for ord := int32(1); ord <= 3; ord++ {
+		if gotSchema, _, ok := (&stageSchemaBinding{postgres: &binding}).postgresObjectSchemaAt(ord, tableTok); !ok || gotSchema != "demo" {
+			t.Fatalf("ord=%d schema=%q ok=%v, want demo", ord, gotSchema, ok)
+		}
+	}
+	_, scope, metaComplete, reason := bindPostgresGroupMetadataWithReason(groups, &stageSchemaBinding{defensible: true, postgres: &binding}, mapper)
+	if !metaComplete || reason != "" {
+		t.Fatalf("metaComplete=%v reason=%q", metaComplete, reason)
+	}
+	if len(scope.objects) != 1 || len(scope.objects[demoTok]) != 1 || !scope.objects[demoTok][tableTok] {
+		t.Fatalf("expected single table %s.%s in scope, got %+v", demoTok, tableTok, scope.objects)
 	}
 }

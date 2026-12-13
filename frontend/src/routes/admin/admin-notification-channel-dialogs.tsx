@@ -27,6 +27,7 @@ import {
   DialogTitle,
 } from "@/shared/components/ui/dialog";
 import { Input } from "@/shared/components/ui/input";
+import { FieldError, RequiredLabel } from "@/shared/components/form-field";
 import { Label } from "@/shared/components/ui/label";
 import { NumberInput } from "@/shared/components/ui/number-input";
 import { PasswordInput } from "@/shared/components/ui/password-input";
@@ -113,6 +114,8 @@ function ChannelSecretField({
   value,
   hint,
   testId,
+  required = false,
+  error = null,
   onChange,
 }: {
   id: string;
@@ -120,19 +123,24 @@ function ChannelSecretField({
   value: string;
   hint: string;
   testId: string;
+  required?: boolean;
+  error?: string | null;
   onChange: (next: string) => void;
 }) {
   return (
     <div className="flex flex-col gap-2">
-      <Label htmlFor={id}>{label}</Label>
+      <RequiredLabel htmlFor={id} required={required}>{label}</RequiredLabel>
       <PasswordInput
         id={id}
         value={value}
         onChange={(event) => { onChange(event.target.value); }}
         autoComplete="new-password"
+        required={required}
+        aria-invalid={error !== null}
         data-testid={testId}
       />
       <p className="text-muted-foreground text-xs">{hint}</p>
+      <FieldError message={error} testId={`${testId}-error`} />
     </div>
   );
 }
@@ -165,7 +173,12 @@ export function ChannelFormDialog({
   const createChannel = useCreateNotificationChannel();
   const replaceChannel = useReplaceNotificationChannel();
   const [draft, setDraft] = useState<ChannelDraft>(() => initialChannelDraft(editing));
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [errorText, setErrorText] = useState<string | null>(null);
+
+  const clearError = (key: string) => {
+    setFieldErrors((prev) => (key in prev ? Object.fromEntries(Object.entries(prev).filter(([k]) => k !== key)) : prev));
+  };
 
   const kindLabels: Record<NotificationChannelKind, string> = {
     email: t("adminNotifications.kind.email"),
@@ -207,23 +220,41 @@ export function ChannelFormDialog({
                 username: draft.username,
                 from_address: draft.fromAddress,
               };
+    const errors: Record<string, string> = {};
+    if (draft.name.trim() === "") {
+      errors.name = t("validation.required", { field: t("adminNotifications.column.name") });
+    }
+    if (draft.kind === "email") {
+      if (draft.host.trim() === "") {
+        errors.host = t("validation.required", { field: t("adminNotifications.field.host") });
+      }
+      if (!Number.isInteger(draft.port) || draft.port < 1 || draft.port > 65535) {
+        errors.port = t("validation.range", { field: t("adminNotifications.field.port"), min: 1, max: 65535 });
+      }
+      if (draft.fromAddress.trim() === "") {
+        errors.fromAddress = t("validation.required", { field: t("adminNotifications.field.from") });
+      } else if (!draft.fromAddress.includes("@")) {
+        errors.fromAddress = t("adminNotifications.field.fromHint");
+      }
+    }
     if (editing === null && secretValue === "") {
-      setErrorText(
+      errors.secret =
         draft.kind === "email"
           ? t("adminNotifications.smtpPasswordRequired")
-          : t("adminNotifications.webhookRequired"),
-      );
-      return;
-    }
-    if (
+          : t("adminNotifications.webhookRequired");
+    } else if (
       editing !== null &&
       (draft.kind === "dingtalk" || draft.kind === "feishu") &&
       secretValue === "" &&
       draft.signSecret.trim() !== ""
     ) {
-      setErrorText(t("adminNotifications.webhookRequired"));
+      errors.secret = t("adminNotifications.webhookRequired");
+    }
+    if (Object.keys(errors).length > 0) {
+      setFieldErrors(errors);
       return;
     }
+    setFieldErrors({});
     try {
       if (editing === null) {
         await createChannel.mutateAsync({
@@ -276,6 +307,7 @@ export function ChannelFormDialog({
               items={kindLabels}
               onValueChange={(value) => {
                 if (value !== "email" && value !== "dingtalk" && value !== "feishu" && value !== "slack") return;
+                setFieldErrors({});
                 setDraft({ ...draft, kind: value, secret: "", signSecret: "" });
               }}
             >
@@ -295,8 +327,20 @@ export function ChannelFormDialog({
             </Select>
           </div>
           <div className="flex flex-col gap-2">
-            <Label htmlFor="channel-name">{t("adminNotifications.column.name")}</Label>
-            <Input id="channel-name" value={draft.name} onChange={(event) => { setDraft({ ...draft, name: event.target.value }); }} maxLength={128} data-testid="channel-name" />
+            <RequiredLabel htmlFor="channel-name">{t("adminNotifications.column.name")}</RequiredLabel>
+            <Input
+              id="channel-name"
+              value={draft.name}
+              onChange={(event) => {
+                clearError("name");
+                setDraft({ ...draft, name: event.target.value });
+              }}
+              maxLength={128}
+              required
+              aria-invalid={fieldErrors.name !== undefined}
+              data-testid="channel-name"
+            />
+            <FieldError message={fieldErrors.name} testId="channel-name-error" />
           </div>
           <div className="flex items-center gap-2">
             <Checkbox
@@ -312,19 +356,38 @@ export function ChannelFormDialog({
           {draft.kind === "email" && (
             <>
               <div className="flex flex-col gap-2">
-                <Label htmlFor="channel-host">{t("adminNotifications.field.host")}</Label>
+                <RequiredLabel htmlFor="channel-host">{t("adminNotifications.field.host")}</RequiredLabel>
                 <Input
                   id="channel-host"
                   value={draft.host}
                   placeholder={t("adminNotifications.field.hostPlaceholder")}
-                  onChange={(event) => { setDraft({ ...draft, host: event.target.value }); }}
+                  onChange={(event) => {
+                    clearError("host");
+                    setDraft({ ...draft, host: event.target.value });
+                  }}
+                  required
+                  aria-invalid={fieldErrors.host !== undefined}
                   data-testid="channel-host"
                 />
                 <p className="text-muted-foreground text-xs">{t("adminNotifications.field.hostHint")}</p>
+                <FieldError message={fieldErrors.host} testId="channel-host-error" />
               </div>
               <div className="flex flex-col gap-2">
-                <Label htmlFor="channel-port">{t("adminNotifications.field.port")}</Label>
-                <NumberInput id="channel-port" min={1} max={65535} value={draft.port} onChange={(event) => { setDraft({ ...draft, port: Number(event.target.value) }); }} data-testid="channel-port" />
+                <RequiredLabel htmlFor="channel-port">{t("adminNotifications.field.port")}</RequiredLabel>
+                <NumberInput
+                  id="channel-port"
+                  min={1}
+                  max={65535}
+                  value={draft.port}
+                  onChange={(event) => {
+                    clearError("port");
+                    setDraft({ ...draft, port: Number(event.target.value) });
+                  }}
+                  required
+                  aria-invalid={fieldErrors.port !== undefined}
+                  data-testid="channel-port"
+                />
+                <FieldError message={fieldErrors.port} testId="channel-port-error" />
               </div>
               <div className="flex flex-col gap-2">
                 <Label htmlFor="channel-tls">{t("adminNotifications.field.tls")}</Label>
@@ -361,16 +424,22 @@ export function ChannelFormDialog({
                 <p className="text-muted-foreground text-xs">{t("adminNotifications.field.usernameHint")}</p>
               </div>
               <div className="flex flex-col gap-2">
-                <Label htmlFor="channel-from">{t("adminNotifications.field.from")}</Label>
+                <RequiredLabel htmlFor="channel-from">{t("adminNotifications.field.from")}</RequiredLabel>
                 <Input
                   id="channel-from"
                   type="email"
                   value={draft.fromAddress}
                   placeholder={t("adminNotifications.field.fromPlaceholder")}
-                  onChange={(event) => { setDraft({ ...draft, fromAddress: event.target.value }); }}
+                  onChange={(event) => {
+                    clearError("fromAddress");
+                    setDraft({ ...draft, fromAddress: event.target.value });
+                  }}
+                  required
+                  aria-invalid={fieldErrors.fromAddress !== undefined}
                   data-testid="channel-from"
                 />
                 <p className="text-muted-foreground text-xs">{t("adminNotifications.field.fromHint")}</p>
+                <FieldError message={fieldErrors.fromAddress} testId="channel-from-error" />
               </div>
             </>
           )}
@@ -382,7 +451,9 @@ export function ChannelFormDialog({
                 id="channel-webhook"
                 label={t("adminNotifications.field.webhook")}
                 value={draft.secret}
-                onChange={(secret) => { setDraft({ ...draft, secret }); }}
+                required={editing === null}
+                error={fieldErrors.secret}
+                onChange={(secret) => { clearError("secret"); setDraft({ ...draft, secret }); }}
                 testId="channel-webhook"
                 hint={t(
                   draft.kind === "feishu"
@@ -404,7 +475,9 @@ export function ChannelFormDialog({
               id="channel-secret"
               label={t(draft.kind === "slack" ? "adminNotifications.field.webhook" : "adminNotifications.field.smtpPassword")}
               value={draft.secret}
-              onChange={(secret) => { setDraft({ ...draft, secret }); }}
+              required={editing === null}
+              error={fieldErrors.secret}
+              onChange={(secret) => { clearError("secret"); setDraft({ ...draft, secret }); }}
               testId="channel-secret"
               hint={t(
                 draft.kind === "slack"
@@ -426,7 +499,6 @@ export function ChannelFormDialog({
           </Button>
           <PendingButton
             pending={createChannel.isPending || replaceChannel.isPending}
-            disabled={draft.name.trim() === ""}
             onClick={() => void submit()}
             data-testid="channel-form-submit"
           >

@@ -581,6 +581,9 @@ func analyzeRunStatementsStreaming(opts streamingAnalysisOptions) (*streamedRunA
 	if len(aggs) > 1000 {
 		return nil, domain.ErrTooManyFingerprints
 	}
+	if opts.profile.Engine == "postgresql" {
+		applyPostgresGroupFactRefinements(aggs)
+	}
 	return &streamedRunAnalysis{
 		statementCount:     int32(ordinal),
 		groups:             aggs,
@@ -685,6 +688,9 @@ func analyzeRunStatements(split *changeset.Splitter, profile fingerprint.Profile
 	}
 	if len(aggs) > 1000 {
 		return nil, nil, domain.ErrTooManyFingerprints
+	}
+	if profile.Engine == "postgresql" {
+		applyPostgresGroupFactRefinements(aggs)
 	}
 	return stmts, aggs, nil
 }

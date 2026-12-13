@@ -59,6 +59,15 @@ type Services struct {
 	// Callable identity is resolved by the catalog on the frozen effective
 	// path; the seam exists for fixtures without a reachable target.
 	PostgresCallableResolver PostgresCallableResolver
+	// LifecycleCtx cancels in-flight background ephemeral reviews on server shutdown; nil defaults to context.Background().
+	LifecycleCtx context.Context
+}
+
+func (s *Services) lifecycleCtx() context.Context {
+	if s != nil && s.LifecycleCtx != nil {
+		return s.LifecycleCtx
+	}
+	return context.Background()
 }
 
 // NewServices constructs the application services; when engine is nil, it builds one using the Crypter signer.

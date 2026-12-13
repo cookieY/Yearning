@@ -479,3 +479,109 @@ func TestBindGroupMetadataWithReason(t *testing.T) {
 		}
 	})
 }
+
+func TestMetadataBindingConstraintStandaloneIndexDropDBAndView(t *testing.T) {
+	t.Run("constraint with bound table passes while orphan constraint stays incomplete", func(t *testing.T) {
+		mapper := privacy.NewRunMapper()
+		demoTok, _ := mapper.Token(privacy.KindSchema, "demo")
+		tblTok, _ := mapper.Token(privacy.KindTable, "t_orders")
+		conTok, _ := mapper.Token(privacy.KindConstraint, "chk_orders_amt")
+		groups := []provider.AnonymizedGroup{{
+			GroupID:                     "g-drop-con",
+			RepresentativeAnonymizedSQL: "alter table schema_1.table_1 drop constraint constraint_1",
+			MetadataContextComplete:     true,
+			Objects: []provider.AnonymizedObjectReference{
+				{Kind: "schema", Token: demoTok, Relation: "reference"},
+				{Kind: "table", Token: tblTok, SchemaToken: demoTok, Relation: "target"},
+				{Kind: "constraint", Token: conTok, ParentToken: tblTok, SchemaToken: demoTok, Relation: "target"},
+			},
+		}}
+		_, scope, complete, reason := bindGroupMetadataWithReason(groups, bindingOf("demo"), mapper)
+		if !complete || reason != "" || !scope.objects[demoTok][tblTok] {
+			t.Fatalf("bound constraint failed: complete=%v reason=%q scope=%+v", complete, reason, scope)
+		}
+	})
+
+	t.Run("pg standalone schema-qualified drop index passes while unqualified stays incomplete", func(t *testing.T) {
+		binding, mapper, _, appToken, _ := testPostgresOrdinalBinding(t)
+		idxTok, _ := mapper.Token(privacy.KindIndex, "idx_orders_status")
+		qualified := []provider.AnonymizedGroup{{
+			GroupID:                     "g-pg-idx",
+			RepresentativeAnonymizedSQL: "drop index schema_1.index_1",
+			MetadataContextComplete:     true,
+			Objects: []provider.AnonymizedObjectReference{
+				{Kind: "schema", Token: appToken, Relation: "reference"},
+				{Kind: "index", Token: idxTok, SchemaToken: appToken, Relation: "target"},
+			},
+		}}
+		_, scope, complete, reason := bindPostgresGroupMetadataWithReason(qualified, binding, mapper)
+		if !complete || reason != "" || !scope.groups["g-pg-idx"] {
+			t.Fatalf("qualified PG standalone DROP INDEX failed: complete=%v reason=%q", complete, reason)
+		}
+		unqualified := []provider.AnonymizedGroup{{
+			GroupID:                     "g-pg-idx-unqual",
+			RepresentativeAnonymizedSQL: "drop index index_1",
+			MetadataContextComplete:     false,
+			Objects: []provider.AnonymizedObjectReference{
+				{Kind: "index", Token: idxTok, Relation: "target"},
+			},
+		}}
+		_, _, unqComplete, _ := bindPostgresGroupMetadataWithReason(unqualified, binding, mapper)
+		if unqComplete {
+			t.Fatal("unqualified PG DROP INDEX must remain incomplete")
+		}
+	})
+
+	t.Run("allowed drop schema passes while out-of-scope fails closed", func(t *testing.T) {
+		mapper := privacy.NewRunMapper()
+		demoTok, _ := mapper.Token(privacy.KindSchema, "demo")
+		otherTok, _ := mapper.Token(privacy.KindSchema, "other_db")
+		_, scopeDemo, okDemo, reasonDemo := bindGroupMetadataWithReason([]provider.AnonymizedGroup{{
+			GroupID:                     "g-drop-db",
+			RepresentativeShape:         "kind=ddl op=drop where=true",
+			RepresentativeAnonymizedSQL: "drop database schema_1",
+			MetadataContextComplete:     true,
+			Objects:                     []provider.AnonymizedObjectReference{{Kind: "schema", Token: demoTok, Relation: "target"}},
+		}}, bindingOf("demo"), mapper)
+		if !okDemo || reasonDemo != "" {
+			t.Fatalf("allowed DROP DATABASE failed: complete=%v reason=%q", okDemo, reasonDemo)
+		}
+		if !scopeDemo.isDDLGroup(map[string]any{"group_id": "g-drop-db"}) {
+			t.Fatal("expected bindGroupMetadataWithReason to record g-drop-db in ddlGroups")
+		}
+		if !clonePolicyMetadataScope(scopeDemo).isDDLGroup(map[string]any{"group_id": "g-drop-db"}) {
+			t.Fatal("expected clonePolicyMetadataScope to preserve g-drop-db in ddlGroups")
+		}
+		_, _, okOther, reasonOther := bindGroupMetadataWithReason([]provider.AnonymizedGroup{{
+			GroupID:                     "g-drop-other",
+			RepresentativeShape:         "kind=ddl op=drop where=true",
+			RepresentativeAnonymizedSQL: "drop database schema_2",
+			MetadataContextComplete:     true,
+			Objects:                     []provider.AnonymizedObjectReference{{Kind: "schema", Token: otherTok, Relation: "target"}},
+		}}, bindingOf("demo"), mapper)
+		if okOther || reasonOther != "sql_schema_out_of_scope" {
+			t.Fatalf("out-of-scope DROP DATABASE = (%v, %q), want (false, sql_schema_out_of_scope)", okOther, reasonOther)
+		}
+	})
+
+	t.Run("create view preserves MetadataContextComplete=false while passing contextComplete", func(t *testing.T) {
+		mapper := privacy.NewRunMapper()
+		demoTok, _ := mapper.Token(privacy.KindSchema, "demo")
+		tblTok, _ := mapper.Token(privacy.KindTable, "t_orders")
+		viewTok, _ := mapper.Token(privacy.KindTable, "v_orders")
+		groups := []provider.AnonymizedGroup{{
+			GroupID:                     "g-view",
+			RepresentativeAnonymizedSQL: "create view schema_1.table_2 as select * from schema_1.table_1",
+			MetadataContextComplete:     false,
+			Statistics:                  map[string]any{"ddl_is_create_view": true},
+			Objects: []provider.AnonymizedObjectReference{
+				{Kind: "view", Token: viewTok, SchemaToken: demoTok, Relation: "define"},
+				{Kind: "table", Token: tblTok, SchemaToken: demoTok, Relation: "read"},
+			},
+		}}
+		out, _, complete, reason := bindGroupMetadataWithReason(groups, bindingOf("demo"), mapper)
+		if !complete || reason != "" || out[0].MetadataContextComplete {
+			t.Fatalf("create view binding = complete:%v reason:%q wireMetaComplete:%v", complete, reason, out[0].MetadataContextComplete)
+		}
+	})
+}

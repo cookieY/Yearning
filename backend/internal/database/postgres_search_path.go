@@ -314,79 +314,6 @@ type PostgresRelation struct {
 	Kind   PostgresRelationKind
 }
 
-// ResolvePostgresRelation resolves a relation from the frozen effective path
-// using the review role's read-only catalog connection. Every searched schema
-// must exist and have USAGE; otherwise absence cannot be proven. A found
-// non-table is authoritative and prevents later same-name tables from being
-// selected.
-func ResolvePostgresRelation(
-	ctx context.Context,
-	pool *PurposePool,
-	path PostgresSearchPath,
-	relation string,
-) (PostgresRelation, bool, error) {
-	if pool == nil || pool.engine != "postgresql" || pool.purpose != PurposeReview {
-		return PostgresRelation{}, false, ErrPostgresSearchPathUnavailable
-	}
-	if err := path.Validate(); err != nil {
-		return PostgresRelation{}, false, ErrPostgresSearchPathUnavailable
-	}
-	if err := ValidateIdentifier(relation); err != nil {
-		return PostgresRelation{}, false, ErrPostgresRelationUnresolved
-	}
-	resolveCtx, cancel := context.WithTimeout(ctx, postgresRelationResolutionTimeout)
-	defer cancel()
-	var (
-		resolved PostgresRelation
-		found    bool
-	)
-	err := pool.withReadQueryer(resolveCtx, true, func(q queryer) error {
-		for _, schema := range path.Effective {
-			if postgresTemporarySchema(schema) {
-				return ErrPostgresSearchPathUnavailable
-			}
-			var (
-				schemaExists bool
-				usage        bool
-				relkind      sql.NullString
-			)
-			if err := q.QueryRowContext(resolveCtx, `
-				SELECT EXISTS (
-				         SELECT 1 FROM pg_catalog.pg_namespace
-				          WHERE nspname = $1),
-				       COALESCE((
-				         SELECT pg_catalog.has_schema_privilege(
-				                  $3::pg_catalog.name, n.oid, 'USAGE')
-				           FROM pg_catalog.pg_namespace n
-				          WHERE n.nspname = $1), false),
-				       (SELECT c.relkind::pg_catalog.text
-				          FROM pg_catalog.pg_class c
-				          JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
-				         WHERE n.nspname = $1 AND c.relname = $2
-				         LIMIT 1)`, schema, relation, path.CurrentUser).Scan(&schemaExists, &usage, &relkind); err != nil {
-				return ErrPostgresSearchPathUnavailable
-			}
-			if !schemaExists || !usage {
-				return ErrPostgresSearchPathUnavailable
-			}
-			if relkind.Valid && relkind.String != "" {
-				resolved = PostgresRelation{
-					Schema: schema,
-					Name:   relation,
-					Kind:   postgresRelationKind(relkind.String),
-				}
-				found = true
-				return nil
-			}
-		}
-		return nil
-	})
-	if err != nil {
-		return PostgresRelation{}, false, err
-	}
-	return resolved, found, nil
-}
-
 // ApplyTxSearchPath applies a frozen detailed PostgreSQL path inside one DML
 // transaction. MySQL retains the existing exactly-one schema behavior.
 func ApplyTxSearchPath(ctx context.Context, pool *PurposePool, tx DMLTransaction, path []string) error {
@@ -425,16 +352,6 @@ func ApplyTxSearchPath(ctx context.Context, pool *PurposePool, tx DMLTransaction
 	return nil
 }
 
-type searchPathDDLExecutor interface {
-	executeDDLWithSearchPath(
-		ctx context.Context,
-		pool *PurposePool,
-		searchPath []string,
-		statementSQL string,
-		beforeSend func(context.Context) error,
-	) (*StatementResult, error)
-}
-
 type searchPathDDLInspectedExecutor interface {
 	executeDDLWithSearchPathInspected(
 		ctx context.Context,
@@ -443,45 +360,6 @@ type searchPathDDLInspectedExecutor interface {
 		statementSQL string,
 		beforeSend func(context.Context, *sql.Conn) error,
 	) (*StatementResult, error)
-}
-
-// ExecuteDDLWithSearchPath executes one DDL on a dedicated connection after
-// quoting and applying each frozen path member. The Adapter identity is
-// checked through an optional private method so public Adapter interfaces stay
-// backward compatible.
-func ExecuteDDLWithSearchPath(
-	ctx context.Context,
-	adapter Adapter,
-	pool *PurposePool,
-	searchPath []string,
-	statementSQL string,
-) (*StatementResult, error) {
-	return ExecuteDDLWithSearchPathBeforeSend(
-		ctx, adapter, pool, searchPath, statementSQL, nil,
-	)
-}
-
-// ExecuteDDLWithSearchPathBeforeSend is the execution-path variant. beforeSend
-// runs after connection/schema initialization and immediately before the DDL
-// is handed to the driver, allowing the durable send boundary to advance at the
-// narrowest safe point. Initialization failures are wrapped in
-// ErrStatementNotSent; once beforeSend succeeds, driver failures retain the
-// ordinary result-unknown classification.
-func ExecuteDDLWithSearchPathBeforeSend(
-	ctx context.Context,
-	adapter Adapter,
-	pool *PurposePool,
-	searchPath []string,
-	statementSQL string,
-	beforeSend func(context.Context) error,
-) (*StatementResult, error) {
-	executor, ok := adapter.(searchPathDDLExecutor)
-	if !ok || pool == nil {
-		return nil, &StatementNotSentError{FailureName: "adapter_unavailable"}
-	}
-	return executor.executeDDLWithSearchPath(
-		ctx, pool, searchPath, statementSQL, beforeSend,
-	)
 }
 
 // ExecuteDDLWithSearchPathInspectedBeforeSend exposes the exact dedicated
@@ -501,24 +379,6 @@ func ExecuteDDLWithSearchPathInspectedBeforeSend(
 	}
 	return executor.executeDDLWithSearchPathInspected(
 		ctx, pool, searchPath, statementSQL, beforeSend,
-	)
-}
-
-func (a *baseAdapter) executeDDLWithSearchPath(
-	ctx context.Context,
-	pool *PurposePool,
-	searchPath []string,
-	statementSQL string,
-	beforeSend func(context.Context) error,
-) (*StatementResult, error) {
-	var inspected func(context.Context, *sql.Conn) error
-	if beforeSend != nil {
-		inspected = func(ctx context.Context, _ *sql.Conn) error {
-			return beforeSend(ctx)
-		}
-	}
-	return a.executeDDLWithSearchPathInspected(
-		ctx, pool, searchPath, statementSQL, inspected,
 	)
 }
 

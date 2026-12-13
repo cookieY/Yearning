@@ -338,12 +338,14 @@ func (d *B3Deps) HandleCurrentUser(c *gin.Context) {
 		return
 	}
 	systemTimezone := systz.Name(c.Request.Context(), d.DB)
+	queryApprovalEnabled := settings.ReadQueryApprovalEnabled(c.Request.Context(), d.DB)
 	isBuiltinAdmin, role, canAccessAdmin := currentUserRoleClaims(id, view)
 	WriteSuccess(c, gin.H{
 		"id": view.ID, "username": view.Username, "display_name": view.DisplayName,
 		"email": view.Email, "is_builtin_admin": isBuiltinAdmin, "role": role,
 		"version": view.Version, "created_at": view.CreatedAt, "updated_at": view.UpdatedAt,
 		"can_access_admin": canAccessAdmin, "auth_provider": provider, "system_timezone": systemTimezone,
+		"query_approval_enabled": queryApprovalEnabled,
 	})
 }
 

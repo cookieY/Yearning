@@ -25,6 +25,7 @@ import { Alert, AlertDescription, AlertTitle } from "@/shared/components/ui/aler
 import { Button } from "@/shared/components/ui/button";
 import { Checkbox } from "@/shared/components/ui/checkbox";
 import { Input } from "@/shared/components/ui/input";
+import { FieldError, RequiredLabel } from "@/shared/components/form-field";
 import { Label } from "@/shared/components/ui/label";
 import {
   Select,
@@ -128,6 +129,10 @@ export function SkillFormDialog({
   const [form, setForm] = useState<SkillFormState>(() => initialSkillForm(editing));
   const rowParams: PromptToolWriteParameters = editing !== null ? (editing.parameters ?? {}) : {};
   const [paramInvalid, setParamInvalid] = useState(false);
+  const [fieldErrors, setFieldErrors] = useState<{ name: string | null; knowledgeText: string | null }>({
+    name: null,
+    knowledgeText: null,
+  });
   const [errorKey, setErrorKey] = useState<string | null>(null);
   const [errorRequestId, setErrorRequestId] = useState<string | null>(null);
   const [skillTestOpen, setSkillTestOpen] = useState(false);
@@ -155,6 +160,7 @@ export function SkillFormDialog({
       },
       {
         onSuccess: (res) => {
+          setFieldErrors((prev) => ({ ...prev, knowledgeText: null }));
           setForm((prev) => ({
             ...prev,
             editor: {
@@ -178,11 +184,24 @@ export function SkillFormDialog({
     setErrorKey(null);
     setErrorRequestId(null);
     const params = convertParamDrafts(form.paramDrafts, rowParams);
-    if (params === null) {
-      setParamInvalid(true);
+    const nextFieldErrors = {
+      name:
+        !editingBuiltin && form.name.trim() === ""
+          ? t("validation.required", { field: t("admin.reviewInput.name") })
+          : null,
+      knowledgeText:
+        !editingBuiltin && form.editor.definition.knowledge_text.trim() === ""
+          ? t("validation.required", { field: t("admin.reviewInput.knowledgeText") })
+          : null,
+    };
+    const hasFieldError = nextFieldErrors.name !== null || nextFieldErrors.knowledgeText !== null;
+    if (params === null || hasFieldError) {
+      setParamInvalid(params === null);
+      setFieldErrors(nextFieldErrors);
       return;
     }
     setParamInvalid(false);
+    setFieldErrors({ name: null, knowledgeText: null });
     const write: PromptToolWrite = {
       name: form.name,
       description: form.description,
@@ -233,14 +252,22 @@ export function SkillFormDialog({
       fields={
         <>
           <div className="flex flex-col gap-1 md:col-span-2">
-            <Label htmlFor="review-input-name">{t("admin.reviewInput.name")}</Label>
+            <RequiredLabel htmlFor="review-input-name" required={!editingBuiltin}>
+              {t("admin.reviewInput.name")}
+            </RequiredLabel>
             <Input
               id="review-input-name"
               value={form.name}
-              onChange={(event) => { setForm({ ...form, name: event.target.value }); }}
+              onChange={(event) => {
+                setFieldErrors((prev) => ({ ...prev, name: null }));
+                setForm({ ...form, name: event.target.value });
+              }}
               disabled={editingBuiltin}
+              required={!editingBuiltin}
+              aria-invalid={fieldErrors.name !== null}
               data-testid="review-input-name"
             />
+            <FieldError message={fieldErrors.name} testId="review-input-name-error" />
           </div>
           <div className="flex flex-col gap-1 md:col-span-2">
             <Label htmlFor="review-input-description">{t("admin.skills.descriptionLabel")}</Label>
@@ -315,6 +342,7 @@ export function SkillFormDialog({
                       setParamInvalid(false);
                       setForm({ ...form, paramDrafts: { ...form.paramDrafts, [key]: event.target.value } });
                     }}
+                    aria-invalid={paramInvalid}
                     data-testid={`review-input-param-${key}`}
                   />
                 )}
@@ -329,8 +357,12 @@ export function SkillFormDialog({
         ) : null
       }
       editorValue={form.editor}
-      onEditorChange={(editor) => { setForm({ ...form, editor }); }}
+      onEditorChange={(editor) => {
+        setFieldErrors((prev) => ({ ...prev, knowledgeText: null }));
+        setForm({ ...form, editor });
+      }}
       editorDisabled={editingBuiltin}
+      knowledgeTextError={fieldErrors.knowledgeText}
       editorHeaderAction={
         <div className="flex flex-wrap items-center gap-2">
           {!editingBuiltin ? (

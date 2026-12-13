@@ -22,6 +22,7 @@ import {
   DialogTitle,
 } from "@/shared/components/ui/dialog";
 import { Input } from "@/shared/components/ui/input";
+import { FieldError, RequiredLabel } from "@/shared/components/form-field";
 import { Label } from "@/shared/components/ui/label";
 import { PasswordInput } from "@/shared/components/ui/password-input";
 import {
@@ -145,6 +146,7 @@ export function CreateUserDialog({ open, onClose }: { open: boolean; onClose: ()
     confirmPassword: "",
   });
   const [errorText, setErrorText] = useState<string | null>(null);
+  const [attemptedSubmit, setAttemptedSubmit] = useState(false);
 
   // §18.54: the initial password must be retyped before the form can submit.
   const confirmMismatch =
@@ -161,9 +163,38 @@ export function CreateUserDialog({ open, onClose }: { open: boolean; onClose: ()
     form.confirmPassword !== "" &&
     !confirmMismatch &&
     !emailInvalid;
+  const usernameError =
+    attemptedSubmit && form.username.trim() === ""
+      ? t("validation.required", { field: t("adminUsers.column.username") })
+      : null;
+  const displayNameError =
+    attemptedSubmit && form.displayName.trim() === ""
+      ? t("validation.required", { field: t("adminUsers.column.displayName") })
+      : null;
+  const passwordTooShort = form.password.length > 0 && form.password.length < 12;
+  const passwordError = passwordTooShort
+    ? t("adminUsers.passwordTooShort", { count: form.password.length })
+    : attemptedSubmit && form.password === ""
+      ? t("validation.required", { field: t("adminUsers.password") })
+      : null;
+  const confirmError = confirmMismatch
+    ? t("adminUsers.confirmMismatch")
+    : attemptedSubmit && form.confirmPassword === ""
+      ? t("validation.required", { field: t("adminUsers.confirmPassword") })
+      : null;
+
+  const closeDialog = () => {
+    setAttemptedSubmit(false);
+    setErrorText(null);
+    onClose();
+  };
 
   const submit = async () => {
     setErrorText(null);
+    if (!valid) {
+      setAttemptedSubmit(true);
+      return;
+    }
     try {
       await createUser.mutateAsync({
         username: form.username,
@@ -173,6 +204,7 @@ export function CreateUserDialog({ open, onClose }: { open: boolean; onClose: ()
         password: form.password,
       });
       setForm({ username: "", displayName: "", email: "", role: "user", password: "", confirmPassword: "" });
+      setAttemptedSubmit(false);
       toast.success(t("common.createdToast"), { description: form.username });
       onClose();
     } catch (error) {
@@ -183,7 +215,7 @@ export function CreateUserDialog({ open, onClose }: { open: boolean; onClose: ()
   };
 
   return (
-    <Dialog open={open} onOpenChange={(next) => { if (!next) onClose(); }}>
+    <Dialog open={open} onOpenChange={(next) => { if (!next) closeDialog(); }}>
       <DialogContent data-testid="admin-user-create-dialog">
         <DialogHeader>
           <DialogTitle>{t("adminUsers.createTitle")}</DialogTitle>
@@ -191,24 +223,30 @@ export function CreateUserDialog({ open, onClose }: { open: boolean; onClose: ()
         </DialogHeader>
         <div className="flex flex-col gap-3">
           <div className="flex flex-col gap-2">
-            <Label htmlFor="user-create-username">{t("adminUsers.column.username")}</Label>
+            <RequiredLabel htmlFor="user-create-username">{t("adminUsers.column.username")}</RequiredLabel>
             <Input
               id="user-create-username"
               value={form.username}
               onChange={(event) => { setForm({ ...form, username: event.target.value }); }}
               maxLength={64}
+              required
+              aria-invalid={usernameError !== null}
               data-testid="user-create-username"
             />
+            <FieldError message={usernameError} testId="user-create-username-error" />
           </div>
           <div className="flex flex-col gap-2">
-            <Label htmlFor="user-create-display">{t("adminUsers.column.displayName")}</Label>
+            <RequiredLabel htmlFor="user-create-display">{t("adminUsers.column.displayName")}</RequiredLabel>
             <Input
               id="user-create-display"
               value={form.displayName}
               onChange={(event) => { setForm({ ...form, displayName: event.target.value }); }}
               maxLength={128}
+              required
+              aria-invalid={displayNameError !== null}
               data-testid="user-create-display"
             />
+            <FieldError message={displayNameError} testId="user-create-display-error" />
           </div>
           <div className="flex flex-col gap-2">
             <Label htmlFor="user-create-email">{t("adminUsers.column.email")}</Label>
@@ -246,38 +284,34 @@ export function CreateUserDialog({ open, onClose }: { open: boolean; onClose: ()
             </Select>
           </div>
           <div className="flex flex-col gap-2">
-            <Label htmlFor="user-create-password">{t("adminUsers.password")}</Label>
+            <RequiredLabel htmlFor="user-create-password">{t("adminUsers.password")}</RequiredLabel>
             <PasswordInput
               id="user-create-password"
               autoComplete="new-password"
               value={form.password}
               onChange={(event) => { setForm({ ...form, password: event.target.value }); }}
-              aria-invalid={(form.password.length > 0 && form.password.length < 12) || undefined}
+              required
+              aria-invalid={passwordError !== null || undefined}
               data-testid="user-create-password"
             />
-            {form.password.length > 0 && form.password.length < 12 ? (
-              <p role="alert" className="text-destructive text-xs" data-testid="user-create-password-too-short">
-                {t("adminUsers.passwordTooShort", { count: form.password.length })}
-              </p>
+            {passwordError !== null ? (
+              <FieldError message={passwordError} testId="user-create-password-too-short" />
             ) : (
               <p className="text-muted-foreground text-xs">{t("adminUsers.passwordHint")}</p>
             )}
           </div>
           <div className="flex flex-col gap-2">
-            <Label htmlFor="user-create-confirm-password">{t("adminUsers.confirmPassword")}</Label>
+            <RequiredLabel htmlFor="user-create-confirm-password">{t("adminUsers.confirmPassword")}</RequiredLabel>
             <PasswordInput
               id="user-create-confirm-password"
               autoComplete="new-password"
               value={form.confirmPassword}
               onChange={(event) => { setForm({ ...form, confirmPassword: event.target.value }); }}
-              aria-invalid={confirmMismatch || undefined}
+              required
+              aria-invalid={confirmError !== null || undefined}
               data-testid="user-create-confirm-password"
             />
-            {confirmMismatch && (
-              <p className="text-destructive text-xs" data-testid="user-create-confirm-mismatch">
-                {t("adminUsers.confirmMismatch")}
-              </p>
-            )}
+            <FieldError message={confirmError} testId="user-create-confirm-mismatch" />
           </div>
           {errorText !== null && (
             <Alert variant="destructive" data-testid="admin-user-create-error">
@@ -286,10 +320,10 @@ export function CreateUserDialog({ open, onClose }: { open: boolean; onClose: ()
           )}
         </div>
         <DialogFooter>
-          <Button variant="outline" onClick={onClose}>
+          <Button variant="outline" onClick={closeDialog}>
             {t("common.cancel")}
           </Button>
-          <PendingButton pending={createUser.isPending} disabled={!valid} onClick={() => void submit()} data-testid="user-create-submit">
+          <PendingButton pending={createUser.isPending} onClick={() => void submit()} data-testid="user-create-submit">
             {t("adminUsers.create")}
           </PendingButton>
         </DialogFooter>
@@ -312,6 +346,8 @@ export function EditUserDialog({ user, onClose }: { user: User; onClose: () => v
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [passwordError, setPasswordError] = useState<string | null>(null);
+  const [attemptedSave, setAttemptedSave] = useState(false);
+  const [attemptedReset, setAttemptedReset] = useState(false);
 
   const emailInvalid = email.trim() !== "" && !/.+@.+\..+/.test(email);
   const authProvider = user.auth_provider ?? "local";
@@ -319,9 +355,27 @@ export function EditUserDialog({ user, onClose }: { user: User; onClose: () => v
   const passwordTooShort = newPassword.length > 0 && newPassword.length < 12;
   const passwordMismatch = confirmPassword !== "" && newPassword !== confirmPassword;
   const canResetPassword = newPassword.length >= 12 && confirmPassword === newPassword;
+  const displayNameError =
+    attemptedSave && displayName.trim() === ""
+      ? t("validation.required", { field: t("adminUsers.column.displayName") })
+      : null;
+  const newPasswordError = passwordTooShort
+    ? t("adminUsers.passwordTooShort", { count: newPassword.length })
+    : attemptedReset && newPassword === ""
+      ? t("validation.required", { field: t("adminUsers.newPassword") })
+      : null;
+  const confirmResetError = passwordMismatch
+    ? t("adminUsers.confirmMismatch")
+    : attemptedReset && confirmPassword === ""
+      ? t("validation.required", { field: t("adminUsers.confirmNewPassword") })
+      : null;
 
   const submit = async () => {
     setErrorText(null);
+    if (displayName.trim() === "" || emailInvalid) {
+      setAttemptedSave(true);
+      return;
+    }
     try {
       await updateUser.mutateAsync({
         userId: user.id,
@@ -342,7 +396,12 @@ export function EditUserDialog({ user, onClose }: { user: User; onClose: () => v
   };
 
   const submitPasswordReset = async () => {
-    if (!passwordResetEditable || !canResetPassword) return;
+    if (!passwordResetEditable) return;
+    if (!canResetPassword) {
+      setAttemptedReset(true);
+      return;
+    }
+    setAttemptedReset(false);
     setPasswordError(null);
     try {
       await resetPassword.mutateAsync({
@@ -372,14 +431,17 @@ export function EditUserDialog({ user, onClose }: { user: User; onClose: () => v
         </DialogHeader>
         <div className="flex flex-col gap-3">
           <div className="flex flex-col gap-2">
-            <Label htmlFor="user-edit-display">{t("adminUsers.column.displayName")}</Label>
+            <RequiredLabel htmlFor="user-edit-display">{t("adminUsers.column.displayName")}</RequiredLabel>
             <Input
               id="user-edit-display"
               value={displayName}
               onChange={(event) => { setDisplayName(event.target.value); }}
               maxLength={128}
+              required
+              aria-invalid={displayNameError !== null}
               data-testid="user-edit-display"
             />
+            <FieldError message={displayNameError} testId="user-edit-display-error" />
           </div>
           <div className="flex flex-col gap-2">
             <Label htmlFor="user-edit-email">{t("adminUsers.column.email")}</Label>
@@ -443,39 +505,35 @@ export function EditUserDialog({ user, onClose }: { user: User; onClose: () => v
             {passwordResetEditable && (
               <>
                 <div className="flex flex-col gap-2">
-                  <Label htmlFor="user-edit-new-password">{t("adminUsers.newPassword")}</Label>
+                  <RequiredLabel htmlFor="user-edit-new-password">{t("adminUsers.newPassword")}</RequiredLabel>
                   <PasswordInput
                     id="user-edit-new-password"
                     value={newPassword}
                     onChange={(event) => { setNewPassword(event.target.value); }}
                     minLength={12}
                     autoComplete="new-password"
-                    aria-invalid={passwordTooShort || undefined}
+                    required
+                    aria-invalid={newPasswordError !== null || undefined}
                     data-testid="user-edit-new-password"
                   />
-                  {passwordTooShort ? (
-                    <p role="alert" className="text-destructive text-xs" data-testid="user-edit-password-too-short">
-                      {t("adminUsers.passwordTooShort", { count: newPassword.length })}
-                    </p>
+                  {newPasswordError !== null ? (
+                    <FieldError message={newPasswordError} testId="user-edit-password-too-short" />
                   ) : (
                     <p className="text-muted-foreground text-xs">{t("adminUsers.passwordHint")}</p>
                   )}
                 </div>
                 <div className="flex flex-col gap-2">
-                  <Label htmlFor="user-edit-confirm-password">{t("adminUsers.confirmNewPassword")}</Label>
+                  <RequiredLabel htmlFor="user-edit-confirm-password">{t("adminUsers.confirmNewPassword")}</RequiredLabel>
                   <PasswordInput
                     id="user-edit-confirm-password"
                     value={confirmPassword}
                     onChange={(event) => { setConfirmPassword(event.target.value); }}
                     autoComplete="new-password"
-                    aria-invalid={passwordMismatch || undefined}
+                    required
+                    aria-invalid={confirmResetError !== null || undefined}
                     data-testid="user-edit-confirm-password"
                   />
-                  {passwordMismatch && (
-                    <p className="text-destructive text-xs" data-testid="user-edit-password-mismatch">
-                      {t("adminUsers.confirmMismatch")}
-                    </p>
-                  )}
+                  <FieldError message={confirmResetError} testId="user-edit-password-mismatch" />
                 </div>
                 {passwordError !== null && (
                   <Alert variant="destructive" data-testid="user-edit-password-error">
@@ -495,7 +553,6 @@ export function EditUserDialog({ user, onClose }: { user: User; onClose: () => v
               type="button"
               variant="outline"
               pending={resetPassword.isPending}
-              disabled={!canResetPassword}
               onClick={() => void submitPasswordReset()}
               data-testid="user-edit-reset-password-submit"
             >
@@ -504,7 +561,6 @@ export function EditUserDialog({ user, onClose }: { user: User; onClose: () => v
           )}
           <PendingButton
             pending={updateUser.isPending}
-            disabled={displayName.trim() === "" || emailInvalid}
             onClick={() => void submit()}
             data-testid="user-edit-submit"
           >

@@ -32,6 +32,7 @@ import {
 } from "@/shared/components/ui/dialog";
 import { Input } from "@/shared/components/ui/input";
 import { NumberInput } from "@/shared/components/ui/number-input";
+import { FieldError, RequiredLabel } from "@/shared/components/form-field";
 import { Label } from "@/shared/components/ui/label";
 import { RadioGroup, RadioGroupItem } from "@/shared/components/ui/radio-group";
 import { formatTimestamp } from "@/shared/lib/timezones";
@@ -77,6 +78,7 @@ function ExecutionActionCard({ order, onAttemptCreated }: {
   const [oscOverrides, setOscOverrides] = useState<OscOverrides>({});
   const [scheduledFor, setScheduledFor] = useState("");
   const [scheduleNote, setScheduleNote] = useState<string | null>(null);
+  const [attemptedSchedule, setAttemptedSchedule] = useState(false);
   // The 5-minute / 30-day schedule window depends on wall-clock time, so it
   // is derived inside the change handler (impure work stays out of render).
   const [dueInRange, setDueInRange] = useState(false);
@@ -105,6 +107,7 @@ function ExecutionActionCard({ order, onAttemptCreated }: {
   /* eslint-enable react-hooks/set-state-in-effect */
   const applyScheduledFor = (value: string): void => {
     setTouched(true);
+    setAttemptedSchedule(false);
     setScheduledFor(value);
     setScheduleNote(null);
     if (value === "") {
@@ -189,13 +192,22 @@ function ExecutionActionCard({ order, onAttemptCreated }: {
     );
   };
 
+  const scheduleError =
+    attemptedSchedule && !dueInRange
+      ? scheduledFor === ""
+        ? t("validation.required", { field: t("orders.execution.scheduleLabel") })
+        : t("orders.execution.scheduleLeadHint")
+      : null;
+
   const runSchedule = (): void => {
-    if (dueIso === null) return;
+    setAttemptedSchedule(true);
+    if (!dueInRange || dueIso === null) return;
     schedule.mutate(dueIso, {
       onSuccess: (created) => {
         const note = t("orders.execution.scheduleCreated", { time: formatTimestamp(created.scheduled_for) });
         setScheduleNote(note);
         setScheduledFor("");
+        setAttemptedSchedule(false);
         setActionError(null);
         appToast.success(note);
       },
@@ -274,9 +286,9 @@ function ExecutionActionCard({ order, onAttemptCreated }: {
             {t("orders.execution.start")}
           </Button>
           <div className="flex flex-col gap-1">
-            <Label htmlFor="execution-schedule-at" className="text-xs">
+            <RequiredLabel htmlFor="execution-schedule-at" className="text-xs" required>
               {t("orders.execution.scheduleLabel")}
-            </Label>
+            </RequiredLabel>
             <div className="flex items-center gap-2">
               <DateTimePicker
                 id="execution-schedule-at"
@@ -291,13 +303,14 @@ function ExecutionActionCard({ order, onAttemptCreated }: {
                 variant="outline"
                 onClick={runSchedule}
                 pending={schedule.isPending}
-                disabled={pending || !dueInRange}
+                disabled={pending}
                 data-testid="execution-schedule-submit"
               >
                 <CalendarClock className="size-4" aria-hidden />
                 {t("orders.execution.scheduleSubmit")}
               </PendingButton>
             </div>
+            <FieldError message={scheduleError} testId="execution-schedule-error" />
             {scheduleNote !== null && (
               <p className="text-xs text-muted-foreground" data-testid="execution-schedule-note">{scheduleNote}</p>
             )}

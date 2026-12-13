@@ -1,26 +1,36 @@
 package application
 
 import (
+	"strings"
+
 	"github.com/cookieY/YearningX/backend/internal/review/agent"
 	"github.com/cookieY/YearningX/backend/internal/review/privacy"
 	"github.com/cookieY/YearningX/backend/internal/review/provider"
+	"github.com/cookieY/YearningX/backend/internal/review/tool"
 )
 
 // metadataScope records only identities that are valid for model tool use.
 // objects and schemas allow table-scoped and schema-only tools; groups gates
 // safe_explain because its arguments contain a group ID instead of a table.
 type metadataScope struct {
-	objects map[string]map[string]bool
-	schemas map[string]bool
-	groups  map[string]bool
+	objects   map[string]map[string]bool
+	schemas   map[string]bool
+	groups    map[string]bool
+	ddlGroups map[string]bool
 }
 
 func newMetadataScope() metadataScope {
 	return metadataScope{
-		objects: map[string]map[string]bool{},
-		schemas: map[string]bool{},
-		groups:  map[string]bool{},
+		objects:   map[string]map[string]bool{},
+		schemas:   map[string]bool{},
+		groups:    map[string]bool{},
+		ddlGroups: map[string]bool{},
 	}
+}
+
+func (s metadataScope) isDDLGroup(args map[string]any) bool {
+	groupID, _ := args["group_id"].(string)
+	return groupID != "" && s.ddlGroups[groupID]
 }
 
 func metadataTokenLegend(initial []agent.TokenLegendEntry, groups []provider.AnonymizedGroup) []agent.TokenLegendEntry {
@@ -57,6 +67,17 @@ func bindGroupMetadata(groups []provider.AnonymizedGroup, binding *stageSchemaBi
 
 // bindGroupMetadataWithReason behaves identically to bindGroupMetadata while also
 // returning a privacy-safe failure reason code when metadata context is incomplete.
+func isKnownViewDDLGroup(g provider.AnonymizedGroup) bool {
+	return g.RepresentativeAnonymizedSQL != "" && boolValue(g.Statistics["ddl_is_create_view"])
+}
+
+func isAllowedSchemaTargetGroup(g provider.AnonymizedGroup, rel string) bool {
+	if rel == "reference" {
+		return true
+	}
+	return (rel == "target" || rel == "define") && strings.HasPrefix(g.RepresentativeShape, "kind=ddl ")
+}
+
 func bindGroupMetadataWithReason(groups []provider.AnonymizedGroup, binding *stageSchemaBinding, mapper *privacy.RunMapper) ([]provider.AnonymizedGroup, metadataScope, bool, string) {
 	if binding != nil && binding.postgres != nil {
 		return bindPostgresGroupMetadataWithReason(groups, binding, mapper)
@@ -77,9 +98,33 @@ func bindGroupMetadataWithReason(groups []provider.AnonymizedGroup, binding *sta
 	for i, group := range groups {
 		out[i] = group
 		out[i].Objects = append([]provider.AnonymizedObjectReference{}, group.Objects...)
-		groupComplete := group.RepresentativeAnonymizedSQL != "" && group.MetadataContextComplete
+		groupComplete := group.RepresentativeAnonymizedSQL != "" && (group.MetadataContextComplete || isKnownViewDDLGroup(group))
 		if !groupComplete {
 			complete = false
+		}
+		boundTableSchemas := map[string]string{}
+		for j, object := range out[i].Objects {
+			if object.Kind != "table" || object.Token == "" {
+				continue
+			}
+			schemaTok := object.SchemaToken
+			explicit := schemaTok != ""
+			if !explicit {
+				schemaTok = defaultSchema
+			}
+			if schemaTok == "" {
+				continue
+			}
+			ok := false
+			if explicit {
+				ok = stageExplicitPhysicalSchemaToken(binding, mapper, schemaTok)
+			} else {
+				ok = schemaTok == defaultSchema
+			}
+			if ok {
+				boundTableSchemas[object.Token] = schemaTok
+			}
+			_ = j
 		}
 		for j, object := range out[i].Objects {
 			if object.Kind == "alias" || object.Kind == "cte" {
@@ -91,8 +136,8 @@ func bindGroupMetadataWithReason(groups []provider.AnonymizedGroup, binding *sta
 					schemaTok = object.Token
 				}
 				schemaAllowed := schemaTok != "" && stageExplicitPhysicalSchemaToken(binding, mapper, schemaTok)
-				if object.Relation != "reference" || !schemaAllowed {
-					if !schemaAllowed && binding != nil && binding.defensible {
+				if !isAllowedSchemaTargetGroup(group, string(object.Relation)) || !schemaAllowed {
+					if binding != nil && binding.defensible {
 						hasExplicitOutOfScope = true
 					}
 					groupComplete = false
@@ -135,9 +180,9 @@ func bindGroupMetadataWithReason(groups []provider.AnonymizedGroup, binding *sta
 			} else {
 				scope.schemas[object.SchemaToken] = true
 			}
-			// A constraint without define relation or standalone index without an owning table
-			// lacks complete safe catalog facts; do not let it bypass table coverage.
-			unsupported := (object.Kind == "constraint" && object.Relation != "define") ||
+			// A constraint without a bound owning table or a standalone index without an
+			// owning table lacks complete catalog facts; do not let orphans bypass coverage.
+			unsupported := (object.Kind == "constraint" && (object.ParentToken == "" || boundTableSchemas[object.ParentToken] == "")) ||
 				(object.Kind == "index" && (object.ParentToken == "" || object.SchemaToken == ""))
 			if unsupported {
 				groupComplete = false
@@ -161,6 +206,9 @@ func bindGroupMetadataWithReason(groups []provider.AnonymizedGroup, binding *sta
 		if groupComplete {
 			if group.GroupID != "" {
 				scope.groups[group.GroupID] = true
+				if strings.HasPrefix(group.RepresentativeShape, "kind=ddl ") {
+					scope.ddlGroups[group.GroupID] = true
+				}
 			}
 		} else {
 			complete = false
@@ -200,7 +248,7 @@ func bindPostgresGroupMetadataWithReason(
 	for i, group := range groups {
 		out[i] = group
 		out[i].Objects = append([]provider.AnonymizedObjectReference{}, group.Objects...)
-		groupComplete := group.RepresentativeAnonymizedSQL != "" && group.MetadataContextComplete
+		groupComplete := group.RepresentativeAnonymizedSQL != "" && (group.MetadataContextComplete || isKnownViewDDLGroup(group))
 		objectSchemas := map[string]bool{}
 		tableSchemaByToken := map[string]string{}
 		for j, object := range out[i].Objects {
@@ -232,8 +280,7 @@ func bindPostgresGroupMetadataWithReason(
 				}
 				scope.objects[schemaToken][object.Token] = true
 			case "schema":
-				if object.Relation != "reference" {
-					// Standalone schema discovery or DDL targets have no complete catalog fact.
+				if !isAllowedSchemaTargetGroup(group, string(object.Relation)) {
 					groupComplete = false
 					continue
 				}
@@ -254,6 +301,16 @@ func bindPostgresGroupMetadataWithReason(
 				if object.ParentToken != "" {
 					parentSchema = tableSchemaByToken[object.ParentToken]
 				}
+				if object.ParentToken == "" && object.SchemaToken != "" && binding.postgresAllowsSchemaToken(mapper, object.SchemaToken) {
+					if _, original, found := mapper.Original(object.SchemaToken); found {
+						if physTok, ok := canonicalValidityPhysicalSchemaToken(original, mapper); ok {
+							object.SchemaToken = physTok
+							out[i].Objects[j] = object
+							objectSchemas[physTok] = true
+							continue
+						}
+					}
+				}
 				if object.ParentToken == "" || parentSchema == "" || (object.SchemaToken != "" && object.SchemaToken != parentSchema) {
 					groupComplete = false
 					continue
@@ -262,9 +319,17 @@ func bindPostgresGroupMetadataWithReason(
 				out[i].Objects[j] = object
 				objectSchemas[parentSchema] = true
 			case "constraint":
-				if object.Relation != "define" || (object.ParentToken != "" && tableSchemaByToken[object.ParentToken] == "") {
-					groupComplete = false
+				parentSchema := ""
+				if object.ParentToken != "" {
+					parentSchema = tableSchemaByToken[object.ParentToken]
 				}
+				if parentSchema == "" || (object.SchemaToken != "" && object.SchemaToken != parentSchema) {
+					groupComplete = false
+					continue
+				}
+				object.SchemaToken = parentSchema
+				out[i].Objects[j] = object
+				objectSchemas[parentSchema] = true
 			}
 		}
 		if len(out[i].Objects) == 0 && binding != nil && binding.postgres != nil {
@@ -283,6 +348,9 @@ func bindPostgresGroupMetadataWithReason(
 		if groupComplete {
 			if group.GroupID != "" {
 				scope.groups[group.GroupID] = true
+				if strings.HasPrefix(group.RepresentativeShape, "kind=ddl ") {
+					scope.ddlGroups[group.GroupID] = true
+				}
 			}
 		} else {
 			out[i].MetadataContextComplete = false
@@ -324,6 +392,10 @@ func metadataAdditionalFactsObserved(groups []provider.AnonymizedGroup, evidence
 	for _, group := range groups {
 		for _, object := range group.Objects {
 			if object.Kind != "index" {
+				continue
+			}
+			// Standalone schema-qualified DROP INDEX (PostgreSQL) carries no parent table token.
+			if object.ParentToken == "" && object.SchemaToken != "" {
 				continue
 			}
 			observed := false
@@ -481,4 +553,66 @@ func metadataFactComplete(v any) bool {
 		}
 	}
 	return true
+}
+
+func isInScopeNonTableToolReject(
+	binding *stageSchemaBinding,
+	mapper *privacy.RunMapper,
+	scope metadataScope,
+	toolName string,
+	callArgs map[string]any,
+) bool {
+	if len(scope.objects) != 0 || mapper == nil || callArgs == nil {
+		return false
+	}
+	if toolName != tool.NameSchemaMetadata && toolName != tool.NameTableStatistics && toolName != tool.NameIndexMetadata {
+		return false
+	}
+	schemaTok, _ := callArgs["schema"].(string)
+	if schemaTok == "" || !scope.schemas[schemaTok] {
+		return false
+	}
+	kind, detokSchema, found := mapper.Original(schemaTok)
+	if !found || kind != privacy.KindSchema || detokSchema == "" {
+		return false
+	}
+	_, bindingOK := resolveStageBindingToolArgs(binding, map[string]any{"schema": detokSchema})
+	return bindingOK
+}
+
+type validatedToolCallScope struct {
+	modelArgs  map[string]any
+	resolved   map[string]any
+	valid      bool
+	hardReject bool
+}
+
+func validateToolCallScope(
+	binding *stageSchemaBinding,
+	mapper *privacy.RunMapper,
+	scope metadataScope,
+	registry *tool.Registry,
+	toolName string,
+	callArgs map[string]any,
+	translationOK bool,
+) validatedToolCallScope {
+	if !translationOK || !knownToolIdentifiers(callArgs, mapper) || !scope.allows(callArgs) {
+		return validatedToolCallScope{
+			hardReject: !isInScopeNonTableToolReject(binding, mapper, scope, toolName, callArgs),
+		}
+	}
+	modelArgs := detokenizeToolArgs(callArgs, mapper)
+	resolved, bindingOK := resolveStageBindingToolArgs(binding, modelArgs)
+	if !bindingOK {
+		return validatedToolCallScope{hardReject: true}
+	}
+	if (registry != nil && registry.ValidateArguments(toolName, callArgs) != nil) ||
+		(toolName == tool.NameSafeExplain && scope.isDDLGroup(callArgs)) {
+		return validatedToolCallScope{hardReject: false}
+	}
+	return validatedToolCallScope{
+		modelArgs: modelArgs,
+		resolved:  resolved,
+		valid:     true,
+	}
 }

@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/cookieY/YearningX/backend/internal/database"
 	"github.com/cookieY/YearningX/backend/internal/review/agent"
@@ -295,7 +296,15 @@ func TestCanonicalBuiltinSkillsCompileWithMySQLPrimaryAndSQLKeywordCatalog(t *te
 		t.Fatalf("expected 48 built-in skills in 000009 migration, got %d", len(matches))
 	}
 
-	skills := make([]agent.SkillInjection, 0, len(matches))
+	type parsedSkillRow struct {
+		name       string
+		engine     string
+		params     map[string]any
+		def        PromptToolDefinition
+		configHash string
+	}
+	rowsByName := make(map[string]parsedSkillRow, len(matches))
+	orderedNames := make([]string, 0, len(matches))
 	for _, m := range matches {
 		name := m[1]
 		engine := m[2]
@@ -305,22 +314,124 @@ func TestCanonicalBuiltinSkillsCompileWithMySQLPrimaryAndSQLKeywordCatalog(t *te
 		if err := json.Unmarshal([]byte(paramsRaw), &params); err != nil {
 			t.Fatalf("unmarshal parameters for %s: %v", name, err)
 		}
-		var def struct {
-			KnowledgeText string `json:"knowledge_text"`
-		}
+		var def PromptToolDefinition
 		if err := json.Unmarshal([]byte(defRaw), &def); err != nil {
 			t.Fatalf("unmarshal definition for %s: %v", name, err)
 		}
-		if !isCanonicalBuiltinSkill(name, def.KnowledgeText) {
-			t.Fatalf("canonical built-in skill hash mismatch for %s", name)
+		rowsByName[name] = parsedSkillRow{name: name, engine: engine, params: params, def: def}
+		orderedNames = append(orderedNames, name)
+	}
+
+	refPath := filepath.Join("..", "..", "..", "..", "db", "migrations", "000033_builtin_rules_dialect_refinement.up.sql")
+	refSQL, err := os.ReadFile(refPath)
+	if err != nil {
+		t.Fatalf("read 000033 migration: %v", err)
+	}
+	reUpd := regexp.MustCompile(`update prompt_tools set engine='([^']+)',\s*parameters='(\{.*?\})'::jsonb,\s*definition='(\{.*?\})'::jsonb,\s*config_hash='([0-9a-f]{64})',\s*version=version\+1,\s*updated_at=now\(\)\s*where name='(builtin\.[a-z0-9-]+)' and is_builtin;`)
+	updMatches := reUpd.FindAllStringSubmatch(string(refSQL), -1)
+	if len(updMatches) != 48 {
+		t.Fatalf("expected 48 built-in updates in 000033 migration, got %d", len(updMatches))
+	}
+	for _, m := range updMatches {
+		engine := m[1]
+		paramsRaw := strings.ReplaceAll(m[2], "''", "'")
+		defRaw := strings.ReplaceAll(m[3], "''", "'")
+		cfgHash := m[4]
+		name := m[5]
+		var params map[string]any
+		if err := json.Unmarshal([]byte(paramsRaw), &params); err != nil {
+			t.Fatalf("000033 unmarshal parameters for %s: %v", name, err)
+		}
+		var def PromptToolDefinition
+		if err := json.Unmarshal([]byte(defRaw), &def); err != nil {
+			t.Fatalf("000033 unmarshal definition for %s: %v", name, err)
+		}
+		if def.MaxSeverity != "critical" {
+			t.Fatalf("000033 %s max_severity = %q, want critical", name, def.MaxSeverity)
+		}
+		gotHash, err := promptToolConfigHash(name, engine, params, def)
+		if err != nil {
+			t.Fatalf("promptToolConfigHash(%s): %v", name, err)
+		}
+		if gotHash != cfgHash {
+			t.Fatalf("000033 %s config_hash = %s, want %s", name, cfgHash, gotHash)
+		}
+		if err := RunPromptToolEval(name, params, def); err != nil {
+			t.Fatalf("RunPromptToolEval(%s): %v", name, err)
+		}
+		rowsByName[name] = parsedSkillRow{
+			name: name, engine: engine, params: params, def: def, configHash: cfgHash,
+		}
+	}
+
+	// Parse 000035 index-metadata built-in rules (2 new rules -> 50 total).
+	mig35Path := filepath.Join("..", "..", "..", "..", "db", "migrations", "000035_builtin_index_rules.up.sql")
+	mig35SQL, err := os.ReadFile(mig35Path)
+	if err != nil {
+		t.Fatalf("read 000035 migration: %v", err)
+	}
+	reIns35 := regexp.MustCompile(`values\s*\(\s*gen_random_uuid\(\),\s*'(builtin\.[a-z0-9-]+)',\s*'([^']+)',\s*'[a-z]+',\s*'([a-z]+)',\s*'(\{.*?\})'::jsonb,\s*'builtin\.[a-z0-9-]+',\s*'(\{.*?\})'::jsonb,\s*'([0-9a-f]{64})',\s*1,\s*true,\s*'(\{.*?\})'::jsonb`)
+	ins35Matches := reIns35.FindAllStringSubmatch(string(mig35SQL), -1)
+	if len(ins35Matches) != 2 {
+		t.Fatalf("expected 2 built-in inserts in 000035 migration, got %d", len(ins35Matches))
+	}
+	mig35I18n := make(map[string]map[string]PromptToolLocaleCopy, 2)
+	for _, m := range ins35Matches {
+		name := m[1]
+		desc := strings.ReplaceAll(m[2], "''", "'")
+		engine := m[3]
+		paramsRaw := strings.ReplaceAll(m[4], "''", "'")
+		defRaw := strings.ReplaceAll(m[5], "''", "'")
+		cfgHash := m[6]
+		i18nRaw := strings.ReplaceAll(m[7], "''", "'")
+		if desc == "" || utf8.RuneCountInString(desc) > MaxPromptToolDescriptionRunes {
+			t.Fatalf("000035 invalid description for %s: %q", name, desc)
+		}
+		var params map[string]any
+		if err := json.Unmarshal([]byte(paramsRaw), &params); err != nil {
+			t.Fatalf("000035 unmarshal parameters for %s: %v", name, err)
+		}
+		var def PromptToolDefinition
+		if err := json.Unmarshal([]byte(defRaw), &def); err != nil {
+			t.Fatalf("000035 unmarshal definition for %s: %v", name, err)
+		}
+		if def.MaxSeverity != "critical" {
+			t.Fatalf("000035 %s max_severity = %q, want critical", name, def.MaxSeverity)
+		}
+		gotHash, err := promptToolConfigHash(name, engine, params, def)
+		if err != nil {
+			t.Fatalf("promptToolConfigHash(%s): %v", name, err)
+		}
+		if gotHash != cfgHash {
+			t.Fatalf("000035 %s config_hash = %s, want %s", name, cfgHash, gotHash)
+		}
+		if err := RunPromptToolEval(name, params, def); err != nil {
+			t.Fatalf("000035 RunPromptToolEval(%s): %v", name, err)
+		}
+		var locMap map[string]PromptToolLocaleCopy
+		if err := json.Unmarshal([]byte(i18nRaw), &locMap); err != nil {
+			t.Fatalf("000035 unmarshal i18n for %s: %v", name, err)
+		}
+		mig35I18n[name] = locMap
+		rowsByName[name] = parsedSkillRow{
+			name: name, engine: engine, params: params, def: def, configHash: cfgHash,
+		}
+		orderedNames = append(orderedNames, name)
+	}
+
+	skills := make([]agent.SkillInjection, 0, len(orderedNames))
+	for _, name := range orderedNames {
+		row := rowsByName[name]
+		if !isCanonicalBuiltinSkill(row.name, row.def.KnowledgeText) {
+			t.Fatalf("canonical built-in skill hash mismatch for %s", row.name)
 		}
 		skills = append(skills, agent.SkillInjection{
-			ToolID:        name,
-			Name:          name,
-			Engine:        engine,
-			KnowledgeText: def.KnowledgeText,
-			Parameters:    params,
-			FindingKey:    name,
+			ToolID:        row.name,
+			Name:          row.name,
+			Engine:        row.engine,
+			KnowledgeText: row.def.KnowledgeText,
+			Parameters:    row.params,
+			FindingKey:    row.name,
 		})
 	}
 
@@ -347,10 +458,10 @@ func TestCanonicalBuiltinSkillsCompileWithMySQLPrimaryAndSQLKeywordCatalog(t *te
 
 	compiled, err := compilePolicy(skills, nil, mapper, binding, catalog, "devops", newMetadataScope())
 	if err != nil {
-		t.Fatalf("expected all 48 canonical built-in skills to compile with MySQL PRIMARY catalog, got: %v", err)
+		t.Fatalf("expected all 50 canonical built-in skills to compile with MySQL PRIMARY catalog, got: %v", err)
 	}
-	if len(compiled.skills) != 48 {
-		t.Fatalf("expected 48 compiled skills, got %d", len(compiled.skills))
+	if len(compiled.skills) != 50 {
+		t.Fatalf("expected 50 compiled skills, got %d", len(compiled.skills))
 	}
 
 	// Custom parameter values on a canonical built-in skill that leak a catalog table name must still be rejected.
@@ -366,6 +477,181 @@ func TestCanonicalBuiltinSkillsCompileWithMySQLPrimaryAndSQLKeywordCatalog(t *te
 	}
 	if _, err := compilePolicy([]agent.SkillInjection{leakingSkill}, nil, mapper, binding, catalog, "devops", newMetadataScope()); !errors.Is(err, ErrPolicyPrivacy) {
 		t.Fatalf("expected ErrPolicyPrivacy when built-in skill parameter leaks catalog table name, got %v", err)
+	}
+
+	// Verify 000034 built-in i18n migration covers all 48 rules cleanly with bilingual canonical hashes.
+	mig34Path := filepath.Join("..", "..", "..", "..", "db", "migrations", "000034_prompt_tool_i18n.up.sql")
+	mig34SQL, err := os.ReadFile(mig34Path)
+	if err != nil {
+		t.Fatalf("read 000034 migration: %v", err)
+	}
+	reI18n := regexp.MustCompile(`update prompt_tools set i18n = '(\{.*?\})'::jsonb where name = '(builtin\.[a-z0-9-]+)' and is_builtin;`)
+	i18nMatches := reI18n.FindAllStringSubmatch(string(mig34SQL), -1)
+	if len(i18nMatches) != 48 {
+		t.Fatalf("expected 48 built-in i18n updates in 000034 migration, got %d", len(i18nMatches))
+	}
+	enSkills := make([]agent.SkillInjection, 0, len(orderedNames))
+	seenI18n := make(map[string]bool, 48)
+	for _, m := range i18nMatches {
+		rawJSON := strings.ReplaceAll(m[1], "''", "'")
+		name := m[2]
+		var locMap map[string]PromptToolLocaleCopy
+		if err := json.Unmarshal([]byte(rawJSON), &locMap); err != nil {
+			t.Fatalf("000034 unmarshal i18n for %s: %v", name, err)
+		}
+		enCopy := locMap["en-US"]
+		zhCopy := locMap["zh-CN"]
+		if enCopy.Description == "" || utf8.RuneCountInString(enCopy.Description) > MaxPromptToolDescriptionRunes {
+			t.Fatalf("000034 invalid en-US description for %s: %q", name, enCopy.Description)
+		}
+		if enCopy.KnowledgeText == "" || enCopy.FindingTitle == "" || enCopy.FindingMessage == "" || enCopy.FindingSuggestion == "" {
+			t.Fatalf("000034 incomplete en-US copy for %s: %+v", name, enCopy)
+		}
+		if zhCopy.FindingTitle == "" || zhCopy.FindingMessage == "" || zhCopy.FindingSuggestion == "" {
+			t.Fatalf("000034 incomplete zh-CN finding copy for %s: %+v", name, zhCopy)
+		}
+		for _, findingStr := range []string{
+			enCopy.FindingTitle, enCopy.FindingMessage, enCopy.FindingSuggestion,
+			zhCopy.FindingTitle, zhCopy.FindingMessage, zhCopy.FindingSuggestion,
+		} {
+			if strings.Contains(findingStr, "builtin.") || strings.Contains(findingStr, "safe_explain") || strings.Contains(findingStr, "index_metadata") {
+				t.Fatalf("000034 finding copy for %s leaks internal token: %q", name, findingStr)
+			}
+		}
+		row := rowsByName[name]
+		enDef := PromptToolDefinition{KnowledgeText: enCopy.KnowledgeText, MaxSeverity: "critical", Version: row.def.Version}
+		if err := RunPromptToolEval(name, row.params, enDef); err != nil {
+			t.Fatalf("000034 en-US RunPromptToolEval(%s): %v", name, err)
+		}
+		if !isCanonicalBuiltinSkill(name, enCopy.KnowledgeText) {
+			t.Fatalf("000034 en-US canonical built-in skill hash mismatch for %s", name)
+		}
+		seenI18n[name] = true
+		enSkills = append(enSkills, agent.SkillInjection{
+			ToolID: name, Name: name, Engine: row.engine,
+			KnowledgeText: enCopy.KnowledgeText, Parameters: row.params, FindingKey: name,
+		})
+	}
+	if len(seenI18n) != 48 {
+		t.Fatalf("expected 48 unique built-in rules in 000034, got %d", len(seenI18n))
+	}
+	for name, locMap := range mig35I18n {
+		enCopy := locMap["en-US"]
+		zhCopy := locMap["zh-CN"]
+		if enCopy.Description == "" || utf8.RuneCountInString(enCopy.Description) > MaxPromptToolDescriptionRunes {
+			t.Fatalf("000035 invalid en-US description for %s: %q", name, enCopy.Description)
+		}
+		if enCopy.KnowledgeText == "" || enCopy.FindingTitle == "" || enCopy.FindingMessage == "" || enCopy.FindingSuggestion == "" {
+			t.Fatalf("000035 incomplete en-US copy for %s: %+v", name, enCopy)
+		}
+		if zhCopy.FindingTitle == "" || zhCopy.FindingMessage == "" || zhCopy.FindingSuggestion == "" {
+			t.Fatalf("000035 incomplete zh-CN finding copy for %s: %+v", name, zhCopy)
+		}
+		for _, findingStr := range []string{
+			enCopy.FindingTitle, enCopy.FindingMessage, enCopy.FindingSuggestion,
+			zhCopy.FindingTitle, zhCopy.FindingMessage, zhCopy.FindingSuggestion,
+		} {
+			if strings.Contains(findingStr, "builtin.") || strings.Contains(findingStr, "safe_explain") || strings.Contains(findingStr, "index_metadata") {
+				t.Fatalf("000035 finding copy for %s leaks internal token: %q", name, findingStr)
+			}
+		}
+		row := rowsByName[name]
+		enDef := PromptToolDefinition{KnowledgeText: enCopy.KnowledgeText, MaxSeverity: "critical", Version: row.def.Version}
+		if err := RunPromptToolEval(name, row.params, enDef); err != nil {
+			t.Fatalf("000035 en-US RunPromptToolEval(%s): %v", name, err)
+		}
+		if !isCanonicalBuiltinSkill(name, enCopy.KnowledgeText) {
+			t.Fatalf("000035 en-US canonical built-in skill hash mismatch for %s", name)
+		}
+		enSkills = append(enSkills, agent.SkillInjection{
+			ToolID: name, Name: name, Engine: row.engine,
+			KnowledgeText: enCopy.KnowledgeText, Parameters: row.params, FindingKey: name,
+		})
+	}
+	if compiledEN, err := compilePolicy(enSkills, nil, mapper, binding, catalog, "devops", newMetadataScope()); err != nil || len(compiledEN.skills) != 50 {
+		t.Fatalf("expected all 50 canonical en-US built-in skills to compile, got len=%d err=%v", len(compiledEN.skills), err)
+	}
+
+	// Verify 000036 aligns builtin.ddl-column-nullable-check bilingual copy with primary key exemption.
+	mig36Path := filepath.Join("..", "..", "..", "..", "db", "migrations", "000036_builtin_nullable_pk_exemption_copy.up.sql")
+	mig36SQL, err := os.ReadFile(mig36Path)
+	if err != nil {
+		t.Fatalf("read 000036 migration: %v", err)
+	}
+	reUpd36 := regexp.MustCompile(`(?s)description\s*=\s*'([^']+)',\s*definition\s*=\s*'(\{.*?\})'::jsonb,\s*config_hash\s*=\s*'([0-9a-f]{64})',\s*i18n\s*=\s*'(\{.*?\})'::jsonb,.*where\s+name\s*=\s*'(builtin\.[a-z0-9-]+)'\s+and\s+is_builtin;`)
+	upd36Matches := reUpd36.FindAllStringSubmatch(string(mig36SQL), -1)
+	if len(upd36Matches) != 1 {
+		t.Fatalf("expected 1 built-in update in 000036 migration, got %d", len(upd36Matches))
+	}
+	m36 := upd36Matches[0]
+	desc36 := strings.ReplaceAll(m36[1], "''", "'")
+	defRaw36 := strings.ReplaceAll(m36[2], "''", "'")
+	cfgHash36 := m36[3]
+	i18nRaw36 := strings.ReplaceAll(m36[4], "''", "'")
+	name36 := m36[5]
+	if name36 != "builtin.ddl-column-nullable-check" {
+		t.Fatalf("000036 updated unexpected skill %q", name36)
+	}
+	if desc36 == "" || utf8.RuneCountInString(desc36) > MaxPromptToolDescriptionRunes {
+		t.Fatalf("000036 invalid description for %s: %q", name36, desc36)
+	}
+	var def36 PromptToolDefinition
+	if err := json.Unmarshal([]byte(defRaw36), &def36); err != nil {
+		t.Fatalf("000036 unmarshal definition: %v", err)
+	}
+	if def36.MaxSeverity != "critical" {
+		t.Fatalf("000036 max_severity = %q, want critical", def36.MaxSeverity)
+	}
+	if gotHash, err := promptToolConfigHash(name36, rowsByName[name36].engine, rowsByName[name36].params, def36); err != nil || gotHash != cfgHash36 {
+		t.Fatalf("000036 config_hash = %s, want %s (err=%v)", cfgHash36, gotHash, err)
+	}
+	if err := RunPromptToolEval(name36, rowsByName[name36].params, def36); err != nil {
+		t.Fatalf("000036 zh-CN RunPromptToolEval: %v", err)
+	}
+	if !isCanonicalBuiltinSkill(name36, def36.KnowledgeText) {
+		t.Fatalf("000036 zh-CN canonical built-in skill hash mismatch")
+	}
+	if !strings.Contains(def36.KnowledgeText, "主键") {
+		t.Fatalf("000036 zh-CN knowledge_text must state primary key exemption: %q", def36.KnowledgeText)
+	}
+	var locMap36 map[string]PromptToolLocaleCopy
+	if err := json.Unmarshal([]byte(i18nRaw36), &locMap36); err != nil {
+		t.Fatalf("000036 unmarshal i18n: %v", err)
+	}
+	en36 := locMap36["en-US"]
+	zh36 := locMap36["zh-CN"]
+	if en36.Description == "" || utf8.RuneCountInString(en36.Description) > MaxPromptToolDescriptionRunes {
+		t.Fatalf("000036 invalid en-US description: %q", en36.Description)
+	}
+	if en36.KnowledgeText == "" || en36.FindingTitle == "" || en36.FindingMessage == "" || en36.FindingSuggestion == "" ||
+		zh36.FindingTitle == "" || zh36.FindingMessage == "" || zh36.FindingSuggestion == "" {
+		t.Fatalf("000036 incomplete bilingual copy: en=%+v zh=%+v", en36, zh36)
+	}
+	if !strings.Contains(strings.ToLower(en36.KnowledgeText), "primary key") || !strings.Contains(strings.ToLower(en36.KnowledgeText), "exempt") {
+		t.Fatalf("000036 en-US knowledge_text must state primary key exemption: %q", en36.KnowledgeText)
+	}
+	enDef36 := PromptToolDefinition{KnowledgeText: en36.KnowledgeText, MaxSeverity: "critical", Version: def36.Version}
+	if err := RunPromptToolEval(name36, rowsByName[name36].params, enDef36); err != nil {
+		t.Fatalf("000036 en-US RunPromptToolEval: %v", err)
+	}
+	if !isCanonicalBuiltinSkill(name36, en36.KnowledgeText) {
+		t.Fatalf("000036 en-US canonical built-in skill hash mismatch")
+	}
+	for i := range skills {
+		if skills[i].Name == name36 {
+			skills[i].KnowledgeText = def36.KnowledgeText
+		}
+	}
+	for i := range enSkills {
+		if enSkills[i].Name == name36 {
+			enSkills[i].KnowledgeText = en36.KnowledgeText
+		}
+	}
+	if compiledZH36, err := compilePolicy(skills, nil, mapper, binding, catalog, "devops", newMetadataScope()); err != nil || len(compiledZH36.skills) != 50 {
+		t.Fatalf("expected 000036 zh-CN 50 built-in skills to compile, got len=%d err=%v", len(compiledZH36.skills), err)
+	}
+	if compiledEN36, err := compilePolicy(enSkills, nil, mapper, binding, catalog, "devops", newMetadataScope()); err != nil || len(compiledEN36.skills) != 50 {
+		t.Fatalf("expected 000036 en-US 50 built-in skills to compile, got len=%d err=%v", len(compiledEN36.skills), err)
 	}
 }
 

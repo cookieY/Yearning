@@ -26,7 +26,8 @@ func validityFactIndex(
 	for object := range objects {
 		if object.Kind != fingerprint.ValidityObjectTable &&
 			object.Kind != fingerprint.ValidityObjectColumn &&
-			object.Kind != fingerprint.ValidityObjectIndex {
+			object.Kind != fingerprint.ValidityObjectIndex &&
+			object.Kind != fingerprint.ValidityObjectConstraint {
 			continue
 		}
 		if object.SchemaToken == "" || object.Token == "" {
@@ -40,6 +41,8 @@ func validityFactIndex(
 			fact = validityColumnObservation(object, snapshots)
 		case fingerprint.ValidityObjectIndex:
 			fact = validityIndexObservationForObject(object, snapshots)
+		case fingerprint.ValidityObjectConstraint:
+			fact = validityConstraintObservation(object, snapshots)
 		}
 		if observed, ok := fact.result(); ok {
 			out[object] = observed
@@ -54,7 +57,7 @@ func validityProgramObjects(program ValidityProgram) map[fingerprint.ValidityObj
 		out[object] = struct{}{}
 	}
 	for _, statement := range program.Statements {
-		if !statement.Facts.Complete {
+		if !statement.Facts.Complete && !statement.Facts.IsUnmodeledSyntax() {
 			continue
 		}
 		for _, requirement := range statement.Facts.Requirements {
@@ -71,17 +74,19 @@ func validityProgramObjects(program ValidityProgram) map[fingerprint.ValidityObj
 }
 
 type validityEvidenceSnapshot struct {
-	id         string
-	kind       string
-	schema     string
-	table      string
-	existence  string
-	complete   bool
-	columns    map[string]struct{}
-	columnsOK  bool
-	indexes    map[string]validityIndexSnapshot
-	indexesOK  bool
-	scopeValid bool
+	id            string
+	kind          string
+	schema        string
+	table         string
+	existence     string
+	complete      bool
+	columns       map[string]struct{}
+	columnsOK     bool
+	constraints   map[string]struct{}
+	constraintsOK bool
+	indexes       map[string]validityIndexSnapshot
+	indexesOK     bool
+	scopeValid    bool
 }
 
 type validityIndexSnapshot struct {
@@ -111,6 +116,9 @@ func parseValidityEvidence(evidence []provider.NormalizedEvidenceRef) []validity
 		snapshot.scopeValid = snapshot.schema != "" && snapshot.table != ""
 		if ref.FactKind == tool.NameSchemaMetadata {
 			snapshot.columns, snapshot.columnsOK = validityColumnTokens(ref.Fact["columns"])
+			if rawCons, hasCons := ref.Fact["constraints"]; hasCons && rawCons != nil {
+				snapshot.constraints, snapshot.constraintsOK = validityNamedObjectTokens(rawCons, "constraint_name")
+			}
 		}
 		if ref.FactKind == tool.NameIndexMetadata {
 			snapshot.indexes, snapshot.indexesOK = validityIndexTokens(ref.Fact["indexes"])
@@ -121,6 +129,10 @@ func parseValidityEvidence(evidence []provider.NormalizedEvidenceRef) []validity
 }
 
 func validityColumnTokens(value any) (map[string]struct{}, bool) {
+	return validityNamedObjectTokens(value, "column_name")
+}
+
+func validityNamedObjectTokens(value any, keyField string) (map[string]struct{}, bool) {
 	if value == nil {
 		return nil, false
 	}
@@ -134,7 +146,7 @@ func validityColumnTokens(value any) (map[string]struct{}, bool) {
 		if !ok {
 			return nil, false
 		}
-		token, ok := mapping["column_name"].(string)
+		token, ok := mapping[keyField].(string)
 		if !ok || token == "" {
 			return nil, false
 		}
@@ -168,9 +180,14 @@ func validityIndexTokens(value any) (map[string]validityIndexSnapshot, bool) {
 		if !ok {
 			return nil, false
 		}
-		included, ok := validityStringTokens(mapping["included_columns"])
-		if !ok {
-			return nil, false
+		var included map[string]struct{}
+		if rawIncluded := mapping["included_columns"]; rawIncluded == nil {
+			included = map[string]struct{}{}
+		} else {
+			included, ok = validityStringTokens(rawIncluded)
+			if !ok {
+				return nil, false
+			}
 		}
 		if !validityIndexShapeComplete(mapping) {
 			return nil, false
@@ -347,9 +364,10 @@ func validityTableObservation(
 	return out
 }
 
-func validityColumnObservation(
+func observeParentTableEvidence(
 	object fingerprint.ValidityObject,
 	evidence []validityEvidenceSnapshot,
+	visit func(*validityFactObservation, validityEvidenceSnapshot),
 ) validityFactObservation {
 	var out validityFactObservation
 	for _, item := range evidence {
@@ -365,11 +383,21 @@ func validityColumnObservation(
 			out.observe(ValidityFactUnknown, false, item.id)
 			continue
 		}
+		visit(&out, item)
+	}
+	return out
+}
+
+func validityColumnObservation(
+	object fingerprint.ValidityObject,
+	evidence []validityEvidenceSnapshot,
+) validityFactObservation {
+	return observeParentTableEvidence(object, evidence, func(out *validityFactObservation, item validityEvidenceSnapshot) {
 		switch item.kind {
 		case tool.NameSchemaMetadata:
 			if !item.complete || !item.columnsOK {
 				out.observe(ValidityFactUnknown, false, item.id)
-				continue
+				return
 			}
 			_, present := item.columns[object.Token]
 			if present {
@@ -383,48 +411,33 @@ func validityColumnObservation(
 				if present {
 					out.observe(ValidityFactUnknown, false, item.id)
 				}
-				continue
+				return
 			}
 			if present {
 				out.observe(ValidityFactPresent, true, item.id)
 			}
 		}
-	}
-	return out
+	})
 }
 
 func validityIndexObservationForObject(
 	object fingerprint.ValidityObject,
 	evidence []validityEvidenceSnapshot,
 ) validityFactObservation {
-	var out validityFactObservation
-	for _, item := range evidence {
-		if !item.scopeValid || item.schema != object.SchemaToken ||
-			item.table != object.ParentToken {
-			continue
-		}
-		if item.existence == "absent" {
-			out.observe(ValidityFactAbsent, item.complete, item.id)
-			continue
-		}
-		if item.existence != "present" {
-			out.observe(ValidityFactUnknown, false, item.id)
-			continue
-		}
+	return observeParentTableEvidence(object, evidence, func(out *validityFactObservation, item validityEvidenceSnapshot) {
 		if item.kind != tool.NameIndexMetadata {
-			continue
+			return
 		}
 		if !item.complete || !item.indexesOK {
 			out.observe(ValidityFactUnknown, false, item.id)
-			continue
+			return
 		}
 		if _, present := item.indexes[object.Token]; present {
 			out.observe(ValidityFactPresent, true, item.id)
 		} else {
 			out.observe(ValidityFactAbsent, true, item.id)
 		}
-	}
-	return out
+	})
 }
 
 func validityIndexColumnsContain(
@@ -437,4 +450,24 @@ func validityIndexColumnsContain(
 		}
 	}
 	return false
+}
+
+func validityConstraintObservation(
+	object fingerprint.ValidityObject,
+	evidence []validityEvidenceSnapshot,
+) validityFactObservation {
+	return observeParentTableEvidence(object, evidence, func(out *validityFactObservation, item validityEvidenceSnapshot) {
+		if item.kind != tool.NameSchemaMetadata || item.constraints == nil && !item.constraintsOK {
+			return
+		}
+		if !item.complete || !item.constraintsOK {
+			out.observe(ValidityFactUnknown, false, item.id)
+			return
+		}
+		if _, present := item.constraints[object.Token]; present {
+			out.observe(ValidityFactPresent, true, item.id)
+		} else {
+			out.observe(ValidityFactAbsent, true, item.id)
+		}
+	})
 }

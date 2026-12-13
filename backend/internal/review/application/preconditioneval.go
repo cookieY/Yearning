@@ -15,6 +15,7 @@ const (
 	ValidityValid   ValidityStatus = "valid"
 	ValidityInvalid ValidityStatus = "invalid"
 	ValidityUnknown ValidityStatus = "unknown"
+	ValiditySkipped ValidityStatus = "skipped"
 )
 
 // ValidityFactState is one observed or batch-derived object state.
@@ -38,6 +39,7 @@ const (
 	ValidityReasonAfterUnknown          ValidityReason = "after_unknown"
 	ValidityReasonAfterInvalid          ValidityReason = "after_invalid"
 	ValidityReasonUnsupportedEngine     ValidityReason = "unsupported_engine_semantics"
+	ValidityReasonUnmodeledSyntax       ValidityReason = "unmodeled_syntax"
 )
 
 // ValidityViolationReason identifies which deterministic predicate failed.
@@ -121,6 +123,7 @@ func (PreconditionEvaluator) Evaluate(
 	}
 	var priorOrdinal int32
 	stop := ValidityStatus("")
+	anySkipped := false
 	for _, statement := range in.Program.Statements {
 		if statement.Ordinal != priorOrdinal+1 {
 			if stop == "" {
@@ -158,6 +161,10 @@ func (PreconditionEvaluator) Evaluate(
 		}
 		if status == ValidityUnknown {
 			stop = ValidityUnknown
+			continue
+		}
+		if status == ValiditySkipped {
+			anySkipped = true
 		}
 	}
 
@@ -165,6 +172,8 @@ func (PreconditionEvaluator) Evaluate(
 		result.Status = ValidityInvalid
 	} else if stop == ValidityUnknown || !in.Program.Complete {
 		result.Status = ValidityUnknown
+	} else if anySkipped {
+		result.Status = ValiditySkipped
 	}
 	if len(result.Statements) == 0 && !in.Program.Complete {
 		result.Status = ValidityUnknown
@@ -203,6 +212,9 @@ func (s *evaluatorState) evaluate(
 		return ValidityUnknown, ValidityReasonIncompleteStatement, nil
 	}
 	if !statement.Facts.Complete {
+		if statement.Facts.IsUnmodeledSyntax() {
+			return s.evaluateUnmodeledSyntax(statement)
+		}
 		return ValidityUnknown, ValidityReasonIncompleteStatement, nil
 	}
 	if hasUnsupportedEngineCondition(statement.Facts, engine) {
@@ -224,6 +236,11 @@ func (s *evaluatorState) evaluate(
 
 		fact, reason := s.get(before, requirement.Object)
 		if fact.State == ValidityFactUnknown {
+			if requirement.Object.Kind == fingerprint.ValidityObjectIndex &&
+				requirement.Object.ParentToken == "" &&
+				requirement.Object.SchemaToken != "" {
+				return ValiditySkipped, ValidityReasonUnmodeledSyntax, nil
+			}
 			if conditionAllowsUnknown(requirement) {
 				uncertainObjects[requirement.Object] = true
 				continue
@@ -419,7 +436,8 @@ func (s *evaluatorState) get(
 		return fact, ""
 	}
 	if object.Kind == fingerprint.ValidityObjectColumn ||
-		object.Kind == fingerprint.ValidityObjectIndex {
+		object.Kind == fingerprint.ValidityObjectIndex ||
+		object.Kind == fingerprint.ValidityObjectConstraint {
 		parent := parentObject(object)
 		if complete, ok := s.tableDefinitions[parent]; ok {
 			if !complete {
@@ -457,7 +475,8 @@ func (s *evaluatorState) dropTableChildren(
 ) {
 	for object, fact := range s.objects {
 		if (object.Kind == fingerprint.ValidityObjectColumn ||
-			object.Kind == fingerprint.ValidityObjectIndex) &&
+			object.Kind == fingerprint.ValidityObjectIndex ||
+			object.Kind == fingerprint.ValidityObjectConstraint) &&
 			object.ParentToken == table.Token &&
 			object.SchemaToken == table.SchemaToken {
 			fact.State = ValidityFactAbsent
@@ -493,7 +512,8 @@ func (s *evaluatorState) rename(
 	}
 	for object, fact := range s.objects {
 		if (object.Kind != fingerprint.ValidityObjectColumn &&
-			object.Kind != fingerprint.ValidityObjectIndex) ||
+			object.Kind != fingerprint.ValidityObjectIndex &&
+			object.Kind != fingerprint.ValidityObjectConstraint) ||
 			object.ParentToken != oldObject.Token ||
 			object.SchemaToken != oldObject.SchemaToken {
 			continue
@@ -549,7 +569,8 @@ func validRequirement(requirement fingerprint.ValidityRequirement) bool {
 	switch requirement.Object.Kind {
 	case fingerprint.ValidityObjectTable,
 		fingerprint.ValidityObjectColumn,
-		fingerprint.ValidityObjectIndex:
+		fingerprint.ValidityObjectIndex,
+		fingerprint.ValidityObjectConstraint:
 	default:
 		return false
 	}
@@ -565,7 +586,8 @@ func validEffect(effect fingerprint.ValidityEffect) bool {
 	switch effect.Object.Kind {
 	case fingerprint.ValidityObjectTable,
 		fingerprint.ValidityObjectColumn,
-		fingerprint.ValidityObjectIndex:
+		fingerprint.ValidityObjectIndex,
+		fingerprint.ValidityObjectConstraint:
 	default:
 		return false
 	}
@@ -623,4 +645,71 @@ func appendUnique(dst []string, values ...string) []string {
 		seen[value] = true
 	}
 	return dst
+}
+
+func (s *evaluatorState) evaluateUnmodeledSyntax(
+	statement StatementValidityAtOrdinal,
+) (ValidityStatus, ValidityReason, []PreconditionViolation) {
+	before := make(map[fingerprint.ValidityObject]ValidityObjectFact, len(s.objects))
+	for object, fact := range s.objects {
+		before[object] = fact
+	}
+	var violations []PreconditionViolation
+	for _, requirement := range statement.Facts.Requirements {
+		if !validRequirement(requirement) {
+			continue
+		}
+		fact, reason := s.get(before, requirement.Object)
+		if fact.State == ValidityFactUnknown {
+			if requirement.Object.Kind == fingerprint.ValidityObjectIndex &&
+				requirement.Object.ParentToken == "" &&
+				requirement.Object.SchemaToken != "" {
+				continue
+			}
+			if conditionAllowsUnknown(requirement) {
+				continue
+			}
+			if len(violations) > 0 {
+				return ValidityInvalid, ValidityReasonComplete, violations
+			}
+			return ValidityUnknown, reason, nil
+		}
+		if fact.State == stateForRequirement(requirement.State) || conditionAllowsOpposite(requirement, fact.State) {
+			continue
+		}
+		violationReason := ViolationRequiredPresentObservedAbsent
+		if requirement.State == fingerprint.ValidityRequirementAbsent {
+			violationReason = ViolationRequiredAbsentObservedPresent
+		}
+		violations = append(violations, PreconditionViolation{
+			Ordinal: statement.Ordinal, Object: requirement.Object,
+			Required: requirement.State, Observed: fact.State,
+			Condition: requirement.Condition, Reason: violationReason,
+			EvidenceIDs: append([]string(nil), fact.EvidenceIDs...),
+		})
+	}
+	if len(violations) > 0 {
+		return ValidityInvalid, ValidityReasonComplete, violations
+	}
+	s.applyUnmodeledCreateEffects(before, statement.Facts.Effects)
+	return ValiditySkipped, ValidityReasonUnmodeledSyntax, nil
+}
+
+func (s *evaluatorState) applyUnmodeledCreateEffects(
+	before map[fingerprint.ValidityObject]ValidityObjectFact,
+	effects []fingerprint.ValidityEffect,
+) {
+	for _, effect := range effects {
+		if !validEffect(effect) || effect.Action != fingerprint.ValidityEffectCreate || effect.Object.Kind != fingerprint.ValidityObjectTable {
+			continue
+		}
+		if effect.Condition == fingerprint.ValidityConditionIfNotExists {
+			if pre, _ := s.get(before, effect.Object); pre.State == ValidityFactPresent {
+				continue
+			}
+		}
+		evidence := s.effectEvidence(before, effect)
+		s.set(effect.Object, ValidityFactPresent, evidence)
+		s.tableDefinitions[effect.Object] = false
+	}
 }

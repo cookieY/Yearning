@@ -37,6 +37,7 @@ import {
   CardTitle,
 } from "@/shared/components/ui/card";
 import { NumberInput } from "@/shared/components/ui/number-input";
+import { FieldError, RequiredLabel } from "@/shared/components/form-field";
 import { Label } from "@/shared/components/ui/label";
 import {
   Select,
@@ -199,6 +200,7 @@ function AiBudgetPanel({
   const [dailyBudgetText, setDailyBudgetText] = useState<string>(() =>
     minorToMajorInput((current.settings as AiBudgetSettings).daily_budget_minor),
   );
+  const [alertError, setAlertError] = useState<string | null>(null);
   // Today's reference usage (S008 summary); counted only when currency matches the budget, otherwise 0.
   // reference_amount is a fixed-point decimal string in major currency units (do not mix with the minor-unit
   // daily_budget_minor: the ring chart displays major units, dividing the budget side by 100 separately).
@@ -231,7 +233,7 @@ function AiBudgetPanel({
         </div>
         <div className="flex flex-col gap-4">
           <div className="flex flex-col gap-1">
-            <Label>{t("admin.aiBudget.currency")}</Label>
+            <RequiredLabel>{t("admin.aiBudget.currency")}</RequiredLabel>
             <Select
               value={form.currency}
               onValueChange={(next) => {
@@ -252,23 +254,27 @@ function AiBudgetPanel({
             </Select>
           </div>
           <div className="flex flex-col gap-1">
-            <Label htmlFor="ai-budget-alert">{t("admin.aiBudget.alertThreshold")}</Label>
+            <RequiredLabel htmlFor="ai-budget-alert">{t("admin.aiBudget.alertThreshold")}</RequiredLabel>
             <NumberInput
               id="ai-budget-alert"
               min={1}
               max={100}
               value={form.alert_threshold_percent}
               onChange={(event) => {
+                setAlertError(null);
                 setForm({ ...form, alert_threshold_percent: Number(event.target.value) });
               }}
+              required
+              aria-invalid={alertError !== null}
               data-testid="ai-budget-alert"
             />
             <p className="text-muted-foreground text-xs">{t("admin.aiBudget.alertHint")}</p>
+            <FieldError message={alertError} testId="ai-budget-alert-error" />
           </div>
           <div className="flex flex-col gap-1">
-            <Label htmlFor="ai-budget-input-price">
+            <RequiredLabel htmlFor="ai-budget-input-price">
               {t("admin.aiBudget.inputPrice", { currency: form.currency })}
-            </Label>
+            </RequiredLabel>
             <NumberInput
               id="ai-budget-input-price"
               min={0}
@@ -291,9 +297,9 @@ function AiBudgetPanel({
             <p className="text-muted-foreground text-xs">{t("admin.aiBudget.inputPriceHint")}</p>
           </div>
           <div className="flex flex-col gap-1">
-            <Label htmlFor="ai-budget-output-price">
+            <RequiredLabel htmlFor="ai-budget-output-price">
               {t("admin.aiBudget.outputPrice", { currency: form.currency })}
-            </Label>
+            </RequiredLabel>
             <NumberInput
               id="ai-budget-output-price"
               min={0}
@@ -316,9 +322,9 @@ function AiBudgetPanel({
             <p className="text-muted-foreground text-xs">{t("admin.aiBudget.outputPriceHint")}</p>
           </div>
           <div className="flex flex-col gap-1">
-            <Label htmlFor="ai-budget-daily">
+            <RequiredLabel htmlFor="ai-budget-daily">
               {t("admin.aiBudget.dailyBudget", { currency: form.currency })}
-            </Label>
+            </RequiredLabel>
             <NumberInput
               id="ai-budget-daily"
               min={0.01}
@@ -358,7 +364,18 @@ function AiBudgetPanel({
       </div>
       <div className="flex flex-wrap items-center gap-2">
         <PendingButton
-          onClick={() => { void onSave(form); }}
+          onClick={() => {
+            if (
+              !Number.isInteger(form.alert_threshold_percent) ||
+              form.alert_threshold_percent < 1 ||
+              form.alert_threshold_percent > 100
+            ) {
+              setAlertError(t("validation.range", { field: t("admin.aiBudget.alertThreshold"), min: 1, max: 100 }));
+              return;
+            }
+            setAlertError(null);
+            void onSave(form);
+          }}
           pending={saving}
           disabled={!dirty || saving}
           data-testid="ai-budget-save"

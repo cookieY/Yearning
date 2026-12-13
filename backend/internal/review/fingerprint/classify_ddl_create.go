@@ -161,10 +161,27 @@ func (w *walker) parseReferencesClause() bool {
 	if !ok {
 		return false
 	}
+	var refTable tableIdentity
+	hasRefTable := w.lastTable != nil
+	if hasRefTable {
+		refTable = *w.lastTable
+	}
 	if w.atPunct("(") {
+		oldColRel := w.columnRelation
 		w.columnRelation = RelationReference
-		if !w.parseColumnListParen() {
+		colStart := w.pos
+		parsedCols := w.parseColumnListParen()
+		w.columnRelation = oldColRel
+		if !parsedCols {
 			return false
+		}
+		if hasRefTable {
+			for i := colStart; i < w.pos && i < len(w.res.roles); i++ {
+				if w.res.roles[i].kind == privacy.KindColumn {
+					w.res.roles[i].parent = refTable
+					w.res.roles[i].parentResolved = true
+				}
+			}
 		}
 	}
 	for w.atWord("on") {
@@ -274,12 +291,14 @@ func (w *walker) parseCreateIndex() {
 		}
 		w.pos++
 	}
-	if !w.isIdentLike() {
-		w.fail()
-		return
+	if !w.atWord("on") {
+		if !w.isIdentLike() {
+			w.fail()
+			return
+		}
+		w.markRoleWithRelation(privacy.KindIndex, mustName(*w.cur()), RelationDefine)
+		w.pos++
 	}
-	w.markRoleWithRelation(privacy.KindIndex, mustName(*w.cur()), RelationDefine)
-	w.pos++
 	if !w.atWord("on") {
 		w.fail()
 		return
@@ -565,6 +584,11 @@ func (w *walker) consumeRawOptions() {
 		t := w.cur()
 		switch t.Kind {
 		case TokWord:
+			if t.Text == "partition" && w.peekWord(1) == "by" {
+				if w.consumePartitionClause() {
+					continue
+				}
+			}
 			if t.Text == "as" && (w.peekWord(1) == "select" || w.peekWord(1) == "with") {
 				return
 			}
@@ -594,5 +618,97 @@ func (w *walker) consumeRawOptions() {
 		default:
 			return
 		}
+	}
+}
+
+// consumePartitionClause parses CREATE TABLE ... PARTITION BY <strategy>(expr)
+// and optional MySQL partition definitions without falsely marking table
+// metadata incomplete while keeping partition names/strings anonymized.
+func (w *walker) consumePartitionClause() bool {
+	if !w.atWord("partition") || w.peekWord(1) != "by" {
+		return false
+	}
+	w.keepRawAt(w.pos)
+	w.pos++
+	w.keepRawAt(w.pos)
+	w.pos++
+	w.skipIf("linear")
+	if !w.atWord("range", "list", "hash", "key") {
+		w.markMetadataIncomplete()
+		return true
+	}
+	w.keepRawAt(w.pos)
+	w.pos++
+	if w.atWord("columns") {
+		w.keepRawAt(w.pos)
+		w.pos++
+	}
+	if w.atPunct("(") {
+		if !w.consumePartitionKeyList() {
+			w.markMetadataIncomplete()
+		}
+	}
+	if w.atWord("partitions") {
+		w.pos++
+		if cur := w.cur(); cur != nil && cur.Kind == TokNumber {
+			w.pos++
+		}
+	}
+	if w.atPunct("(") && w.peekWord(1) == "partition" {
+		w.consumeBalancedTokensRawless()
+	}
+	return true
+}
+
+func (w *walker) consumePartitionKeyList() bool {
+	if !w.atPunct("(") {
+		return false
+	}
+	w.pos++
+	depth := 1
+	oldRel := w.columnRelation
+	w.columnRelation = RelationReference
+	defer func() { w.columnRelation = oldRel }()
+	for !w.eof() && depth > 0 {
+		cur := w.cur()
+		switch {
+		case cur.IsPunct("("):
+			depth++
+			w.pos++
+		case cur.IsPunct(")"):
+			depth--
+			w.pos++
+		case cur.IsPunct(","):
+			w.pos++
+		case cur.Kind == TokWord && !isReserved(cur.Text) && !(w.pos+1 < len(w.toks) && w.toks[w.pos+1].IsPunct("(")):
+			if w.primary != nil && cur.Text != "" {
+				w.markRoleWithRelation(privacy.KindColumn, mustName(*cur), RelationReference)
+			}
+			w.pos++
+		case cur.Kind == TokQuotedIdent:
+			w.markRoleWithRelation(privacy.KindColumn, mustName(*cur), RelationReference)
+			w.pos++
+		default:
+			w.pos++
+		}
+	}
+	return depth == 0
+}
+
+func (w *walker) consumeBalancedTokensRawless() {
+	if !w.atPunct("(") {
+		return
+	}
+	w.pos++
+	depth := 1
+	for !w.eof() && depth > 0 {
+		cur := w.cur()
+		switch {
+		case cur.IsPunct("("):
+			depth++
+		case cur.IsPunct(")"):
+			depth--
+		}
+		w.pos++
 	}
 }

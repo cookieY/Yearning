@@ -37,7 +37,7 @@ func resolveKnowledgeScope(
 	}
 
 	for _, group := range groups {
-		if group.RepresentativeAnonymizedSQL == "" || !group.MetadataContextComplete {
+		if group.RepresentativeAnonymizedSQL == "" || (!group.MetadataContextComplete && !isKnownViewDDLGroup(group)) {
 			scope.ScopeComplete = false
 		}
 		for _, object := range group.Objects {
@@ -111,7 +111,7 @@ func resolvePostgresKnowledgeScope(
 		pairs[pair.Token] = pair
 	}
 	for _, group := range groups {
-		if group.RepresentativeAnonymizedSQL == "" || !group.MetadataContextComplete {
+		if group.RepresentativeAnonymizedSQL == "" || (!group.MetadataContextComplete && !isKnownViewDDLGroup(group)) {
 			scope.ScopeComplete = false
 		}
 		for _, object := range group.Objects {

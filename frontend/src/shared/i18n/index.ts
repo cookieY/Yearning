@@ -25,8 +25,8 @@ export function resolveLocale(): Locale {
 
 export function setLocale(locale: Locale): void {
   localStorage.setItem(STORAGE_KEY, locale);
-  void i18next.changeLanguage(locale);
   document.documentElement.lang = locale;
+  void i18next.changeLanguage(locale);
 }
 
 void i18next.use(initReactI18next).init({
@@ -41,4 +41,7 @@ void i18next.use(initReactI18next).init({
 });
 
 document.documentElement.lang = i18next.language;
+i18next.on("languageChanged", (lng) => {
+  document.documentElement.lang = lng;
+});
 export default i18next;

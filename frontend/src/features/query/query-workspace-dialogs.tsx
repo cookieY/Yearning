@@ -15,6 +15,7 @@ import {
   type ExportProgress,
 } from "@/features/query/xlsx-export";
 import { PendingButton } from "@/shared/components/pending-button";
+import { FieldError, RequiredLabel } from "@/shared/components/form-field";
 import { LoadingState } from "@/shared/components/status/loading-state";
 import { Alert, AlertDescription, AlertTitle } from "@/shared/components/ui/alert";
 import { Badge } from "@/shared/components/ui/badge";
@@ -191,6 +192,64 @@ function defaultRenewUntil(grant: QueryGrant | null): string {
   return `${String(extended.getUTCFullYear())}-${String(extended.getUTCMonth() + 1).padStart(2, "0")}-${String(extended.getUTCDate()).padStart(2, "0")}`;
 }
 
+export function QueryUntilReasonFields({
+  idPrefix,
+  until,
+  onUntilChange,
+  untilTime,
+  onUntilTimeChange,
+  untilError,
+  reason,
+  onReasonChange,
+  reasonError,
+}: {
+  idPrefix: string;
+  until: string;
+  onUntilChange: (next: string) => void;
+  untilTime: string;
+  onUntilTimeChange: (next: string) => void;
+  untilError: string | null;
+  reason: string;
+  onReasonChange: (next: string) => void;
+  reasonError: string | null;
+}) {
+  const { t } = useTranslation();
+  return (
+    <>
+      <div className="flex flex-col gap-2">
+        <RequiredLabel htmlFor={`${idPrefix}-until`} required>{t("query.apply.until")}</RequiredLabel>
+        <DatePicker
+          value={until}
+          onChange={onUntilChange}
+          time={untilTime}
+          onTimeChange={onUntilTimeChange}
+          timeLabel={t("query.apply.untilTime")}
+          timeId={`${idPrefix}-until-time`}
+          timeTestId={`${idPrefix}-until-time`}
+          testId={`${idPrefix}-until`}
+          ariaLabel={t("query.apply.until")}
+          disableBefore={todayLocal()}
+          className="w-full"
+        />
+        <FieldError message={untilError} testId={`${idPrefix}-until-error`} />
+      </div>
+      <div className="flex flex-col gap-2">
+        <RequiredLabel htmlFor={`${idPrefix}-reason`} required>{t("query.apply.reason")}</RequiredLabel>
+        <Textarea
+          id={`${idPrefix}-reason`}
+          value={reason}
+          onChange={(event) => { onReasonChange(event.target.value); }}
+          maxLength={4096}
+          required
+          aria-invalid={reasonError !== null}
+          data-testid={`${idPrefix}-reason`}
+        />
+        <FieldError message={reasonError} testId={`${idPrefix}-reason-error`} />
+      </div>
+    </>
+  );
+}
+
 /** Renewal request dialog; mounted conditionally per open by parent so initial state stays clean. */
 export function RenewGrantDialog({
   grant,
@@ -209,7 +268,16 @@ export function RenewGrantDialog({
   const [until, setUntil] = useState(() => defaultRenewUntil(grant));
   const [untilTime, setUntilTime] = useState("23:59");
   const [reason, setReason] = useState("");
+  const [attemptedSubmit, setAttemptedSubmit] = useState(false);
   const valid = until !== "" && untilTime !== "" && reason.trim() !== "";
+  const untilError =
+    attemptedSubmit && (until === "" || untilTime === "")
+      ? t("validation.required", { field: t("query.apply.until") })
+      : null;
+  const reasonError =
+    attemptedSubmit && reason.trim() === ""
+      ? t("validation.required", { field: t("query.apply.reason") })
+      : null;
 
   return (
     <Dialog open onOpenChange={(next) => { if (!next) onCancel(); }}>
@@ -219,32 +287,17 @@ export function RenewGrantDialog({
           <DialogDescription>{t("query.workspace.renewDescription")}</DialogDescription>
         </DialogHeader>
         <div className="flex flex-col gap-4">
-          <div className="flex flex-col gap-2">
-            <Label htmlFor="query-renew-until">{t("query.apply.until")}</Label>
-            <DatePicker
-              value={until}
-              onChange={(next) => { setUntil(next); }}
-              time={untilTime}
-              onTimeChange={(next) => { setUntilTime(next); }}
-              timeLabel={t("query.apply.untilTime")}
-              timeId="query-renew-until-time"
-              timeTestId="query-renew-until-time"
-              testId="query-renew-until"
-              ariaLabel={t("query.apply.until")}
-              disableBefore={todayLocal()}
-              className="w-full"
-            />
-          </div>
-          <div className="flex flex-col gap-2">
-            <Label htmlFor="query-renew-reason">{t("query.apply.reason")}</Label>
-            <Textarea
-              id="query-renew-reason"
-              value={reason}
-              onChange={(event) => { setReason(event.target.value); }}
-              maxLength={4096}
-              data-testid="query-renew-reason"
-            />
-          </div>
+          <QueryUntilReasonFields
+            idPrefix="query-renew"
+            until={until}
+            onUntilChange={setUntil}
+            untilTime={untilTime}
+            onUntilTimeChange={setUntilTime}
+            untilError={untilError}
+            reason={reason}
+            onReasonChange={setReason}
+            reasonError={reasonError}
+          />
           {error !== null && (
             <Alert variant="destructive" data-testid="query-renew-error">
               <AlertTitle>{t("query.workspace.renewFailed")}</AlertTitle>
@@ -258,10 +311,11 @@ export function RenewGrantDialog({
           </Button>
           <PendingButton
             onClick={() => {
+              setAttemptedSubmit(true);
+              if (!valid) return;
               onSubmit({ requested_until: `${until}T${untilTime}:00Z`, reason });
             }}
             pending={submitting}
-            disabled={!valid}
             data-testid="query-renew-submit"
           >
             {t("query.workspace.renewSubmit")}

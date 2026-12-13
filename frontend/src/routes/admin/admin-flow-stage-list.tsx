@@ -8,7 +8,7 @@ import {
 } from "@/routes/admin/admin-flow-editors";
 import { Button } from "@/shared/components/ui/button";
 import { Input } from "@/shared/components/ui/input";
-import { Label } from "@/shared/components/ui/label";
+import { FieldError, RequiredLabel } from "@/shared/components/form-field";
 import {
   Select,
   SelectContent,
@@ -75,6 +75,7 @@ export function ChangeFlowStagesSection({
   stageDsSearchByIndex,
   setStageDsSearchByIndex,
   setForm,
+  attemptedSubmit = false,
 }: {
   stages: StageDraft[];
   datasources: Datasource[];
@@ -82,16 +83,14 @@ export function ChangeFlowStagesSection({
   stageDsSearchByIndex: Record<number, string>;
   setStageDsSearchByIndex: Dispatch<SetStateAction<Record<number, string>>>;
   setForm: Dispatch<SetStateAction<FlowFormState>>;
+  attemptedSubmit?: boolean;
 }) {
   const { t } = useTranslation();
 
   return (
     <div className="flex flex-col gap-3">
       <div className="flex items-center justify-between">
-        <Label>
-          {t("adminFlows.stages")}
-          <span className="text-destructive" aria-hidden>*</span>
-        </Label>
+        <RequiredLabel>{t("adminFlows.stages")}</RequiredLabel>
         <Button
           size="sm"
           variant="outline"
@@ -179,10 +178,7 @@ export function ChangeFlowStagesSection({
             </div>
           </div>
           <div className="flex flex-col gap-2">
-            <Label>
-              {t("adminFlows.stageDatasource")}
-              <span className="text-destructive" aria-hidden>*</span>
-            </Label>
+            <RequiredLabel>{t("adminFlows.stageDatasource")}</RequiredLabel>
             <Select
               value={stage.datasourceId === "" ? null : stage.datasourceId}
               onValueChange={(value) => {
@@ -197,6 +193,7 @@ export function ChangeFlowStagesSection({
               <SelectTrigger
                 className="h-9 w-full text-sm"
                 aria-label={t("adminFlows.stageDatasource", { index: String(stage.position) })}
+                aria-invalid={attemptedSubmit && stage.datasourceId === ""}
                 data-testid={`flow-stage-datasource-${String(stageIndex)}`}
               >
                 <SelectValue placeholder={t("adminFlows.pickDatasource")} />
@@ -257,10 +254,24 @@ export function ChangeFlowStagesSection({
                 </p>
               );
             })()}
+            <FieldError
+              message={
+                attemptedSubmit && stage.datasourceId === ""
+                  ? t("adminFlows.missingStageDatasource", { index: String(stage.position) })
+                  : null
+              }
+              testId={`flow-stage-datasource-error-${String(stageIndex)}`}
+            />
           </div>
           <ApprovalStepsEditor
             steps={stage.approvalSteps}
             users={users}
+            error={
+              attemptedSubmit &&
+              (stage.approvalSteps.length < 1 || stage.approvalSteps.some((step) => step.actorIds.length < 1))
+                ? t("adminFlows.missingStageApprovalSteps", { index: String(stage.position) })
+                : null
+            }
             onChange={(steps) => {
               setForm((current) => {
                 const nextStages = [...current.stages];
@@ -274,6 +285,11 @@ export function ChangeFlowStagesSection({
             label={t("adminFlows.executionActors")}
             users={users}
             selected={stage.executionActorIds}
+            error={
+              attemptedSubmit && stage.executionActorIds.length < 1
+                ? t("adminFlows.missingStageExecutors", { index: String(stage.position) })
+                : null
+            }
             onChange={(ids) => {
               setForm((current) => {
                 const nextStages = [...current.stages];
@@ -285,6 +301,10 @@ export function ChangeFlowStagesSection({
           />
         </div>
       ))}
+      <FieldError
+        message={attemptedSubmit && stages.length < 1 ? t("adminFlows.missingStages") : null}
+        testId="flow-stages-error"
+      />
     </div>
   );
 }

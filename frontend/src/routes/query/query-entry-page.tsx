@@ -1,31 +1,32 @@
 import { useMemo, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router";
 import { appToast as toast } from "@/shared/components/shadcn-dashboard/sonner/sonner-08";
 import { Ban, CalendarClock, ChevronRight, Clock, Database, FilePlus2, Undo2 } from "lucide-react";
 import type { Flow, QueryAccessRequest, QueryGrant } from "@/api/generated/client/yearningV4HTTPAPI.schemas";
-import { useSession } from "@/features/auth/session-provider";
+import { SESSION_QUERY_KEY, useSession } from "@/features/auth/session-provider";
 import {
   describeError,
   describeErrorText,
   isBusinessErrorCode,
 } from "@/shared/api/error-display";
-import { describeQueryErrorText, todayLocal } from "@/features/query/query-error-text";
+import { describeQueryErrorText } from "@/features/query/query-error-text";
 import { matchGrantForQueryFlow, requestMatchesQueryFlow } from "@/features/query/query-sql-utils";
 import { ErrorState } from "@/shared/components/status/status-components";
 import { LoadingState } from "@/shared/components/status/loading-state";
 import { EmptyState } from "@/shared/components/status/empty-state";
 import { PageHeader, PageLayout } from "@/shared/components/page-layout";
 import { PendingButton } from "@/shared/components/pending-button";
+import { FieldError, RequiredLabel } from "@/shared/components/form-field";
 import { Alert, AlertDescription, AlertTitle } from "@/shared/components/ui/alert";
 import { Badge } from "@/shared/components/ui/badge";
 import { Button } from "@/shared/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/shared/components/ui/card";
 import { Checkbox } from "@/shared/components/ui/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/shared/components/ui/dialog";
-import { DatePicker } from "@/shared/components/ui/date-picker";
 import { Label } from "@/shared/components/ui/label";
-import { Textarea } from "@/shared/components/ui/textarea";
+import { QueryUntilReasonFields } from "@/features/query/query-workspace-dialogs";
 import {
   useCreateAccessRequest,
   useCreateSession,
@@ -44,11 +45,12 @@ import {
 /**
  * Query Entry (route /query; migration contract §2, UI spec §7.5).
  *
- * Flow cards are the primary entry. Whether entering needs a grant is
- * SERVER-driven: the grant-less attempt succeeds when query approval is
- * disabled (Q002 direct path) and answers QUERY_GRANT_REQUIRED otherwise,
- * which the page converts into the Request Access guidance — the frontend never
- * reads the admin-only query settings namespace to guess the mode.
+ * Flow cards are the primary entry. Whether entering requires approval comes
+ * from `CurrentUser.query_approval_enabled` (defaulting to true when absent for
+ * fail-closed compatibility), plus server-driven self-healing if the toggle
+ * flips mid-session (4001 QUERY_GRANT_REQUIRED on session creation or 1010
+ * INVALID_STATE_TRANSITION on access-request submission invalidates the cached
+ * current-user session query).
  *
  * Flow matching: QueryAccessRequest exposes the frozen flow_id it was
  * submitted against, so active grants and pending requests bind strictly to
@@ -85,8 +87,10 @@ function matchPendingRequestForFlow(flow: Flow, requests: QueryAccessRequest[]):
 export default function QueryEntryPage() {
   const { t } = useTranslation();
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const session = useSession();
   const authenticated = session.status === "authenticated";
+  const approvalEnabled = session.user?.query_approval_enabled ?? true;
   const flowsQuery = useMyQueryFlows(authenticated);
   const requestsQuery = useMyAccessRequests(authenticated, { scope: "requester" });
   const grantsQuery = useMyGrants(authenticated);
@@ -102,8 +106,9 @@ export default function QueryEntryPage() {
   const [withdrawTarget, setWithdrawTarget] = useState<WithdrawQueryAccessTarget | null>(null);
   const [entryError, setEntryError] = useState<string | null>(null);
   const [needsAccessHint, setNeedsAccessHint] = useState<string | null>(null);
-  // §18.49 (owner ruling): the apply affordance is server-driven — it only
-  // appears for flows the server answered QUERY_GRANT_REQUIRED for. With
+  // §18.49 (owner ruling): the apply affordance only renders when approval is
+  // enabled and the flow lacks an active grant (or when the server explicitly
+  // answers QUERY_GRANT_REQUIRED if approval was re-enabled mid-session). With
   // query approval disabled (Q002 direct path) it never shows.
   const [needsAccessFlows, setNeedsAccessFlows] = useState<Set<string>>(new Set());
   const [enteringFlowId, setEnteringFlowId] = useState<string | null>(null);
@@ -180,6 +185,7 @@ export default function QueryEntryPage() {
       if (isBusinessErrorCode(error, "QUERY_GRANT_REQUIRED")) {
         setNeedsAccessHint(flow.name);
         setNeedsAccessFlows((current) => new Set(current).add(flow.id));
+        void queryClient.invalidateQueries({ queryKey: SESSION_QUERY_KEY });
         return;
       }
       setEntryError(describeErrorText(describeError(error, "createQuerySession")));
@@ -204,13 +210,13 @@ export default function QueryEntryPage() {
           <AlertDescription>{entryError}</AlertDescription>
         </Alert>
       )}
-      {needsAccessHint !== null && (
+      {approvalEnabled && needsAccessHint !== null && (
         <Alert data-testid="query-needs-access-hint">
           <AlertTitle>{t("query.entry.needsAccessTitle")}</AlertTitle>
           <AlertDescription>{t("query.entry.needsAccessDescription", { name: needsAccessHint })}</AlertDescription>
         </Alert>
       )}
-      {requests.some((request) => request.state === "access_pending") && (
+      {approvalEnabled && requests.some((request) => request.state === "access_pending") && (
         <Alert data-testid="query-pending-hint">
           <AlertTitle>{t("query.entry.pendingTitle")}</AlertTitle>
           <AlertDescription>{t("query.entry.pendingDescription")}</AlertDescription>
@@ -251,12 +257,14 @@ export default function QueryEntryPage() {
               <CardContent className="flex flex-col gap-2">
                 {flows.map((flow) => {
                   const match = matches.get(flow.id) ?? null;
+                  const effectiveMatch = approvalEnabled ? match : null;
                   const pending = pendingByFlow.get(flow.id) ?? null;
                   const requiresAccess =
-                    needsAccessFlows.has(flow.id) ||
-                    (match === null &&
-                      flow.flow_type === "query_access" &&
-                      (flow.approval_steps?.length ?? 0) > 0);
+                    approvalEnabled &&
+                    (needsAccessFlows.has(flow.id) ||
+                      (match === null &&
+                        flow.flow_type === "query_access" &&
+                        (flow.approval_steps?.length ?? 0) > 0));
                   return (
                     <div
                       key={flow.id}
@@ -273,20 +281,20 @@ export default function QueryEntryPage() {
                             <Badge variant="secondary">{t("query.entry.exportable")}</Badge>
                           )}
                         </span>
-                        {match !== null && (
+                        {effectiveMatch !== null && (
                           <span className="flex items-center gap-1 text-xs" data-testid={`query-flow-expiry-${flow.id}`}>
                             <CalendarClock className="size-3" />
-                            {t("query.entry.grantExpires", { time: formatExpiry(match.grant.expires_at) })}
+                            {t("query.entry.grantExpires", { time: formatExpiry(effectiveMatch.grant.expires_at) })}
                           </span>
                         )}
                       </div>
                       <div className="flex shrink-0 flex-row gap-2">
-                        {/* owner ruling 2026-10-31 round 6: hide "Enter Query" when the user has no eligibility.
-                            Query flows with approval steps require approval — show Enter Query only when an active grant matches,
-                            otherwise show only Request Access; flows without approval steps remain direct-entry
-                            paths (Q002). §18.49 server-driven handling remains as a fallback (grant expiring mid-flight
-                            -> 4001 -> needsAccessFlows). */}
-                        {match === null && pending !== null ? (
+                        {/* owner ruling 2026-10-31 round 6 + Yearning issue 1276: hide "Enter Query" when approval is enabled and
+                            the user has no grant eligibility. When query.approval_enabled is false, query_access flows still
+                            carry 1..10 template approval_steps, so direct entry is offered without requiring a grant or
+                            blocking behind stale pending requests; §18.49 server-driven handling remains as fallback
+                            (approval re-enabled or grant expiring mid-flight -> 4001 -> needsAccessFlows). */}
+                        {approvalEnabled && match === null && pending !== null ? (
                           <>
                             <Button
                               size="sm"
@@ -314,15 +322,15 @@ export default function QueryEntryPage() {
                           </Button>
                         ) : (
                           <>
-                            {match !== null && (
+                            {effectiveMatch !== null && (
                               <Button
                                 size="sm"
                                 variant="destructive"
                                 onClick={() => {
                                   setTerminateTarget({
                                     flow,
-                                    grant: match.grant,
-                                    superseded: match.superseded,
+                                    grant: effectiveMatch.grant,
+                                    superseded: effectiveMatch.superseded,
                                   });
                                 }}
                                 data-testid={`query-flow-terminate-${flow.id}`}
@@ -335,7 +343,7 @@ export default function QueryEntryPage() {
                               size="sm"
                               pending={createSession.isPending && enteringFlowId === flow.id}
                               disabled={createSession.isPending && enteringFlowId !== flow.id}
-                              onClick={() => { void enter(flow, match); }}
+                              onClick={() => { void enter(flow, effectiveMatch); }}
                               data-testid={`query-flow-enter-${flow.id}`}
                             >
                               {t("query.entry.enter")}
@@ -444,15 +452,29 @@ function TerminateGrantDialog({
 
 function AccessRequestDialog({ flow, onClose }: { flow: Flow | null; onClose: () => void }) {
   const { t } = useTranslation();
+  const queryClient = useQueryClient();
   const createRequest = useCreateAccessRequest();
   const [reason, setReason] = useState("");
   const [until, setUntil] = useState("");
   const [untilTime, setUntilTime] = useState("23:59");
   const [selected, setSelected] = useState<string[]>([]);
   const [errorText, setErrorText] = useState<string | null>(null);
+  const [attemptedSubmit, setAttemptedSubmit] = useState(false);
 
   const capabilities = flow?.query_capabilities ?? [];
   const valid = reason.trim() !== "" && until !== "" && selected.length > 0;
+  const datasourceError =
+    attemptedSubmit && selected.length === 0
+      ? t("validation.selectRequired", { field: t("query.apply.datasources") })
+      : null;
+  const untilError =
+    attemptedSubmit && until === ""
+      ? t("validation.required", { field: t("query.apply.until") })
+      : null;
+  const reasonError =
+    attemptedSubmit && reason.trim() === ""
+      ? t("validation.required", { field: t("query.apply.reason") })
+      : null;
 
   const toggle = (datasourceId: string) => {
     setSelected((current) =>
@@ -468,11 +490,13 @@ function AccessRequestDialog({ flow, onClose }: { flow: Flow | null; onClose: ()
     setUntilTime("23:59");
     setSelected([]);
     setErrorText(null);
+    setAttemptedSubmit(false);
     onClose();
   };
 
   const submit = async () => {
-    if (flow === null) return;
+    setAttemptedSubmit(true);
+    if (flow === null || !valid) return;
     setErrorText(null);
     try {
       await createRequest.mutateAsync({
@@ -486,6 +510,9 @@ function AccessRequestDialog({ flow, onClose }: { flow: Flow | null; onClose: ()
       toast.success(t("query.apply.submitted"));
       close();
     } catch (error) {
+      if (isBusinessErrorCode(error, "INVALID_STATE_TRANSITION")) {
+        void queryClient.invalidateQueries({ queryKey: SESSION_QUERY_KEY });
+      }
       const msg = describeQueryErrorText(describeError(error, "createQueryAccessRequest"));
       setErrorText(msg);
       toast.error(msg);
@@ -501,7 +528,7 @@ function AccessRequestDialog({ flow, onClose }: { flow: Flow | null; onClose: ()
         </DialogHeader>
         <div className="flex flex-col gap-4">
           <div className="flex flex-col gap-2">
-            <Label>{t("query.apply.datasources")}</Label>
+            <RequiredLabel required>{t("query.apply.datasources")}</RequiredLabel>
             <p className="text-muted-foreground text-xs">{t("query.apply.datasourcesHint")}</p>
             <div className="flex flex-col gap-2">
               {capabilities.map((capability) => (
@@ -525,33 +552,19 @@ function AccessRequestDialog({ flow, onClose }: { flow: Flow | null; onClose: ()
                 </div>
               ))}
             </div>
+            <FieldError message={datasourceError} testId="query-apply-datasources-error" />
           </div>
-          <div className="flex flex-col gap-2">
-            <Label htmlFor="query-apply-until">{t("query.apply.until")}</Label>
-            <DatePicker
-              value={until}
-              onChange={(next) => { setUntil(next); }}
-              time={untilTime}
-              onTimeChange={(next) => { setUntilTime(next); }}
-              timeLabel={t("query.apply.untilTime")}
-              timeId="query-apply-until-time"
-              timeTestId="query-apply-until-time"
-              testId="query-apply-until"
-              ariaLabel={t("query.apply.until")}
-              disableBefore={todayLocal()}
-              className="w-full"
-            />
-          </div>
-          <div className="flex flex-col gap-2">
-            <Label htmlFor="query-apply-reason">{t("query.apply.reason")}</Label>
-            <Textarea
-              id="query-apply-reason"
-              value={reason}
-              onChange={(event) => { setReason(event.target.value); }}
-              maxLength={4096}
-              data-testid="query-apply-reason"
-            />
-          </div>
+          <QueryUntilReasonFields
+            idPrefix="query-apply"
+            until={until}
+            onUntilChange={setUntil}
+            untilTime={untilTime}
+            onUntilTimeChange={setUntilTime}
+            untilError={untilError}
+            reason={reason}
+            onReasonChange={setReason}
+            reasonError={reasonError}
+          />
           {errorText !== null && (
             <Alert variant="destructive" data-testid="query-apply-error">
               <AlertTitle>{t("query.apply.failed")}</AlertTitle>
@@ -566,7 +579,6 @@ function AccessRequestDialog({ flow, onClose }: { flow: Flow | null; onClose: ()
           <PendingButton
             onClick={() => { void submit(); }}
             pending={createRequest.isPending}
-            disabled={!valid}
             data-testid="query-apply-submit"
           >
             {t("query.apply.submit")}

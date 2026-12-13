@@ -3,6 +3,7 @@ package database
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -79,5 +80,29 @@ func TestClassifyContext(t *testing.T) {
 	}
 	if got := ClassifyError("", nil); got.Class != ClassSuccess {
 		t.Fatalf("nil class: %s", got.Class)
+	}
+}
+
+func TestSanitizedErrorCode(t *testing.T) {
+	mysqlErr := &mysql.MySQLError{Number: 1054, Message: "Unknown column 'secret_col' in 'field list'"}
+	pgErr := &pgconn.PgError{Code: "42703", Message: "column secret_col does not exist"}
+	cases := []struct {
+		name string
+		err  error
+		want string
+	}{
+		{name: "nil", err: nil, want: ""},
+		{name: "generic", err: errors.New("raw driver error"), want: ""},
+		{name: "mysql", err: mysqlErr, want: "1054"},
+		{name: "wrapped_mysql", err: fmt.Errorf("wrap: %w", mysqlErr), want: "1054"},
+		{name: "postgres", err: pgErr, want: "42703"},
+		{name: "wrapped_postgres", err: fmt.Errorf("wrap: %w", pgErr), want: "42703"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := SanitizedErrorCode(tc.err); got != tc.want {
+				t.Fatalf("SanitizedErrorCode = %q, want %q", got, tc.want)
+			}
+		})
 	}
 }

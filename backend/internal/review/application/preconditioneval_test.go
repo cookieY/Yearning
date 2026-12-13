@@ -5,6 +5,8 @@ import (
 	"testing"
 
 	"github.com/cookieY/YearningX/backend/internal/review/fingerprint"
+	"github.com/cookieY/YearningX/backend/internal/review/privacy"
+	"github.com/cookieY/YearningX/backend/internal/review/provider"
 )
 
 var (
@@ -962,4 +964,166 @@ func TestPreconditionEvaluatorDefinitionsIncompleteOnlyPoisonsDependents(t *test
 	if result.Statements[1].Reason != ValidityReasonIncompleteDefinitions {
 		t.Fatalf("dependent reason = %q", result.Statements[1].Reason)
 	}
+}
+
+func TestPreconditionEvaluatorConstraintPresentAbsentAndSkippedUnmodeledSyntax(t *testing.T) {
+	conObj := fingerprint.ValidityObject{
+		Kind: fingerprint.ValidityObjectConstraint, SchemaToken: "schema_1",
+		ParentToken: preconditionTable.Token, Token: "constraint_1",
+	}
+
+	t.Run("constraint present passes drop constraint and invalidates absent", func(t *testing.T) {
+		dropCon := statementValidityAt(1, fingerprint.ValidityOperationAlter, []fingerprint.ValidityRequirement{
+			requirePresent(preconditionTable),
+			requirePresent(conObj),
+		}, []fingerprint.ValidityEffect{dropEffect(conObj)})
+
+		resPresent := evaluateValidity(t, ValidityProgram{Complete: true, Statements: []StatementValidityAtOrdinal{dropCon}}, ValidityFactIndex{
+			preconditionTable: {State: ValidityFactPresent, Complete: true},
+			conObj:            {State: ValidityFactPresent, Complete: true},
+		})
+		if resPresent.Status != ValidityValid {
+			t.Fatalf("present constraint drop = %+v, want valid", resPresent)
+		}
+
+		resAbsent := evaluateValidity(t, ValidityProgram{Complete: true, Statements: []StatementValidityAtOrdinal{dropCon}}, ValidityFactIndex{
+			preconditionTable: {State: ValidityFactPresent, Complete: true},
+			conObj:            {State: ValidityFactAbsent, Complete: true, EvidenceIDs: []string{"ev-1"}},
+		})
+		if resAbsent.Status != ValidityInvalid || len(resAbsent.Violations) != 1 || resAbsent.Violations[0].Object != conObj {
+			t.Fatalf("absent constraint drop = %+v, want invalid", resAbsent)
+		}
+
+		dropConIfExists := statementValidityAt(1, fingerprint.ValidityOperationAlter, []fingerprint.ValidityRequirement{
+			requirePresent(preconditionTable),
+			{Object: conObj, State: fingerprint.ValidityRequirementPresent, Condition: fingerprint.ValidityConditionIfExists},
+		}, []fingerprint.ValidityEffect{{Action: fingerprint.ValidityEffectDrop, Object: conObj, Condition: fingerprint.ValidityConditionIfExists}})
+		resIfExists := evaluateValidity(t, ValidityProgram{Complete: true, Statements: []StatementValidityAtOrdinal{dropConIfExists}}, ValidityFactIndex{
+			preconditionTable: {State: ValidityFactPresent, Complete: true},
+			conObj:            {State: ValidityFactAbsent, Complete: true},
+		})
+		if resIfExists.Status != ValidityValid {
+			t.Fatalf("drop constraint if exists on absent constraint = %+v, want valid", resIfExists)
+		}
+	})
+
+	t.Run("validityFactIndex extracts constraints from schema_metadata", func(t *testing.T) {
+		facts := validityFactIndex(ValidityProgram{
+			Complete: true,
+			Statements: []StatementValidityAtOrdinal{statementValidityAt(1, fingerprint.ValidityOperationAlter, []fingerprint.ValidityRequirement{
+				requirePresent(conObj),
+			}, nil)},
+		}, []provider.NormalizedEvidenceRef{{
+			EvidenceID: "ev-schema-1",
+			FactKind:   "schema_metadata",
+			Fact: map[string]any{
+				"schema": "schema_1", "table": preconditionTable.Token, "existence": "present",
+				"fact_schema_version": 2, "metadata_complete": true,
+				"columns":     []any{map[string]any{"column_name": "column_1"}},
+				"constraints": []any{map[string]any{"constraint_name": "constraint_1", "constraint_type": "CHECK"}},
+			},
+		}})
+		if got := facts[conObj]; got.State != ValidityFactPresent || !got.Complete {
+			t.Fatalf("constraint fact from schema_metadata = %+v, want present/complete", got)
+		}
+	})
+
+	t.Run("unmodeled valid syntax skips instead of unknown while absent table stays invalid", func(t *testing.T) {
+		viewStmt := StatementValidityAtOrdinal{
+			Ordinal: 1,
+			Facts: fingerprint.StatementValidity{
+				Complete:     false,
+				Operation:    fingerprint.ValidityOperationCreate,
+				Unsupported:  "unsupported_view",
+				Requirements: []fingerprint.ValidityRequirement{requirePresent(preconditionTable)},
+			},
+		}
+		resSkip := evaluateValidity(t, ValidityProgram{Complete: true, Statements: []StatementValidityAtOrdinal{viewStmt}}, ValidityFactIndex{
+			preconditionTable: {State: ValidityFactPresent, Complete: true},
+		})
+		if resSkip.Status != ValiditySkipped || resSkip.Statements[0].Reason != ValidityReasonUnmodeledSyntax {
+			t.Fatalf("unmodeled view with present table = %+v, want skipped/unmodeled_syntax", resSkip)
+		}
+		resInvalid := evaluateValidity(t, ValidityProgram{Complete: true, Statements: []StatementValidityAtOrdinal{viewStmt}}, ValidityFactIndex{
+			preconditionTable: {State: ValidityFactAbsent, Complete: true},
+		})
+		if resInvalid.Status != ValidityInvalid || len(resInvalid.Violations) != 1 {
+			t.Fatalf("unmodeled view with absent table = %+v, want invalid", resInvalid)
+		}
+	})
+
+	t.Run("unmodeled CREATE VIEW and CTAS bind and apply table creation effects for subsequent statements", func(t *testing.T) {
+		mapper := privacy.NewRunMapper()
+		demoTok, _ := mapper.Token(privacy.KindSchema, "demo")
+		accTok, _ := mapper.Token(privacy.KindTable, "accounts")
+		copyTok, _ := mapper.Token(privacy.KindTable, "t_copy")
+		viewTok, _ := mapper.Token(privacy.KindTable, "v_acc")
+		binding := bindingOf("demo")
+		rawProgram := ValidityProgram{
+			Complete: true,
+			Statements: []StatementValidityAtOrdinal{
+				{
+					Ordinal: 1,
+					Facts: fingerprint.StatementValidity{
+						Complete:    false,
+						Operation:   fingerprint.ValidityOperationCreate,
+						Unsupported: "create_table_as_select",
+						Requirements: []fingerprint.ValidityRequirement{
+							{Object: fingerprint.ValidityObject{Kind: fingerprint.ValidityObjectTable, SchemaToken: demoTok, Token: copyTok}, State: fingerprint.ValidityRequirementAbsent, Condition: fingerprint.ValidityConditionNone},
+							{Object: fingerprint.ValidityObject{Kind: fingerprint.ValidityObjectTable, SchemaToken: demoTok, Token: accTok}, State: fingerprint.ValidityRequirementPresent, Condition: fingerprint.ValidityConditionNone},
+						},
+						Effects: []fingerprint.ValidityEffect{
+							{Action: fingerprint.ValidityEffectCreate, Object: fingerprint.ValidityObject{Kind: fingerprint.ValidityObjectTable, SchemaToken: demoTok, Token: copyTok}, Condition: fingerprint.ValidityConditionNone},
+						},
+					},
+				},
+				{
+					Ordinal: 2,
+					Facts: fingerprint.StatementValidity{
+						Complete:     false,
+						Operation:    fingerprint.ValidityOperationCreate,
+						Unsupported:  "unsupported_view",
+						Requirements: []fingerprint.ValidityRequirement{{Object: fingerprint.ValidityObject{Kind: fingerprint.ValidityObjectTable, SchemaToken: demoTok, Token: accTok}, State: fingerprint.ValidityRequirementPresent, Condition: fingerprint.ValidityConditionNone}},
+						Effects:      []fingerprint.ValidityEffect{{Action: fingerprint.ValidityEffectCreate, Object: fingerprint.ValidityObject{Kind: fingerprint.ValidityObjectTable, SchemaToken: demoTok, Token: viewTok}, Condition: fingerprint.ValidityConditionNone}},
+					},
+				},
+				statementValidityAt(3, fingerprint.ValidityOperationSelect, []fingerprint.ValidityRequirement{
+					requirePresent(fingerprint.ValidityObject{Kind: fingerprint.ValidityObjectTable, SchemaToken: demoTok, Token: copyTok}),
+					requirePresent(fingerprint.ValidityObject{Kind: fingerprint.ValidityObjectTable, SchemaToken: demoTok, Token: viewTok}),
+				}, nil),
+			},
+		}
+		boundProgram, ok := bindValidityProgram(rawProgram, binding, mapper)
+		if !ok || !boundProgram.Complete {
+			t.Fatalf("bindValidityProgram failed: complete=%v ok=%v", boundProgram.Complete, ok)
+		}
+		copyBound := boundProgram.Statements[0].Facts.Effects[0].Object
+		viewBound := boundProgram.Statements[1].Facts.Effects[0].Object
+		accBound := boundProgram.Statements[0].Facts.Requirements[1].Object
+		if copyBound.SchemaToken != demoTok || viewBound.SchemaToken != demoTok {
+			t.Fatalf("expected bound Effect schema tokens: copy=%+v view=%+v", copyBound, viewBound)
+		}
+		res := evaluateValidity(t, boundProgram, ValidityFactIndex{
+			accBound:  {State: ValidityFactPresent, Complete: true},
+			copyBound: {State: ValidityFactAbsent, Complete: true},
+			viewBound: {State: ValidityFactAbsent, Complete: true},
+		})
+		if res.Status != ValiditySkipped || len(res.Violations) != 0 {
+			t.Fatalf("CTAS + CREATE VIEW followed by SELECT = %+v, want ValiditySkipped without false violation", res)
+		}
+		if res.Statements[2].Status != ValidityValid {
+			t.Fatalf("subsequent SELECT status = %+v, want ValidityValid", res.Statements[2])
+		}
+	})
+
+	t.Run("pg standalone drop index skips unknown table-less index", func(t *testing.T) {
+		standaloneIdx := fingerprint.ValidityObject{Kind: fingerprint.ValidityObjectIndex, SchemaToken: "schema_1", Token: "index_1"}
+		stmt := statementValidityAt(1, fingerprint.ValidityOperationDrop, []fingerprint.ValidityRequirement{
+			requirePresent(standaloneIdx),
+		}, []fingerprint.ValidityEffect{dropEffect(standaloneIdx)})
+		res := evaluateValidity(t, ValidityProgram{Complete: true, Statements: []StatementValidityAtOrdinal{stmt}}, ValidityFactIndex{})
+		if res.Status != ValiditySkipped || res.Statements[0].Reason != ValidityReasonUnmodeledSyntax {
+			t.Fatalf("pg standalone DROP INDEX = %+v, want skipped", res)
+		}
+	})
 }

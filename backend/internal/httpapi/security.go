@@ -29,6 +29,10 @@ import (
 // Mount only on site-initiated anonymous write entry points (login/register/ldap login/oidc start).
 func RequireSameOrigin() gin.HandlerFunc {
 	return func(c *gin.Context) {
+		if isCSRFDisabled(c) {
+			c.Next()
+			return
+		}
 		if !sameOriginRequest(c.Request) {
 			WriteProblem(c, http.StatusForbidden, "cross-site request rejected")
 			c.Abort()

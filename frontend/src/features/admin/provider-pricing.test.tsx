@@ -88,9 +88,11 @@ describe("ProviderPricingPanel", () => {
     expect(screen.queryByTestId("provider-rate-table")).not.toBeInTheDocument();
 
     await openRateForm();
-    // Guard: empty effective_from surfaces the near-field error, no request.
+    // Guard: empty effective_from and prices surface inline field errors, no request.
     await userEvent.click(screen.getByTestId("rate-submit"));
-    expect(await screen.findByTestId("rate-form-error")).toBeVisible();
+    expect(await screen.findByTestId("rate-from-error")).toBeVisible();
+    expect(screen.getByTestId("rate-from")).toHaveAttribute("aria-invalid", "true");
+    expect(screen.getByTestId("rate-input-price-0")).toHaveAttribute("aria-invalid", "true");
     expect(created).toHaveLength(0);
 
     // Fill the form; empty cached prices must be omitted from the body.

@@ -19,6 +19,26 @@ import (
 // csrfHeader is the CSRF token header required on state-changing requests.
 const csrfHeader = "X-CSRF-Token"
 
+const csrfBypassContextKey = "yearning.dev.disable_csrf"
+
+// DevDisableCSRFMiddleware disables double-submit CSRF and login same-origin validation when disabled is true.
+// Must remain false in production; authentication and operation authorization stay enforced.
+func DevDisableCSRFMiddleware(disabled bool) gin.HandlerFunc {
+	if !disabled {
+		return func(c *gin.Context) {
+			c.Next()
+		}
+	}
+	return func(c *gin.Context) {
+		c.Set(csrfBypassContextKey, true)
+		c.Next()
+	}
+}
+
+func isCSRFDisabled(c *gin.Context) bool {
+	return c != nil && c.GetBool(csrfBypassContextKey)
+}
+
 // RequireOperation returns a guard middleware bound to the given operation.
 // Also enforces double-submit CSRF validation on state-changing methods (ADR-0004).
 func RequireOperation(op string, sessions *identity.SessionStore) gin.HandlerFunc {
@@ -69,6 +89,9 @@ func RequireBusinessOperation(op string, sessions *identity.SessionStore) gin.Ha
 }
 
 func verifyMutationCSRF(c *gin.Context, sessions *identity.SessionStore) bool {
+	if isCSRFDisabled(c) {
+		return true
+	}
 	if sessions == nil {
 		WriteProblem(c, http.StatusForbidden, "csrf validation unavailable")
 		c.Abort()

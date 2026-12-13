@@ -718,6 +718,215 @@ describe("query entry mode branches (server-driven)", () => {
     expect(await screen.findByTestId(/query-flow-pending-/)).toBeDisabled();
     expect(postCount).toBe(2);
   });
+
+  it("declares 1010 INVALID_STATE_TRANSITION in query_access_create and query_grant_renew profiles", () => {
+    expect(OPERATION_ERROR_PROFILES.profiles.query_access_create?.err_codes).toContain(1010);
+    expect(OPERATION_ERROR_PROFILES.profiles.query_grant_renew?.err_codes).toContain(1010);
+  });
+
+  it("shows enter button directly and reuses direct session when query_approval_enabled is false (issue #1276)", async () => {
+    seedQueryScenario("query-flow-direct");
+    stubSession({ admin: false, queryApprovalEnabled: false });
+
+    const creates: Array<{ grant_id?: string | null; flow_id?: string }> = [];
+    server.events.on("request:start", ({ request }) => {
+      if (request.method === "POST" && new URL(request.url).pathname.endsWith("/query-sessions")) {
+        void request
+          .clone()
+          .json()
+          .then((body: { grant_id?: string | null; flow_id?: string }) => {
+            creates.push(body);
+          });
+      }
+    });
+
+    renderAt("/query");
+    const enterBtn = await screen.findByTestId(`query-flow-enter-${QUERY_FIXTURE_FLOW_ID}`);
+    expect(enterBtn).toBeVisible();
+    expect(screen.queryByTestId(`query-flow-apply-${QUERY_FIXTURE_FLOW_ID}`)).toBeNull();
+    expect(screen.queryByTestId(`query-flow-pending-${QUERY_FIXTURE_FLOW_ID}`)).toBeNull();
+
+    await userEvent.click(enterBtn);
+    await screen.findByTestId("query-workspace");
+    expect(creates).toHaveLength(1);
+    expect(creates[0]?.flow_id).toBe(QUERY_FIXTURE_FLOW_ID);
+    expect(creates[0]?.grant_id).toBeNull();
+
+    // Navigating back to /query and clicking enter reuses the active direct session without creating another.
+    cleanup();
+    renderAt("/query");
+    await userEvent.click(await screen.findByTestId(`query-flow-enter-${QUERY_FIXTURE_FLOW_ID}`));
+    await screen.findByTestId("query-workspace");
+    expect(creates).toHaveLength(1);
+    server.events.removeAllListeners();
+  });
+
+  it("does not block direct entry behind a stale access_pending request when query_approval_enabled is false", async () => {
+    seedQueryScenario("query-flow-direct");
+    server.use(
+      http.get(apiRoute("/query-access-requests"), () =>
+        HttpResponse.json({
+          err_code: 0,
+          message: "ok",
+          request_id: "req-stale-pending",
+          data: {
+            items: [
+              {
+                id: "6f0f2b3c-5555-4555-8555-000000000288",
+                flow_id: QUERY_FIXTURE_FLOW_ID,
+                requester_user_id: SESSION_USER_ID,
+                state: "access_pending",
+                datasource_ids: [QUERY_FIXTURE_DS_MYSQL_ID],
+                datasource_names: ["analytics-mysql"],
+                grant_id: null,
+                version: 1,
+                created_at: "2026-11-26T10:00:00Z",
+                can_decide: false,
+              },
+            ],
+            page: { limit: 20, has_more: false, next_cursor: null },
+          },
+        }),
+      ),
+    );
+    stubSession({ admin: false, queryApprovalEnabled: false });
+
+    renderAt("/query");
+    expect(await screen.findByTestId(`query-flow-enter-${QUERY_FIXTURE_FLOW_ID}`)).toBeVisible();
+    expect(screen.queryByTestId(`query-flow-pending-${QUERY_FIXTURE_FLOW_ID}`)).toBeNull();
+    expect(screen.queryByTestId(`query-flow-withdraw-${QUERY_FIXTURE_FLOW_ID}`)).toBeNull();
+    expect(screen.queryByTestId("query-pending-hint")).toBeNull();
+  });
+
+  it("maps 1010 query_approval_disabled on stale-tab request submit and refreshes /users/me to show enter button", async () => {
+    seedQueryScenario("query-flow-direct");
+    let meCalls = 0;
+    const { buildSessionEnvelope } = await import("@/test/session");
+    server.use(
+      http.get(apiRoute("/users/me"), () => {
+        meCalls += 1;
+        return HttpResponse.json(
+          buildSessionEnvelope({
+            admin: false,
+            queryApprovalEnabled: meCalls === 1,
+          }),
+        );
+      }),
+    );
+
+    renderAt("/query");
+    await userEvent.click(await screen.findByTestId(`query-flow-apply-${QUERY_FIXTURE_FLOW_ID}`));
+    const dialog = await screen.findByTestId("query-access-request-dialog");
+
+    await userEvent.click(within(dialog).getByTestId(`query-apply-ds-${QUERY_FIXTURE_DS_MYSQL_ID}`));
+    await userEvent.click(within(dialog).getByTestId("query-apply-until"));
+    const calendar = document.querySelector('[data-slot="calendar"]');
+    if (calendar === null) throw new Error("expected calendar popover to mount");
+    const enabledDays = Array.from(calendar.querySelectorAll<HTMLButtonElement>("button:not([disabled])")).filter(
+      (btn) => /^\d+$/.test(btn.textContent.trim()),
+    );
+    const futureDay = enabledDays[enabledDays.length - 1];
+    if (futureDay === undefined) throw new Error("expected enabled day button in calendar");
+    await userEvent.click(futureDay);
+    await userEvent.type(within(dialog).getByTestId("query-apply-reason"), "stale tab submit");
+
+    await userEvent.click(within(dialog).getByTestId("query-apply-submit"));
+    const alert = await within(dialog).findByTestId("query-apply-error");
+    expect(alert).toHaveTextContent("\u5f53\u524d\u5df2\u5173\u95ed\u67e5\u8be2\u5ba1\u6279\uff0c\u65e0\u9700\u63d0\u4ea4\u7533\u8bf7\uff0c\u53ef\u76f4\u63a5\u8fdb\u5165\u67e5\u8be2\u3002");
+    expect(alert.textContent).not.toContain("\u8d85\u51fa\u63a5\u53e3\u58f0\u660e");
+
+    // Closing the dialog reveals the refreshed direct-entry button.
+    await userEvent.click(within(dialog).getByRole("button", { name: "\u53d6\u6d88" }));
+    await waitFor(() => {
+      expect(screen.queryByTestId("query-access-request-dialog")).toBeNull();
+    });
+    expect(await screen.findByTestId(`query-flow-enter-${QUERY_FIXTURE_FLOW_ID}`)).toBeVisible();
+    expect(screen.queryByTestId(`query-flow-apply-${QUERY_FIXTURE_FLOW_ID}`)).toBeNull();
+  });
+
+  it("clears stale needsAccessFlows/needsAccessHint after false -> true -> false approval toggle on a mounted /query tab", async () => {
+    // Phase 1: stale tab thinks approval is disabled (false), while server has approval enabled (true).
+    seedQueryScenario("query-flow");
+    let meApprovalEnabled = false;
+    const { buildSessionEnvelope } = await import("@/test/session");
+    server.use(
+      http.get(apiRoute("/users/me"), () =>
+        HttpResponse.json(
+          buildSessionEnvelope({
+            admin: false,
+            queryApprovalEnabled: meApprovalEnabled,
+          }),
+        ),
+      ),
+    );
+
+    renderAt("/query");
+    const enterBtn = await screen.findByTestId(`query-flow-enter-${QUERY_FIXTURE_FLOW_ID}`);
+    // Admin flips approval ON server-side before the stale tab clicks Enter.
+    meApprovalEnabled = true;
+    await userEvent.click(enterBtn);
+    // Server answers 4001 -> flow enters needsAccessFlows + needsAccessHint shows, and /users/me refreshes to true.
+    expect(await screen.findByTestId("query-needs-access-hint")).toBeVisible();
+    expect(await screen.findByTestId(`query-flow-apply-${QUERY_FIXTURE_FLOW_ID}`)).toBeVisible();
+
+    // Phase 2: admin disables approval again, user submits AccessRequestDialog on the same mounted tab.
+    seedQueryScenario("query-flow-direct");
+    meApprovalEnabled = false;
+
+    await userEvent.click(screen.getByTestId(`query-flow-apply-${QUERY_FIXTURE_FLOW_ID}`));
+    const dialog = await screen.findByTestId("query-access-request-dialog");
+    await userEvent.click(within(dialog).getByTestId(`query-apply-ds-${QUERY_FIXTURE_DS_MYSQL_ID}`));
+    await userEvent.click(within(dialog).getByTestId("query-apply-until"));
+    const calendar = document.querySelector('[data-slot="calendar"]');
+    if (calendar === null) throw new Error("expected calendar popover to mount");
+    const enabledDays = Array.from(calendar.querySelectorAll<HTMLButtonElement>("button:not([disabled])")).filter(
+      (btn) => /^\d+$/.test(btn.textContent.trim()),
+    );
+    const futureDay = enabledDays[enabledDays.length - 1];
+    if (futureDay === undefined) throw new Error("expected enabled day button in calendar");
+    await userEvent.click(futureDay);
+    await userEvent.type(within(dialog).getByTestId("query-apply-reason"), "toggle back off");
+    await userEvent.click(within(dialog).getByTestId("query-apply-submit"));
+
+    await within(dialog).findByTestId("query-apply-error");
+    await userEvent.click(within(dialog).getByRole("button", { name: "\u53d6\u6d88" }));
+    await waitFor(() => {
+      expect(screen.queryByTestId("query-access-request-dialog")).toBeNull();
+    });
+    // Even though flow.id was once added to needsAccessFlows, approvalEnabled=false restores Enter Query and hides hint.
+    expect(await screen.findByTestId(`query-flow-enter-${QUERY_FIXTURE_FLOW_ID}`)).toBeVisible();
+    expect(screen.queryByTestId(`query-flow-apply-${QUERY_FIXTURE_FLOW_ID}`)).toBeNull();
+    expect(screen.queryByTestId("query-needs-access-hint")).toBeNull();
+  });
+
+  it("renders localized approvalDisabledDecision message in /approvals/query-access instead of raw detail", async () => {
+    seedQueryScenario("query-approval");
+    setMockIdentity("reviewer-a");
+    stubSession({
+      id: REVIEWER_USER_ID,
+      username: "reviewer-a",
+      admin: false,
+      requestId: SESSION_USER_ID,
+    });
+    renderAt("/approvals/query-access");
+    const row = await screen.findByTestId("query-access-pending-6f0f2b3c-5555-4555-8555-000000000201");
+
+    // Admin disables query approval before the reviewer submits their decision.
+    const { applySettingsToBridge, resetSettingsBridge } = await import("@/shared/mock/settings-bridge");
+    applySettingsToBridge("query", { approval_enabled: false });
+    try {
+      await openRowActionsAt(within(row).getByTestId("query-access-actions-6f0f2b3c-5555-4555-8555-000000000201"));
+      await userEvent.click(screen.getByTestId("query-access-approve-6f0f2b3c-5555-4555-8555-000000000201"));
+      await userEvent.click(screen.getByTestId("query-access-decision-confirm"));
+
+      const errAlert = await screen.findByTestId("query-access-decision-error");
+      expect(errAlert).toHaveTextContent("\u5f53\u524d\u5df2\u5173\u95ed\u67e5\u8be2\u5ba1\u6279\uff0c\u65e0\u6cd5\u7ee7\u7eed\u5ba1\u6279\u6216\u9a73\u56de\u67e5\u8be2\u8bbf\u95ee\u7533\u8bf7\u3002");
+      expect(errAlert.textContent).not.toContain("query_approval_disabled");
+    } finally {
+      resetSettingsBridge();
+      setMockIdentity("henry");
+    }
+  });
 });
 
 describe("review R1 fixes", () => {

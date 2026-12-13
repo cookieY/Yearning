@@ -786,24 +786,37 @@ describe("connection test flow", () => {
 // ---- dialog submit paths, edit prefill, eval fail, list states ----
 
 describe("review-input dialog coverage", () => {
-  it("surfaces the validation error inside the dialog and closes on success", async () => {
-    renderPage(<AdminReviewKnowledgePage />);
-    await userEvent.click(await screen.findByTestId("review-input-create"));
-    // Empty name → 1001 → the dialog stays open with the localized error.
-    await userEvent.click(screen.getByTestId("review-input-submit"));
-    const error = await screen.findByTestId("review-input-error");
-    expect(error).toBeInTheDocument();
-    // Then a valid datasource-scoped create closes the dialog and adds the row.
-    await userEvent.click(screen.getByTestId("knowledge-datasource"));
-    const dsOptions = await screen.findAllByRole("option");
-    const firstDs = dsOptions[0];
-    if (firstDs === undefined) throw new Error("expected datasource option");
-    await userEvent.click(firstDs);
-    await userEvent.type(screen.getByTestId("knowledge-database"), "app_db");
-    await userEvent.type(screen.getByTestId("review-input-name"), "ds-manual-entry");
-    await userEvent.type(screen.getByTestId("review-input-knowledge-text"), "Keep default charset.");
-    await userEvent.click(screen.getByTestId("review-input-submit"));
-    await waitFor(() => expect(screen.getByText("ds-manual-entry")).toBeInTheDocument());
+  it("blocks empty required knowledge fields inline without sending a request and closes on valid create", async () => {
+    const writes: number[] = [];
+    server.events.on("request:start", ({ request }) => {
+      if (request.method === "POST" && new URL(request.url).pathname.endsWith("/admin/knowledge-entries")) {
+        writes.push(1);
+      }
+    });
+    try {
+      renderPage(<AdminReviewKnowledgePage />);
+      await userEvent.click(await screen.findByTestId("review-input-create"));
+      await userEvent.click(screen.getByTestId("review-input-submit"));
+      expect(await screen.findByTestId("review-input-name-error")).toBeInTheDocument();
+      expect(screen.getByTestId("knowledge-datasource-error")).toBeInTheDocument();
+      expect(screen.getByTestId("knowledge-database-error")).toBeInTheDocument();
+      expect(screen.getByTestId("review-input-knowledge-text-error")).toBeInTheDocument();
+      expect(writes).toHaveLength(0);
+      // Then a valid datasource-scoped create closes the dialog and adds the row.
+      await userEvent.click(screen.getByTestId("knowledge-datasource"));
+      const dsOptions = await screen.findAllByRole("option");
+      const firstDs = dsOptions[0];
+      if (firstDs === undefined) throw new Error("expected datasource option");
+      await userEvent.click(firstDs);
+      await userEvent.type(screen.getByTestId("knowledge-database"), "app_db");
+      await userEvent.type(screen.getByTestId("review-input-name"), "ds-manual-entry");
+      await userEvent.type(screen.getByTestId("review-input-knowledge-text"), "Keep default charset.");
+      await userEvent.click(screen.getByTestId("review-input-submit"));
+      await waitFor(() => expect(screen.getByText("ds-manual-entry")).toBeInTheDocument());
+      expect(writes).toHaveLength(1);
+    } finally {
+      server.events.removeAllListeners();
+    }
   });
 
   it("prefills the table-scoped edit form and submits the replace", async () => {
@@ -1068,14 +1081,18 @@ describe("gate: three credential form modes (keep selectable only on configured 
     expect(screen.queryByTestId("ds-version-constraint")).not.toBeInTheDocument();
     await userEvent.type(screen.getByTestId("ds-name"), "guard-check");
     await userEvent.type(screen.getByTestId("ds-host"), "10.0.0.95");
-    expect(screen.getByTestId("ds-submit")).toBeDisabled();
+    await userEvent.click(screen.getByTestId("ds-submit"));
+    expect(await screen.findByTestId("credential-username-error-readonly")).toBeInTheDocument();
+    expect(screen.getByTestId("credential-password-error-readonly")).toBeInTheDocument();
     expect(screen.getByTestId("ds-form-invalid-hint")).not.toHaveTextContent("\u7248\u672c\u7ea6\u675f");
     await userEvent.type(screen.getByTestId("credential-username-readonly"), "ro");
     await userEvent.type(screen.getByTestId("credential-password-readonly"), "pw-guard-1");
-    expect(screen.getByTestId("ds-submit")).toBeEnabled();
-    // Unchecking the last purpose violates credentials minItems 1.
+    expect(screen.queryByTestId("credential-username-error-readonly")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("ds-form-invalid-hint")).not.toBeInTheDocument();
+    // Unchecking the last purpose violates credentials minItems 1 and blocks submit inline.
     await userEvent.click(screen.getByTestId("credential-include-readonly"));
-    expect(screen.getByTestId("ds-submit")).toBeDisabled();
+    await userEvent.click(screen.getByTestId("ds-submit"));
+    expect(screen.getByTestId("ds-purposes-error")).toBeInTheDocument();
     expect(screen.getByTestId("ds-form-invalid-hint")).toBeInTheDocument();
   });
   it("drops purposes that are unchecked from the full-replacement payload", async () => {
@@ -1152,7 +1169,8 @@ describe("gate: TLS material is never echoed and tls_verified is visible", () =>
     // Enabled with no material at all.
     await userEvent.click(screen.getByTestId("ds-tls-enabled"));
     expect(await screen.findByTestId("ds-tls-empty-error")).toBeInTheDocument();
-    expect(screen.getByTestId("ds-submit")).toBeDisabled();
+    await userEvent.click(screen.getByTestId("ds-submit"));
+    expect(screen.getByTestId("ds-form-invalid-hint")).toBeInTheDocument();
     // Cert without key.
     await userEvent.type(
       screen.getByTestId("ds-tls-cert"),
@@ -1160,14 +1178,13 @@ describe("gate: TLS material is never echoed and tls_verified is visible", () =>
     );
     expect(screen.queryByTestId("ds-tls-empty-error")).not.toBeInTheDocument();
     expect(await screen.findByTestId("ds-tls-pair-error")).toBeInTheDocument();
-    expect(screen.getByTestId("ds-submit")).toBeDisabled();
-    // Completing the pair unlocks the submit.
+    // Completing the pair clears TLS errors.
     await userEvent.type(
       screen.getByTestId("ds-tls-key"),
       "-----BEGIN PRIVATE KEY-----\nkey\n-----END PRIVATE KEY-----\n",
     );
     expect(screen.queryByTestId("ds-tls-pair-error")).not.toBeInTheDocument();
-    expect(screen.getByTestId("ds-submit")).toBeEnabled();
+    expect(screen.queryByTestId("ds-form-invalid-hint")).not.toBeInTheDocument();
     // In slow environments (CI/containers + coverage), heavy character-by-character userEvent.type calls can exceed the 5s
     // default timeout (reproduced on CI 2026-11-04), so relax the timeout explicitly.
   }, 20_000);
@@ -1535,10 +1552,11 @@ describe("provider generation parameters & reference pricing (S008 FE, 2026-10-3
   it("backs the generation params from the stored configuration (stored values take precedence)", async () => {
     const dialog = await openEditDialog();
     await userEvent.click(within(dialog).getByTestId("provider-tab-generation"));
-    // fixture primary: {reasoning_effort:"medium", temperature:0.7}
+    // fixture primary: {reasoning_effort:"medium", temperature:0.7}; unconfigured max_tokens/context_window prefill unified defaults (8192 / 32768).
     expect(within(dialog).getByTestId("provider-gen-reasoning")).toHaveTextContent("medium");
     // jsdom number input returns null under jest-dom toHaveValue — assert the .value property directly.
-    expect(within(dialog).getByTestId<HTMLInputElement>("provider-gen-max-tokens").value).toBe("");
+    expect(within(dialog).getByTestId<HTMLInputElement>("provider-gen-max-tokens").value).toBe("8192");
+    expect(within(dialog).getByTestId<HTMLInputElement>("provider-gen-context-window").value).toBe("32768");
     expect(within(dialog).getByTestId<HTMLInputElement>("provider-gen-temperature").value).toBe("0.7");
   });
 
@@ -1693,9 +1711,11 @@ describe("provider generation parameters & reference pricing (S008 FE, 2026-10-3
       expect(capture.put).not.toBeNull();
     });
     // M2 write semantics: touching any param sends the explicit whole object;
-    // the untouched reasoning_effort rides along as an explicit value.
+    // untouched reasoning_effort and prefilled defaults (max_tokens=8192, context_window=32768) ride along.
     expect((capture.put as { configuration?: Record<string, unknown> }).configuration).toEqual({
       reasoning_effort: "medium",
+      max_tokens: 8192,
+      context_window: 32768,
       temperature: 0,
     });
     await waitFor(() => {
@@ -1778,18 +1798,18 @@ describe("provider system_prompt_profile dual-track isolation (FE-F13-XMODEL-PRO
       await userEvent.click(await screen.findByRole("option", { name: /san \u2014/i }));
       expect(within(dialog).getByTestId("provider-gen-prompt-profile-status").textContent).toContain("san");
       expect(within(dialog).queryByTestId("provider-gen-reasoning")).not.toBeInTheDocument();
-      expect(within(dialog).getByTestId<HTMLInputElement>("provider-gen-max-tokens").value).toBe("4096");
-      expect(within(dialog).getByTestId<HTMLInputElement>("provider-gen-context-window").value).toBe("8192");
+      expect(within(dialog).getByTestId<HTMLInputElement>("provider-gen-max-tokens").value).toBe("8192");
+      expect(within(dialog).getByTestId<HTMLInputElement>("provider-gen-context-window").value).toBe("32768");
 
       const revertBtn = within(dialog).getByTestId("provider-gen-prompt-profile-revert");
       await userEvent.click(revertBtn);
       expect(within(dialog).queryByTestId("provider-gen-prompt-profile-revert")).not.toBeInTheDocument();
       expect(within(dialog).getByTestId("provider-gen-prompt-profile")).toHaveTextContent(/\u81ea\u52a8\u8bc6\u522b|Auto-detect/);
       expect(within(dialog).getByTestId("provider-gen-reasoning")).toBeInTheDocument();
-      expect(within(dialog).getByTestId<HTMLInputElement>("provider-gen-max-tokens").value).toBe("");
-      expect(within(dialog).getByTestId<HTMLInputElement>("provider-gen-context-window").value).toBe("");
+      expect(within(dialog).getByTestId<HTMLInputElement>("provider-gen-max-tokens").value).toBe("8192");
+      expect(within(dialog).getByTestId<HTMLInputElement>("provider-gen-context-window").value).toBe("32768");
 
-      // Re-select san and save; PUT must carry system_prompt_profile: "san" + SAN defaults and omit reasoning_effort.
+      // Re-select san and save; PUT must carry system_prompt_profile: "san" + unified defaults and omit reasoning_effort.
       await userEvent.click(within(dialog).getByTestId("provider-gen-prompt-profile"));
       await userEvent.click(await screen.findByRole("option", { name: /san \u2014/i }));
       expect(within(dialog).queryByTestId("provider-gen-reasoning")).not.toBeInTheDocument();
@@ -1800,12 +1820,12 @@ describe("provider system_prompt_profile dual-track isolation (FE-F13-XMODEL-PRO
       expect(captures).toHaveLength(1);
       expect((captures[0] as { configuration?: Record<string, unknown> }).configuration).toEqual({
         system_prompt_profile: "san",
-        max_tokens: 4096,
-        context_window: 8192,
+        max_tokens: 8192,
+        context_window: 32768,
         temperature: 0.7,
       });
 
-      // Re-open Edit: confirm stored "san" backfills into the selector, keeps reasoning_effort hidden, and restores SAN defaults.
+      // Re-open Edit: confirm stored "san" backfills into the selector, keeps reasoning_effort hidden, and keeps defaults.
       await openRowActions(`provider-actions-${ADMIN_FIXTURE_PROVIDER_PRIMARY_ID}`);
       await userEvent.click(screen.getByTestId(`provider-edit-${ADMIN_FIXTURE_PROVIDER_PRIMARY_ID}`));
       dialog = await screen.findByRole("dialog");
@@ -1813,8 +1833,8 @@ describe("provider system_prompt_profile dual-track isolation (FE-F13-XMODEL-PRO
       expect(within(dialog).getByTestId("provider-gen-prompt-profile")).toHaveTextContent(/san \u2014/);
       expect(within(dialog).getByTestId("provider-gen-prompt-profile-status").textContent).toContain("san");
       expect(within(dialog).queryByTestId("provider-gen-reasoning")).not.toBeInTheDocument();
-      expect(within(dialog).getByTestId<HTMLInputElement>("provider-gen-max-tokens").value).toBe("4096");
-      expect(within(dialog).getByTestId<HTMLInputElement>("provider-gen-context-window").value).toBe("8192");
+      expect(within(dialog).getByTestId<HTMLInputElement>("provider-gen-max-tokens").value).toBe("8192");
+      expect(within(dialog).getByTestId<HTMLInputElement>("provider-gen-context-window").value).toBe("32768");
 
       // Switch back to Auto-detect and save: configuration omits system_prompt_profile (and cleared reasoning_effort).
       await userEvent.click(within(dialog).getByTestId("provider-gen-prompt-profile"));
@@ -1826,8 +1846,8 @@ describe("provider system_prompt_profile dual-track isolation (FE-F13-XMODEL-PRO
       });
       expect(captures).toHaveLength(2);
       expect((captures[1] as { configuration?: Record<string, unknown> }).configuration).toEqual({
-        max_tokens: 4096,
-        context_window: 8192,
+        max_tokens: 8192,
+        context_window: 32768,
         temperature: 0.7,
       });
     } finally {
@@ -1899,7 +1919,7 @@ describe("provider context_window configuration", () => {
       await userEvent.click(within(dialog).getByTestId("provider-tab-generation"));
 
       const ctxInput = within(dialog).getByTestId<HTMLInputElement>("provider-gen-context-window");
-      expect(ctxInput.value).toBe("");
+      expect(ctxInput.value).toBe("32768");
 
       // Client-side guard blocks non-positive context_window without sending a PUT request.
       fireEvent.change(ctxInput, { target: { value: "0" } });
@@ -1911,7 +1931,7 @@ describe("provider context_window configuration", () => {
       // Enter valid context_window=8192 and verify revert works before saving.
       fireEvent.change(ctxInput, { target: { value: "16384" } });
       await userEvent.click(within(dialog).getByTestId("provider-gen-context-window-revert"));
-      expect(within(dialog).getByTestId<HTMLInputElement>("provider-gen-context-window").value).toBe("");
+      expect(within(dialog).getByTestId<HTMLInputElement>("provider-gen-context-window").value).toBe("32768");
 
       fireEvent.change(ctxInput, { target: { value: "8192" } });
       expect(within(dialog).getByTestId("provider-gen-context-window")).toHaveAttribute("aria-invalid", "false");
@@ -1922,6 +1942,7 @@ describe("provider context_window configuration", () => {
       expect(writes).toHaveLength(1);
       expect((writes[0] as { configuration?: Record<string, unknown> }).configuration).toEqual({
         reasoning_effort: "medium",
+        max_tokens: 8192,
         context_window: 8192,
         temperature: 0.7,
       });
@@ -1994,13 +2015,14 @@ describe("provider context_window configuration", () => {
       await userEvent.click(await screen.findByTestId("provider-create"));
       let dialog = await screen.findByRole("dialog");
 
-      // Create mode opens with default-profile presets: max_tokens=4096, context_window=128000, reasoning visible.
+      // Create mode opens with unified presets: max_tokens=8192, context_window=32768, temperature=0, reasoning visible.
       await userEvent.click(within(dialog).getByTestId("provider-tab-generation"));
       expect(within(dialog).getByTestId("provider-gen-reasoning")).toBeInTheDocument();
-      expect(within(dialog).getByTestId<HTMLInputElement>("provider-gen-max-tokens").value).toBe("4096");
-      expect(within(dialog).getByTestId<HTMLInputElement>("provider-gen-context-window").value).toBe("128000");
+      expect(within(dialog).getByTestId<HTMLInputElement>("provider-gen-max-tokens").value).toBe("8192");
+      expect(within(dialog).getByTestId<HTMLInputElement>("provider-gen-context-window").value).toBe("32768");
+      expect(within(dialog).getByTestId<HTMLInputElement>("provider-gen-temperature").value).toBe("0");
 
-      // Typing a SAN model on the connection tab switches defaults to 4096 / 8192 and hides reasoning_effort.
+      // Typing a SAN model on the connection tab preserves defaults (8192 / 32768 / 0) and hides reasoning_effort.
       await userEvent.click(within(dialog).getByTestId("provider-tab-connection"));
       await userEvent.type(within(dialog).getByTestId("provider-name"), "san-local");
       await userEvent.type(within(dialog).getByTestId("provider-base-url"), "https://api.san.test/v1");
@@ -2009,18 +2031,20 @@ describe("provider context_window configuration", () => {
 
       await userEvent.click(within(dialog).getByTestId("provider-tab-generation"));
       expect(within(dialog).queryByTestId("provider-gen-reasoning")).not.toBeInTheDocument();
-      expect(within(dialog).getByTestId<HTMLInputElement>("provider-gen-max-tokens").value).toBe("4096");
-      expect(within(dialog).getByTestId<HTMLInputElement>("provider-gen-context-window").value).toBe("8192");
+      expect(within(dialog).getByTestId<HTMLInputElement>("provider-gen-max-tokens").value).toBe("8192");
+      expect(within(dialog).getByTestId<HTMLInputElement>("provider-gen-context-window").value).toBe("32768");
+      expect(within(dialog).getByTestId<HTMLInputElement>("provider-gen-temperature").value).toBe("0");
 
-      // Submitting creates the provider with SAN defaults and without reasoning_effort.
+      // Submitting creates the provider with unified defaults and without reasoning_effort.
       await userEvent.click(within(dialog).getByTestId("provider-submit"));
       await waitFor(() => {
         expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
       });
       expect(postPayloads).toHaveLength(1);
       expect((postPayloads[0] as { configuration?: Record<string, unknown> }).configuration).toEqual({
-        max_tokens: 4096,
-        context_window: 8192,
+        max_tokens: 8192,
+        context_window: 32768,
+        temperature: 0,
       });
 
       // Second create flow: user-customized context_window is preserved across default -> san -> default switches.
@@ -2028,16 +2052,16 @@ describe("provider context_window configuration", () => {
       dialog = await screen.findByRole("dialog");
       await userEvent.click(within(dialog).getByTestId("provider-tab-generation"));
       const ctxInput = within(dialog).getByTestId<HTMLInputElement>("provider-gen-context-window");
-      fireEvent.change(ctxInput, { target: { value: "32768" } });
+      fireEvent.change(ctxInput, { target: { value: "65536" } });
       await userEvent.click(within(dialog).getByTestId("provider-gen-prompt-profile"));
       await userEvent.click(await screen.findByRole("option", { name: /san \u2014/i }));
       expect(within(dialog).queryByTestId("provider-gen-reasoning")).not.toBeInTheDocument();
-      expect(within(dialog).getByTestId<HTMLInputElement>("provider-gen-context-window").value).toBe("32768");
+      expect(within(dialog).getByTestId<HTMLInputElement>("provider-gen-context-window").value).toBe("65536");
 
       await userEvent.click(within(dialog).getByTestId("provider-gen-prompt-profile"));
       await userEvent.click(await screen.findByRole("option", { name: /default \u2014/i }));
       expect(within(dialog).getByTestId("provider-gen-reasoning")).toBeInTheDocument();
-      expect(within(dialog).getByTestId<HTMLInputElement>("provider-gen-context-window").value).toBe("32768");
+      expect(within(dialog).getByTestId<HTMLInputElement>("provider-gen-context-window").value).toBe("65536");
     } finally {
       server.events.removeAllListeners();
     }
@@ -2048,7 +2072,11 @@ describe("provider allowed_heads task-head routing configuration", () => {
   it("creates with allowed_heads, preserves it across unrelated param edits, supports revert/clear, and shows card badge", async () => {
     const requests: Array<{ method: string; body: Record<string, unknown> }> = [];
     server.events.on("request:start", async ({ request }) => {
-      if ((request.method === "POST" || request.method === "PUT") && request.url.includes("/admin/ai-providers")) {
+      const pathname = new URL(request.url).pathname;
+      if (
+        (request.method === "POST" && pathname.endsWith("/admin/ai-providers")) ||
+        (request.method === "PUT" && pathname.includes("/admin/ai-providers/"))
+      ) {
         const body = (await request.clone().json().catch(() => null)) as Record<string, unknown> | null;
         if (body !== null) requests.push({ method: request.method, body });
       }
@@ -2065,9 +2093,26 @@ describe("provider allowed_heads task-head routing configuration", () => {
       await userEvent.type(within(dialog).getByTestId("provider-model"), "san-4b");
 
       await userEvent.click(within(dialog).getByTestId("provider-tab-generation"));
+      expect(within(dialog).getByTestId("provider-gen-allowed-head-ai-review")).toHaveAttribute("aria-checked", "true");
+      expect(within(dialog).getByTestId("provider-gen-allowed-head-ai-assistant")).toHaveAttribute("aria-checked", "true");
+      expect(within(dialog).getByTestId("provider-gen-allowed-head-ai-diagnose")).toHaveAttribute("aria-checked", "true");
+      expect(within(dialog).getByTestId("provider-gen-allowed-head-prompttool_ai")).toHaveAttribute("aria-checked", "true");
       expect(within(dialog).getByTestId("provider-gen-allowed-heads-status").textContent).toMatch(/all task heads|\u5168\u90e8\u4efb\u52a1\u5934/);
 
+      // Unchecking every head blocks submission with inline validation until at least one is selected.
       await userEvent.click(within(dialog).getByTestId("provider-gen-allowed-head-ai-review"));
+      await userEvent.click(within(dialog).getByTestId("provider-gen-allowed-head-ai-assistant"));
+      await userEvent.click(within(dialog).getByTestId("provider-gen-allowed-head-ai-diagnose"));
+      await userEvent.click(within(dialog).getByTestId("provider-gen-allowed-head-prompttool_ai"));
+      expect(within(dialog).getByTestId("provider-gen-allowed-heads-status").textContent).toContain("0/4");
+      await userEvent.click(within(dialog).getByTestId("provider-submit"));
+      expect(requests).toHaveLength(0);
+      expect(within(dialog).getByTestId("provider-gen-allowed-heads")).toHaveAttribute("aria-invalid", "true");
+      expect(within(dialog).getByTestId("provider-gen-allowed-heads-error")).toBeInTheDocument();
+
+      await userEvent.click(within(dialog).getByTestId("provider-gen-allowed-head-ai-review"));
+      expect(within(dialog).getByTestId("provider-gen-allowed-heads")).toHaveAttribute("aria-invalid", "false");
+      expect(within(dialog).queryByTestId("provider-gen-allowed-heads-error")).not.toBeInTheDocument();
       expect(within(dialog).getByTestId("provider-gen-allowed-head-ai-review")).toHaveAttribute("aria-checked", "true");
       expect(within(dialog).getByTestId("provider-gen-allowed-heads-status").textContent).toContain("1/4");
 
@@ -2108,8 +2153,9 @@ describe("provider allowed_heads task-head routing configuration", () => {
       expect(requests).toHaveLength(2);
       expect(requests[1]?.method).toBe("PUT");
       expect(requests[1]?.body.configuration).toEqual({
-        max_tokens: 4096,
+        max_tokens: 8192,
         context_window: 16384,
+        temperature: 0,
         allowed_heads: ["ai-review"],
       });
 
@@ -2127,7 +2173,10 @@ describe("provider allowed_heads task-head routing configuration", () => {
       expect(within(dialog).getByTestId("provider-gen-allowed-heads-status").textContent).toContain("1/4");
 
       await userEvent.click(within(dialog).getByTestId("provider-gen-allowed-heads-clear"));
-      expect(within(dialog).getByTestId("provider-gen-allowed-head-ai-review")).toHaveAttribute("aria-checked", "false");
+      expect(within(dialog).getByTestId("provider-gen-allowed-head-ai-review")).toHaveAttribute("aria-checked", "true");
+      expect(within(dialog).getByTestId("provider-gen-allowed-head-ai-assistant")).toHaveAttribute("aria-checked", "true");
+      expect(within(dialog).getByTestId("provider-gen-allowed-head-ai-diagnose")).toHaveAttribute("aria-checked", "true");
+      expect(within(dialog).getByTestId("provider-gen-allowed-head-prompttool_ai")).toHaveAttribute("aria-checked", "true");
       expect(within(dialog).getByTestId("provider-gen-allowed-heads-status").textContent).toMatch(/all task heads|\u5168\u90e8\u4efb\u52a1\u5934/);
 
       await userEvent.click(within(dialog).getByTestId("provider-submit"));

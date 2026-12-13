@@ -123,6 +123,12 @@ func TestBudgetHelpersAndBoundaries(t *testing.T) {
 	if !retry2 || nextMax2 != 0 || tooLong2 {
 		t.Fatalf("expected omit-max_tokens retry for unparseable overflow, got retry=%v nextMax=%d tooLong=%v", retry2, nextMax2, tooLong2)
 	}
+
+	// LM Studio / llama.cpp context-window overflow formats.
+	llama400 := `{"error":"request (12000 tokens) exceeds the available context size (8192 tokens), try increasing it"}`
+	if !IsContextLengthOverflowError(http.StatusBadRequest, llama400) {
+		t.Fatalf("expected IsContextLengthOverflowError true for llama.cpp/LM Studio error %q", llama400)
+	}
 }
 
 func TestOpenAIAdapterOmitsMaxTokensIncludingEmptyAndEOFRepair(t *testing.T) {

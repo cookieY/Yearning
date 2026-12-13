@@ -310,6 +310,60 @@ func TestEphemeralStoreMemoryBudgetAndTerminalEviction(t *testing.T) {
 	}
 }
 
+func TestEphemeralStoreTerminalEvictionPollGrace(t *testing.T) {
+	now := time.Now()
+	finAt := func(d time.Duration) *time.Time {
+		v := now.Add(d)
+		return &v
+	}
+
+	// Freshly finished non-ready runs must survive over stale ready runs past the 60s poll grace window.
+	st := NewEphemeralStore(time.Hour)
+	st.maxTerminalRuns = 3
+	for _, r := range []*EphemeralRun{
+		{ID: "ready-10m", OwnerUserID: "u1", state: domain.RunStateReady, CreatedAt: now.Add(-11 * time.Minute), FinishedAt: finAt(-10 * time.Minute), expiresAt: now.Add(time.Hour)},
+		{ID: "ready-8m", OwnerUserID: "u1", state: domain.RunStateReady, CreatedAt: now.Add(-9 * time.Minute), FinishedAt: finAt(-8 * time.Minute), expiresAt: now.Add(time.Hour)},
+		{ID: "ready-6m", OwnerUserID: "u1", state: domain.RunStateReady, CreatedAt: now.Add(-7 * time.Minute), FinishedAt: finAt(-6 * time.Minute), expiresAt: now.Add(time.Hour)},
+		{ID: "blocked-5s", OwnerUserID: "u1", state: domain.RunStateBlocked, CreatedAt: now.Add(-1 * time.Minute), FinishedAt: finAt(-5 * time.Second), expiresAt: now.Add(time.Hour)},
+	} {
+		st.put(r)
+	}
+	st.enforceTerminalCap()
+
+	if st.Get("blocked-5s", "u1") == nil {
+		t.Fatal("freshly finished blocked run within poll grace window must not be evicted")
+	}
+	if st.Get("ready-10m", "u1") != nil {
+		t.Fatal("oldest stale ready run must be evicted to keep total terminal runs at cap")
+	}
+	for _, keep := range []string{"ready-8m", "ready-6m"} {
+		if st.Get(keep, "u1") == nil {
+			t.Fatalf("expected newer stale ready run %s to remain", keep)
+		}
+	}
+
+	// When all terminal runs are within the grace window, cap still enforces and evicts non-ready first.
+	stFresh := NewEphemeralStore(time.Hour)
+	stFresh.maxTerminalRuns = 2
+	for _, r := range []*EphemeralRun{
+		{ID: "ready-20s", OwnerUserID: "u2", state: domain.RunStateReady, CreatedAt: now.Add(-time.Minute), FinishedAt: finAt(-20 * time.Second), expiresAt: now.Add(time.Hour)},
+		{ID: "ready-10s", OwnerUserID: "u2", state: domain.RunStateReady, CreatedAt: now.Add(-time.Minute), FinishedAt: finAt(-10 * time.Second), expiresAt: now.Add(time.Hour)},
+		{ID: "partial-5s", OwnerUserID: "u2", state: domain.RunStatePartial, CreatedAt: now.Add(-time.Minute), FinishedAt: finAt(-5 * time.Second), expiresAt: now.Add(time.Hour)},
+	} {
+		stFresh.put(r)
+	}
+	stFresh.enforceTerminalCap()
+
+	if stFresh.Get("partial-5s", "u2") != nil {
+		t.Fatal("fresh non-ready run must be evicted first when all terminal runs are within grace window")
+	}
+	for _, keep := range []string{"ready-20s", "ready-10s"} {
+		if stFresh.Get(keep, "u2") == nil {
+			t.Fatalf("expected fresh ready run %s to remain within cap", keep)
+		}
+	}
+}
+
 func TestAnalyzeRunStatementsStreaming_ParityAndScale(t *testing.T) {
 	engine := newPerfTestEngine(t)
 	profile := fingerprint.Profile{Engine: "mysql", Mode: "mysql"}

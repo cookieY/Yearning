@@ -211,23 +211,60 @@ func (s *Services) buildRunView(ctx context.Context, db *gorm.DB, run *persisten
 	if err != nil {
 		return nil, err
 	}
+	stageIDs := make([]string, len(rows))
+	for i := range rows {
+		stageIDs[i] = rows[i].ID
+	}
+	findingCounts, err := countStageRows(ctx, db, "review_findings", stageIDs)
+	if err != nil {
+		return nil, err
+	}
+	evidenceCounts, err := countStageRows(ctx, db, "evidence_facts", stageIDs)
+	if err != nil {
+		return nil, err
+	}
+	usage, uerr := s.runUsageOf(ctx, db, run.ID)
+	if uerr != nil {
+		return nil, uerr
+	}
+	return assembleRunView(s.Crypter, run.ID, run.DraftID, run.State, run, rows, findingCounts, evidenceCounts, usage)
+}
+
+func countStageRows(ctx context.Context, db *gorm.DB, table string, stageIDs []string) (map[string]int64, error) {
+	out := make(map[string]int64, len(stageIDs))
+	if len(stageIDs) == 0 {
+		return out, nil
+	}
+	var counts []struct {
+		StageReviewID string `gorm:"column:stage_review_id"`
+		Cnt           int64  `gorm:"column:cnt"`
+	}
+	if err := db.WithContext(ctx).Raw(
+		`select stage_review_id, count(*) as cnt from `+table+` where stage_review_id in ? group by stage_review_id`,
+		stageIDs,
+	).Scan(&counts).Error; err != nil {
+		return nil, err
+	}
+	for _, c := range counts {
+		out[c.StageReviewID] = c.Cnt
+	}
+	return out, nil
+}
+
+func assembleRunView(
+	crypter *crypto.Crypter,
+	runID, draftID, runState string,
+	run *persistence.ReviewRunModel,
+	rows []persistence.StageReviewSnapshotModel,
+	findingCounts, evidenceCounts map[string]int64,
+	usage *RunUsageView,
+) (*RunView, error) {
 	stages := make([]StageResultView, 0, len(rows))
 	inputs := make([]domain.GateInput, 0, len(rows))
 	for i := range rows {
 		row := &rows[i]
-		var findingCount, evidenceCount int64
-		if err := db.WithContext(ctx).Raw(
-			`select count(*) from review_findings where stage_review_id = ?`, row.ID).
-			Scan(&findingCount).Error; err != nil {
-			return nil, err
-		}
-		if err := db.WithContext(ctx).Raw(
-			`select count(*) from evidence_facts where stage_review_id = ?`, row.ID).
-			Scan(&evidenceCount).Error; err != nil {
-			return nil, err
-		}
 		summary, summaryLocale, err := acceptedSummaryAndLocaleFromStageContext(
-			s.Crypter, run.ID, row.StagePosition, crypto.Envelope{
+			crypter, runID, row.StagePosition, crypto.Envelope{
 				Ciphertext: row.NormalizedContextCiphertext,
 				Nonce:      row.NormalizedContextNonce,
 				KeyID:      row.NormalizedContextKeyID,
@@ -239,8 +276,8 @@ func (s *Services) buildRunView(ctx context.Context, db *gorm.DB, run *persisten
 		stages = append(stages, StageResultView{
 			StagePosition: int(row.StagePosition), DatasourceID: row.DatasourceID,
 			State: row.State, HighestSeverity: row.HighestSeverity,
-			GatePassed: row.GatePassed, FindingCount: findingCount,
-			EvidenceCount: evidenceCount, SnapshotHash: row.SnapshotHash,
+			GatePassed: row.GatePassed, FindingCount: findingCounts[row.ID],
+			EvidenceCount: evidenceCounts[row.ID], SnapshotHash: row.SnapshotHash,
 			Summary: summary, SummaryLocale: summaryLocale,
 		})
 		inputs = append(inputs, domain.GateInput{
@@ -254,13 +291,9 @@ func (s *Services) buildRunView(ctx context.Context, db *gorm.DB, run *persisten
 	if run.FailureName != nil {
 		failure = run.FailureName
 	}
-	usage, uerr := s.runUsageOf(ctx, db, run.ID)
-	if uerr != nil {
-		return nil, uerr
-	}
 	view := &RunView{
-		ID: run.ID, DraftID: run.DraftID, DraftRevision: run.DraftRevision,
-		State: run.State, StatementCount: int64(run.StatementCount),
+		ID: runID, DraftID: draftID, DraftRevision: run.DraftRevision,
+		State: runState, StatementCount: int64(run.StatementCount),
 		FingerprintGroupCount: int64(run.FingerprintGroupCount),
 		StageResults:          stages,
 		Gate:                  domain.GatePayload{Passed: gate.Passed, ReasonCodes: gate.ReasonCodes},

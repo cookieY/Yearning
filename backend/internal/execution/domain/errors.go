@@ -77,7 +77,6 @@ func ErrPreflightFailed(reason string) *Error {
 }
 func ErrScheduleRange() *Error    { return err(CodeScheduleRange, "SCHEDULE_OUT_OF_RANGE") }
 func ErrOutsideWindow() *Error    { return err(CodeOutsideWindow, "OUTSIDE_EXECUTION_WINDOW") }
-func ErrMissedSchedule() *Error   { return err(CodeMissedSchedule, "MISSED_SCHEDULE") }
 func ErrDatasourceDown() *Error   { return err(CodeDatasourceDown, "DATASOURCE_UNAVAILABLE") }
 func ErrGhOstUnsupported() *Error { return err(CodeGhOstUnsupported, "GH_OST_UNSUPPORTED") }
 func ErrEvidenceRequired() *Error {

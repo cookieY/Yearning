@@ -541,6 +541,12 @@ func (w *walker) parseInsertTails() {
 						return
 					}
 					w.pos++
+					if w.primary != nil {
+						excludedKey := identityBindingKey("excluded", false)
+						if _, exists := w.aliases[excludedKey]; !exists {
+							w.aliases[excludedKey] = *w.primary
+						}
+					}
 					w.withRelations(RelationWrite, RelationWrite, w.parseSetAssignments)
 				default:
 					w.fail()

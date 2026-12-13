@@ -67,6 +67,7 @@ func (st *stageEvidenceStore) handlePrehydrateContextDone(outerCtx context.Conte
 	}
 	st.mu.Lock()
 	st.evidenceIncomplete = true
+	st.hardEvidenceIncomplete = true
 	if st.incompleteReason == "" {
 		st.incompleteReason = "prehydrate_deadline_exceeded"
 	}
@@ -78,6 +79,7 @@ func (st *stageEvidenceStore) recordPrehydrateSourceFailure(planned []prehydrate
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	st.evidenceIncomplete = true
+	st.hardEvidenceIncomplete = true
 	if st.incompleteReason == "" {
 		st.incompleteReason = factSourceFailureReason(err)
 	}
@@ -88,7 +90,7 @@ func (st *stageEvidenceStore) recordPrehydrateSourceFailure(planned []prehydrate
 			continue
 		}
 		storedID := storedToolCallID(st.runID, st.snap.ID, "prehydrate:"+sig, sig)
-		st.bySig[sig] = cachedEvidenceEntry{success: false}
+		st.bySig[sig] = cachedEvidenceEntry{success: false, hardFailure: true}
 		if !st.seenStoredCalls[storedID] {
 			st.seenStoredCalls[storedID] = true
 			st.toolCalls = append(st.toolCalls, persistence.ReviewToolCallModel{
@@ -113,6 +115,7 @@ func (st *stageEvidenceStore) runPrehydrateItems(
 		if serr != nil {
 			st.mu.Lock()
 			st.evidenceIncomplete = true
+			st.hardEvidenceIncomplete = true
 			st.mu.Unlock()
 			continue
 		}
@@ -175,6 +178,7 @@ func (st *stageEvidenceStore) executeSingleAgainstSource(
 	if !knownToolIdentifiers(tokenArgs, st.mapper) || !st.scope.allows(tokenArgs) || !bindingOK {
 		st.mu.Lock()
 		st.evidenceIncomplete = true
+		st.hardEvidenceIncomplete = true
 		now := time.Now().UTC()
 		if !st.seenStoredCalls[storedID] {
 			st.seenStoredCalls[storedID] = true
@@ -187,7 +191,7 @@ func (st *stageEvidenceStore) executeSingleAgainstSource(
 				Success: false, ErrorCode: factErrCodePtr(2012), StartedAt: now, FinishedAt: now,
 			})
 		}
-		entry := cachedEvidenceEntry{success: false}
+		entry := cachedEvidenceEntry{success: false, hardFailure: true}
 		st.bySig[sig] = entry
 		st.mu.Unlock()
 		return entry, nil
@@ -214,7 +218,8 @@ func (st *stageEvidenceStore) executeSingleAgainstSource(
 	}
 	if !execOut.res.Success {
 		st.evidenceIncomplete = true
-		entry := cachedEvidenceEntry{success: false}
+		st.toolExecHardIncomplete = true
+		entry := cachedEvidenceEntry{success: false, toolExecFailure: true}
 		st.bySig[sig] = entry
 		return entry, nil
 	}
@@ -223,6 +228,11 @@ func (st *stageEvidenceStore) executeSingleAgainstSource(
 	}
 	if execOut.metadataIncomplete {
 		st.evidenceIncomplete = true
+		st.hardEvidenceIncomplete = true
+	}
+	if execOut.res.ToolName == "safe_explain" {
+		groupID, _ := tokenArgs["group_id"].(string)
+		recordExplainRowsMap(st.explainRowsByGroup, groupID, execOut.res.NormalizedFact)
 	}
 	schemaTok, _ := tokenArgs["schema"].(string)
 	tableTok, _ := tokenArgs["table"].(string)
@@ -322,16 +332,43 @@ func (st *stageEvidenceStore) singleBatchHandoff() singleBatchPrehydrateHandoff 
 		bySig[k] = v
 	}
 	return singleBatchPrehydrateHandoff{
-		evidence:           append([]evidenceDraft(nil), st.evidence...),
-		toolCalls:          append([]persistence.ReviewToolCallModel(nil), st.toolCalls...),
-		evidenceRefs:       append([]provider.NormalizedEvidenceRef(nil), st.evidenceRefs...),
-		sanEvidenceRefs:    append([]provider.NormalizedEvidenceRef(nil), st.sanEvidenceRefs...),
-		factByHash:         factByHash,
-		seenStoredCalls:    seenStored,
-		bySig:              bySig,
-		evidenceIncomplete: st.evidenceIncomplete,
-		incompleteReason:   st.incompleteReason,
+		evidence:               append([]evidenceDraft(nil), st.evidence...),
+		toolCalls:              append([]persistence.ReviewToolCallModel(nil), st.toolCalls...),
+		evidenceRefs:           append([]provider.NormalizedEvidenceRef(nil), st.evidenceRefs...),
+		sanEvidenceRefs:        append([]provider.NormalizedEvidenceRef(nil), st.sanEvidenceRefs...),
+		factByHash:             factByHash,
+		seenStoredCalls:        seenStored,
+		bySig:                  bySig,
+		evidenceIncomplete:     st.evidenceIncomplete,
+		hardEvidenceIncomplete: st.hardEvidenceIncomplete,
+		toolExecHardIncomplete: st.toolExecHardIncomplete,
+		incompleteReason:       st.incompleteReason,
 	}
+}
+
+func (st *stageEvidenceStore) explainRowsSnapshot() map[string]int64 {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	if len(st.explainRowsByGroup) == 0 {
+		return nil
+	}
+	out := make(map[string]int64, len(st.explainRowsByGroup))
+	for k, v := range st.explainRowsByGroup {
+		out[k] = v
+	}
+	return out
+}
+
+func (st *stageEvidenceStore) hasHardIncomplete() bool {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	return st.hardEvidenceIncomplete
+}
+
+func (st *stageEvidenceStore) hasToolExecHardIncomplete() bool {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	return st.toolExecHardIncomplete
 }
 
 func (st *stageEvidenceStore) finalSnapshot() (
@@ -351,11 +388,14 @@ func (st *stageEvidenceStore) finalSnapshot() (
 }
 
 type ruleBatchResult struct {
-	outcome            string
-	lastResp           *provider.Response
-	lastResult         *provider.Result
-	evidenceIncomplete bool
-	err                error
+	outcome                string
+	lastResp               *provider.Response
+	lastResult             *provider.Result
+	evidenceIncomplete     bool
+	hardEvidenceIncomplete bool
+	toolExecHardIncomplete bool
+	incompleteReason       string
+	err                    error
 }
 
 type stageBatchExecInput struct {

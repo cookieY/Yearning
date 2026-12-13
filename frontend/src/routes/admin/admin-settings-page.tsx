@@ -21,13 +21,19 @@ import { DEFAULT_PRODUCT_NAME } from "@/shared/lib/branding";
 import { TransitionPanel } from "@/shared/components/ui/transition-panel";
 import { AdminIdentityProvidersContent } from "@/routes/admin/admin-identity-providers-page";
 import { AdminNotificationsContent } from "@/routes/admin/admin-notifications-page";
-import { ExecutionFields } from "@/routes/admin/admin-settings-execution-fields";
+import {
+  ExecutionFields,
+  type ExecutionWindowError,
+  validateExecutionSettings,
+} from "@/routes/admin/admin-settings-execution-fields";
 import {
   BrandingFields,
   GeneralFields,
   generalTimezoneOf,
   QueryFields,
+  type QueryFieldErrors,
   timezoneStructureOk,
+  validateQuerySettings,
 } from "@/routes/admin/admin-settings-namespace-fields";
 import {
   useAssessSettingsImpact,
@@ -149,6 +155,8 @@ function NamespaceSettings({ namespace }: { namespace: SettingsPageNamespace }) 
   const [assessedSignature, setAssessedSignature] = useState<string | null>(null);
   const [errorText, setErrorText] = useState<string | null>(null);
   const [savedNote, setSavedNote] = useState(false);
+  const [queryErrors, setQueryErrors] = useState<QueryFieldErrors>({});
+  const [executionErrors, setExecutionErrors] = useState<Record<number, ExecutionWindowError>>({});
 
   // Draft initialization keyed by the loaded namespace version: a remount
   // or a reload after save re-seeds the form exactly once, without a
@@ -167,6 +175,27 @@ function NamespaceSettings({ namespace }: { namespace: SettingsPageNamespace }) 
   }, [draft, settingsQuery.data]);
 
   const highImpact = assessment?.impact.level === "high";
+
+  const validateBeforeSubmit = (): boolean => {
+    if (draft === null) return false;
+    if (namespace === "query") {
+      const qErrs = validateQuerySettings(draft, t);
+      if (Object.keys(qErrs).length > 0) {
+        setQueryErrors(qErrs);
+        return false;
+      }
+      setQueryErrors({});
+    }
+    if (namespace === "execution") {
+      const eErrs = validateExecutionSettings(draft, t);
+      if (Object.keys(eErrs).length > 0) {
+        setExecutionErrors(eErrs);
+        return false;
+      }
+      setExecutionErrors({});
+    }
+    return true;
+  };
 
   // High-impact saves need a one-time impact token. Rather than making the
   // user run the assess ceremony by hand, a PRECONDITION_REQUIRED (1011)
@@ -238,8 +267,26 @@ function NamespaceSettings({ namespace }: { namespace: SettingsPageNamespace }) 
               namespace. */}
           <CardContent className="flex flex-col gap-4">
             {namespace === "general" && <GeneralFields draft={draft} setDraft={setDraft} />}
-            {namespace === "query" && <QueryFields draft={draft} setDraft={setDraft} />}
-            {namespace === "execution" && <ExecutionFields draft={draft} setDraft={setDraft} />}
+            {namespace === "query" && (
+              <QueryFields
+                draft={draft}
+                setDraft={setDraft}
+                errors={queryErrors}
+                onClearError={(field) => {
+                  setQueryErrors((prev) => ({ ...prev, [field]: undefined }));
+                }}
+              />
+            )}
+            {namespace === "execution" && (
+              <ExecutionFields
+                draft={draft}
+                setDraft={setDraft}
+                windowErrors={executionErrors}
+                onClearWindowError={() => {
+                  setExecutionErrors({});
+                }}
+              />
+            )}
             {namespace === "branding" && <BrandingFields draft={draft} setDraft={setDraft} />}
 
             {assessment !== null && (
@@ -288,6 +335,7 @@ function NamespaceSettings({ namespace }: { namespace: SettingsPageNamespace }) 
                 disabled={!dirty || assessMutation.isPending || (namespace === "general" && !timezoneStructureOk(generalTimezoneOf(draft)))}
                 pending={assessMutation.isPending}
                 onClick={() => {
+                  if (!validateBeforeSubmit()) return;
                   const payload = normalizeSettingsForSubmit(namespace, draft);
                   assessMutation.mutate(
                     { namespace, settings: payload },
@@ -310,6 +358,7 @@ function NamespaceSettings({ namespace }: { namespace: SettingsPageNamespace }) 
                 disabled={!dirty || replaceMutation.isPending || assessMutation.isPending || (namespace === "general" && !timezoneStructureOk(generalTimezoneOf(draft)))}
                 pending={replaceMutation.isPending}
                 onClick={() => {
+                  if (!validateBeforeSubmit()) return;
                   const payload = normalizeSettingsForSubmit(namespace, draft);
                   const canUseAssessedToken =
                     assessment !== null &&

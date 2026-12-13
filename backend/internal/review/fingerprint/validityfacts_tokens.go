@@ -25,6 +25,8 @@ func validityOperationOf(kind string) ValidityOperation {
 		return ValidityOperationDrop
 	case "truncate":
 		return ValidityOperationTruncate
+	case "comment":
+		return ValidityOperationComment
 	default:
 		return ""
 	}

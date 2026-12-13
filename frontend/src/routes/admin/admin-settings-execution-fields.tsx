@@ -7,6 +7,7 @@ import type {
 import { Button } from "@/shared/components/ui/button";
 import { Checkbox } from "@/shared/components/ui/checkbox";
 import { Input } from "@/shared/components/ui/input";
+import { FieldError, RequiredLabel } from "@/shared/components/form-field";
 import { Label } from "@/shared/components/ui/label";
 import { NumberInput } from "@/shared/components/ui/number-input";
 import {
@@ -43,7 +44,49 @@ type OscBooleanKey =
   | "cut_over_exponential_backoff"
   | "attempt_instant_ddl";
 
-export function ExecutionFields({ draft, setDraft }: { draft: SettingsValue; setDraft: DraftSetter }) {
+export interface ExecutionWindowError {
+  start?: string;
+  end?: string;
+  days?: string;
+}
+
+const HHMM_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
+
+export function validateExecutionSettings(
+  draft: SettingsValue,
+  t: (key: string, opts?: Record<string, unknown>) => string,
+): Record<number, ExecutionWindowError> {
+  if (!("restriction_enabled" in draft)) return {};
+  const errors: Record<number, ExecutionWindowError> = {};
+  draft.windows.forEach((window, index) => {
+    const winErr: ExecutionWindowError = {};
+    if (!HHMM_RE.test(window.start_local_time.trim())) {
+      winErr.start = t("validation.required", { field: "HH:MM" });
+    }
+    if (!HHMM_RE.test(window.end_local_time.trim())) {
+      winErr.end = t("validation.required", { field: "HH:MM" });
+    }
+    if (window.days_of_week.length === 0) {
+      winErr.days = t("validation.minItems", { field: t("adminSettings.execution.weekdays") });
+    }
+    if (winErr.start !== undefined || winErr.end !== undefined || winErr.days !== undefined) {
+      errors[index] = winErr;
+    }
+  });
+  return errors;
+}
+
+export function ExecutionFields({
+  draft,
+  setDraft,
+  windowErrors = {},
+  onClearWindowError,
+}: {
+  draft: SettingsValue;
+  setDraft: DraftSetter;
+  windowErrors?: Record<number, ExecutionWindowError>;
+  onClearWindowError?: () => void;
+}) {
   const { t } = useTranslation();
   if (!("restriction_enabled" in draft)) return null;
 
@@ -91,31 +134,43 @@ export function ExecutionFields({ draft, setDraft }: { draft: SettingsValue; set
         <p className="text-muted-foreground text-xs">{t("adminSettings.execution.restrictionHint")}</p>
       </div>
       <div className="flex flex-col gap-2">
-        <Label>{t("adminSettings.execution.windows")}</Label>
+        <RequiredLabel>{t("adminSettings.execution.windows")}</RequiredLabel>
         <p className="text-muted-foreground text-xs">{t("adminSettings.execution.windowsHint")}</p>
         <div className="flex flex-col gap-1">
-          {draft.windows.map((window, index) => (
-            <div key={index} className="flex items-center gap-2 text-xs">
+          {draft.windows.map((window, index) => {
+            const winErr = windowErrors[index];
+            const firstErr = winErr?.start ?? winErr?.end ?? winErr?.days;
+            return (
+            <div key={index} className="flex flex-col gap-1">
+            <div className="flex items-center gap-2 text-xs">
               <Input
                 value={window.start_local_time}
                 onChange={(event) => {
+                  onClearWindowError?.();
                   const windows = [...draft.windows];
                   windows[index] = { ...window, start_local_time: event.target.value };
                   setDraft({ ...draft, windows });
                 }}
                 className="h-8 font-mono text-xs"
                 placeholder="HH:MM"
+                required
+                aria-invalid={winErr?.start !== undefined}
+                data-testid={`settings-execution-start-${String(index)}`}
               />
               <span>→</span>
               <Input
                 value={window.end_local_time}
                 onChange={(event) => {
+                  onClearWindowError?.();
                   const windows = [...draft.windows];
                   windows[index] = { ...window, end_local_time: event.target.value };
                   setDraft({ ...draft, windows });
                 }}
                 className="h-8 font-mono text-xs"
                 placeholder="HH:MM"
+                required
+                aria-invalid={winErr?.end !== undefined}
+                data-testid={`settings-execution-end-${String(index)}`}
               />
               {/* Owner feedback 2026-11-05: weekdays are picked from the seven
                   fixed values (multi-select), not typed as a comma list. */}
@@ -123,6 +178,7 @@ export function ExecutionFields({ draft, setDraft }: { draft: SettingsValue; set
                 multiple
                 value={window.days_of_week}
                 onValueChange={(next) => {
+                  onClearWindowError?.();
                   const picked = new Set<string>(next);
                   const windows = [...draft.windows];
                   windows[index] = {
@@ -135,6 +191,7 @@ export function ExecutionFields({ draft, setDraft }: { draft: SettingsValue; set
                 <SelectTrigger
                   className="h-8 w-56 text-xs"
                   aria-label={t("adminSettings.execution.weekdays")}
+                  aria-invalid={winErr?.days !== undefined}
                   data-testid={`settings-execution-weekdays-${String(index)}`}
                 >
                   <SelectValue placeholder={t("adminSettings.execution.weekdays")}>
@@ -158,12 +215,18 @@ export function ExecutionFields({ draft, setDraft }: { draft: SettingsValue; set
               <Button
                 size="icon"
                 variant="ghost"
-                onClick={() => { setDraft({ ...draft, windows: draft.windows.filter((_, i) => i !== index) }); }}
+                onClick={() => {
+                  onClearWindowError?.();
+                  setDraft({ ...draft, windows: draft.windows.filter((_, i) => i !== index) });
+                }}
               >
                 ×
               </Button>
             </div>
-          ))}
+            <FieldError message={firstErr} testId={`settings-execution-window-error-${String(index)}`} />
+            </div>
+            );
+          })}
           {draft.windows.length < 14 && (
             <Button
               size="sm"

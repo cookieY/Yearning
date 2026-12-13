@@ -50,7 +50,7 @@ const pgListIndexesSQL = `SELECT ic.relname, NOT i.indisunique, i.indisprimary,
  JOIN pg_class ic ON ic.oid = i.indexrelid
  CROSS JOIN LATERAL unnest(i.indkey) WITH ORDINALITY AS k(attnum, ord)
  LEFT JOIN pg_attribute pa ON pa.attrelid = tc.oid AND pa.attnum = k.attnum
- WHERE n.nspname = $1 AND tc.relname = $2
+ WHERE n.nspname = $1 AND tc.relname = $2 AND i.indisvalid AND i.indisready
  ORDER BY ic.relname, k.ord`
 
 const pgTableExistenceFactsSQL = `SELECT
@@ -75,6 +75,21 @@ const pgTableRowEstimateSQL = `SELECT CASE
  FROM pg_catalog.pg_class c
  JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
  WHERE n.nspname = $1 AND c.relname = $2 AND c.relkind IN ('r', 'p')`
+
+const pgListConstraintsSQL = `SELECT con.conname,
+ CASE con.contype
+  WHEN 'p' THEN 'PRIMARY KEY'
+  WHEN 'u' THEN 'UNIQUE'
+  WHEN 'f' THEN 'FOREIGN KEY'
+  WHEN 'c' THEN 'CHECK'
+  WHEN 'x' THEN 'EXCLUDE'
+  ELSE 'OTHER'
+ END
+ FROM pg_catalog.pg_constraint con
+ JOIN pg_catalog.pg_class c ON c.oid = con.conrelid
+ JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+ WHERE n.nspname = $1 AND c.relname = $2
+ ORDER BY con.conname`
 
 const pgIdentitySQL = `SELECT current_setting('server_version_num')::int, current_setting('server_version'),
  (SELECT oid::int FROM pg_database WHERE datname = current_database()), current_database()`
@@ -158,11 +173,48 @@ func parsePostgresExplain(columns []string, rows [][]string) (*ExplainFact, erro
 	if rowsN, ok := plan["Plan Rows"].(float64); ok {
 		fact.EstimatedRows = int64(math.Round(rowsN))
 	}
+	if strings.EqualFold(fact.AccessMethod, "ModifyTable") && fact.EstimatedRows == 0 {
+		if children, ok := plan["Plans"].([]any); ok {
+			var total float64
+			for _, rawChild := range children {
+				if child, ok := rawChild.(map[string]any); ok {
+					if childRows, ok := child["Plan Rows"].(float64); ok && childRows > 0 {
+						total += childRows
+					}
+				}
+			}
+			fact.EstimatedRows = int64(math.Round(total))
+		}
+	}
 	if cost, ok := plan["Total Cost"].(float64); ok {
 		fact.EstimatedCost = cost
 	}
-	if idx, ok := plan["Index Name"].(string); ok && idx != "" {
-		fact.IndexNames = append(fact.IndexNames, idx)
-	}
+	fact.IndexNames = collectPostgresExplainIndexNames(plan)
 	return fact, nil
+}
+
+func collectPostgresExplainIndexNames(plan map[string]any) []string {
+	var out []string
+	seen := make(map[string]bool)
+	var walk func(node map[string]any)
+	walk = func(node map[string]any) {
+		if node == nil {
+			return
+		}
+		if idx, ok := node["Index Name"].(string); ok && idx != "" && !seen[idx] {
+			seen[idx] = true
+			out = append(out, idx)
+		}
+		children, ok := node["Plans"].([]any)
+		if !ok {
+			return
+		}
+		for _, rawChild := range children {
+			if child, ok := rawChild.(map[string]any); ok {
+				walk(child)
+			}
+		}
+	}
+	walk(plan)
+	return out
 }

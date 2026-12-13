@@ -80,14 +80,13 @@ func newB6Fixture(t *testing.T) *b6Fixture {
 	db := testkit.OpenPG(t)
 	truncateAll(t, db)
 	// B3 table list excludes review domain tables; B6 must truncate them as well.
-	for _, tbl := range []string{
+	reviewTables := []string{
 		"evidence_raw_payloads", "evidence_facts", "review_finding_evidence", "review_findings",
 		"stage_review_snapshots", "sql_statements", "sql_fingerprint_groups", "review_runs",
 		"draft_sql_payloads", "idempotency_records",
-	} {
-		if err := db.Exec("truncate table " + tbl).Error; err != nil {
-			t.Fatalf("truncate %s: %v", tbl, err)
-		}
+	}
+	if err := db.Exec("truncate table " + strings.Join(reviewTables, ", ") + " cascade").Error; err != nil {
+		t.Fatalf("truncate review tables: %v", err)
 	}
 	crypter := testkit.NewCrypter(t)
 
@@ -151,22 +150,10 @@ func newB6Fixture(t *testing.T) *b6Fixture {
 	fx.owner = testClient{t: t, engine: engine, cookies: map[string]string{}}
 	fx.intruder = testClient{t: t, engine: engine, cookies: map[string]string{}}
 
-	// Identity setup: admin + owner + intruder.
-	if err := identitySvc.BootstrapAdmin(context.Background(), "b6-admin-pass-1"); err != nil {
-		t.Fatal(err)
-	}
-	if _, body, _ := fx.admin.login("admin", "b6-admin-pass-1"); errCode(body) != 0 {
-		t.Fatalf("admin login: %v", body)
-	}
-	fx.ownerID = fx.adminCreateUserB6(t, "carol", "carol-pass-123")
-	intruderID := fx.adminCreateUserB6(t, "mallory", "mallory-pass-123")
-	_ = intruderID
-	if _, body, _ := fx.owner.login("carol", "carol-pass-123"); errCode(body) != 0 {
-		t.Fatal("carol login failed")
-	}
-	if _, body, _ := fx.intruder.login("mallory", "mallory-pass-123"); errCode(body) != 0 {
-		t.Fatal("mallory login failed")
-	}
+	// Identity setup: admin + owner + intruder (reusing cached Argon2id hashes + direct session issuance).
+	seedTestUserWithSession(t, db, sessions, &fx.admin, "admin", "Administrator", "admin", "b6-admin-pass-1", true)
+	fx.ownerID = seedTestUserWithSession(t, db, sessions, &fx.owner, "carol", "carol", "user", "carol-pass-123", false)
+	seedTestUserWithSession(t, db, sessions, &fx.intruder, "mallory", "mallory", "user", "mallory-pass-123", false)
 
 	// Flow setup: rule set + dual datasources (with identity fingerprints) + approver carol + permission group.
 	ruleSetID := fx.insertRuleSet(t)

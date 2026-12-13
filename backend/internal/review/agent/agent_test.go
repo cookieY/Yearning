@@ -82,6 +82,10 @@ func TestSystemPromptInjectsSkillsAndKnowledge(t *testing.T) {
 	if !strings.Contains(prompt, "non-blocking advisory") || !strings.Contains(prompt, "advisory_max_severity: medium") {
 		t.Fatal("non-blocking advisory knowledge framing missing")
 	}
+	if !strings.Contains(prompt, "Attribution priority (highest to lowest)") ||
+		!strings.Contains(prompt, "never downgrade it to internal experience or an unbound observation") {
+		t.Fatal("attribution priority framing missing")
+	}
 }
 
 func TestMandatoryRuleInjectionUsesEffectiveCritical(t *testing.T) {

@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/go-sql-driver/mysql"
@@ -166,3 +167,20 @@ func (e *SanitizedError) Error() string {
 }
 
 func (e *SanitizedError) Unwrap() error { return e.Raw }
+
+// SanitizedErrorCode extracts the numeric MySQL error code or PostgreSQL SQLSTATE code
+// without exposing raw driver error text, SQL fragments, or object identifiers.
+func SanitizedErrorCode(err error) string {
+	if err == nil {
+		return ""
+	}
+	var me *mysql.MySQLError
+	if errors.As(err, &me) && me.Number != 0 {
+		return strconv.FormatUint(uint64(me.Number), 10)
+	}
+	var pe *pgconn.PgError
+	if errors.As(err, &pe) && pe.Code != "" {
+		return pe.Code
+	}
+	return ""
+}

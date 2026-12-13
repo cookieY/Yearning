@@ -35,7 +35,10 @@ function withRequestId(message: string, requestId: string | null): string {
  * and query access duration validation details while falling back to the standard
  * error display formatter.
  */
-export function describeQueryErrorText(display: ErrorDisplay): string {
+export function describeQueryErrorText(
+  display: ErrorDisplay,
+  options?: { approvalDisabledKey?: string },
+): string {
   const rawDetail = typeof display.detail === "string" ? display.detail.trim() : "";
   if (
     display.messageKey === "errors.QUERY_STATEMENT_REJECTED" &&
@@ -62,6 +65,15 @@ export function describeQueryErrorText(display: ErrorDisplay): string {
         );
       }
     }
+  }
+  if (
+    display.messageKey === "errors.INVALID_STATE_TRANSITION" &&
+    rawDetail === "query_approval_disabled"
+  ) {
+    return withRequestId(
+      i18next.t(options?.approvalDisabledKey ?? "query.errors.approvalDisabled"),
+      display.requestId,
+    );
   }
   return describeErrorText(display, { detailSeparator: " " });
 }

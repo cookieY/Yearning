@@ -237,8 +237,10 @@ describe("OrderDetailPage", () => {
     const dialog = screen.getByTestId("order-action-dialog");
     expect(dialog.textContent).toContain("\u64a4\u56de\u540e\u5de5\u5355\u7ec8\u6b62\u4e3a\u300c\u5df2\u64a4\u56de\u300d");
     expect(screen.queryByTestId("partial-execution-warning")).toBeNull();
-    // The confirm stays disabled until the mandatory reason is typed.
-    expect(screen.getByTestId("order-action-confirm")).toBeDisabled();
+    // Empty reason is blocked with inline validation error instead of disabling confirm.
+    expect(screen.getByTestId("order-action-confirm")).toBeEnabled();
+    await user.click(screen.getByTestId("order-action-confirm"));
+    expect(await screen.findByTestId("order-action-reason-error")).toBeVisible();
     await user.type(screen.getByTestId("order-action-reason"), "\u4e0d\u518d\u9700\u8981\u8be5\u53d8\u66f4");
     await user.click(screen.getByTestId("order-action-confirm"));
     await waitFor(() => {

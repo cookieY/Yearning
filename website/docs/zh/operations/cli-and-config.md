@@ -80,4 +80,28 @@ kubectl exec -it deploy/yearning-control-plane -n yearning -- /yearning --reset-
 | `YEARNING_OBSERVABILITY_INSTANCE_ID` | `observability.instance_id` | 空 | Pod / 节点实例标识 |
 | `YEARNING_SCHEMA_MIGRATIONS_DIR` | 仅环境变量 | `/usr/share/yearning/db-migrations` | Readiness `exact_schema_version` 校验使用的迁移目录 |
 | `YEARNING_RELEASE_FEED_UPSTREAM_URL` | `release_feed.upstream_url` | GitHub Releases | 自定义版本检测上游 URL |
+| `YEARNING_OUTBOUND_ALLOWED_HOSTS` | `outbound.allowed_hosts` | 空 | 逗号分隔的出站 SSRF 纯域名白名单（如企业内网/ZTNA 代理域名），拒绝 IP、通配符 `*`、端口与 URL；仅对精确匹配域名放行 RFC 2544 `198.18.0.0/15`（含 NAT64 封装），云元数据、回环、其他保留网段与 SelfGuard 仍无条件拦截 |
+| `YEARNING_OUTBOUND_ALLOW_LOOPBACK_DATASOURCE` | `outbound.allow_loopback_datasource` | `false` | 仅允许 `datasource` 与 `osc` 连接本机回环地址（不放开 AI / 通知 / OIDC / LDAP 等出站目标） |
+| `YEARNING_OUTBOUND_RELEASE_FEED_PROXY` | `outbound.release_feed_proxy` | 空 | 版本检测专用 `http://` 或 `https://` 出站代理 URL（仅作用于 `release_feed`） |
 | `YEARNING_ALLOW_LOOPBACK_TARGETS` | 仅环境变量 | `false` | 仅允许在 `development` 调试本机目标库；`production` 开启会直接拒绝启动 |
+
+### 3.1 出站 SSRF 域名白名单示例
+
+当企业 AI 网关、OIDC/LDAP 或通知服务经过内部零信任（ZTNA）/透明代理域名解析到 RFC 2544 网段（`198.18.0.0/15`）时，可通过环境变量或 `config.yaml` 显式放行：
+
+```bash
+export YEARNING_OUTBOUND_ALLOWED_HOSTS="gateway.corp.example,llm-proxy.corp.example"
+```
+
+等价 YAML 配置：
+
+```yaml
+outbound:
+  allowed_hosts:
+    - gateway.corp.example
+    - llm-proxy.corp.example
+  allow_loopback_datasource: false
+  release_feed_proxy: ""
+```
+
+安全边界：白名单仅接受纯 DNS 主机名（大小写不敏感，拒绝 IP 字面量、通配符 `*`、端口与路径），且仅对精确匹配的域名放行 `198.18.0.0/15`（含 NAT64 封装）；云元数据（`169.254.0.0/16`、`100.100.100.200` 等）、回环地址、其他保留网段及 SelfGuard 防护始终强制拦截。

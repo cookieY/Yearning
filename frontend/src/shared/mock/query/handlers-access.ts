@@ -78,7 +78,11 @@ export function queryAccessHandlers(): HttpHandler[] {
         (id) => !world.flowCapabilities.some((capability) => capability.datasource_id === id),
       );
       if (outside.length > 0) return HttpResponse.json(businessError(2014, "flow not granted"));
-      if (!approvalRequired()) return HttpResponse.json(businessError(1010, "approval disabled"));
+      if (!approvalRequired()) {
+        return HttpResponse.json(
+          businessError(1010, "approval disabled", { detail: "query_approval_disabled" }),
+        );
+      }
       if (!flowGrantEffective()) {
         return HttpResponse.json(businessError(2014, "flow not granted"));
       }
@@ -131,7 +135,11 @@ export function queryAccessHandlers(): HttpHandler[] {
       if (body?.decision !== "approve" && body?.decision !== "reject") {
         return HttpResponse.json(businessError(1001, "decision required"));
       }
-      if (!approvalRequired()) return HttpResponse.json(businessError(1010, "approval disabled"));
+      if (!approvalRequired()) {
+        return HttpResponse.json(
+          businessError(1010, "approval disabled", { detail: "query_approval_disabled" }),
+        );
+      }
       if (parseIfMatch(request) !== String(row.version)) {
         return HttpResponse.json(businessError(1004, "version mismatch"));
       }
@@ -283,6 +291,11 @@ export function queryAccessHandlers(): HttpHandler[] {
       const body = (await request.json().catch(() => null)) as { requested_until?: string; reason?: string } | null;
       if (!body?.requested_until || !body.reason || body.reason.length > 4096) {
         return HttpResponse.json(businessError(1001, "validation failed"));
+      }
+      if (!approvalRequired()) {
+        return HttpResponse.json(
+          businessError(1010, "approval disabled", { detail: "query_approval_disabled" }),
+        );
       }
       if (grant.state !== "active") return HttpResponse.json(businessError(4004, "grant not active"));
       // Renewal creates a NEW access request from the current flow template;

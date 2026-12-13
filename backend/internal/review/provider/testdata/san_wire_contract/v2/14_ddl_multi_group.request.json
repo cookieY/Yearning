@@ -92,7 +92,7 @@
         "ddl_charset": "utf8mb4",
         "ddl_column_comment_count": 0,
         "ddl_column_count": 2,
-        "ddl_default_count": 1,
+        "ddl_default_count": 0,
         "ddl_has_auto_increment": true,
         "ddl_has_float_double": false,
         "ddl_has_foreign_key": false,

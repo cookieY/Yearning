@@ -18,6 +18,7 @@ const (
 	ValidityOperationAlter    ValidityOperation = "alter"
 	ValidityOperationDrop     ValidityOperation = "drop"
 	ValidityOperationTruncate ValidityOperation = "truncate"
+	ValidityOperationComment  ValidityOperation = "comment"
 )
 
 // ValidityObjectKind is one of the object classes covered by the bounded
@@ -25,9 +26,10 @@ const (
 type ValidityObjectKind string
 
 const (
-	ValidityObjectTable  ValidityObjectKind = "table"
-	ValidityObjectColumn ValidityObjectKind = "column"
-	ValidityObjectIndex  ValidityObjectKind = "index"
+	ValidityObjectTable      ValidityObjectKind = "table"
+	ValidityObjectColumn     ValidityObjectKind = "column"
+	ValidityObjectIndex      ValidityObjectKind = "index"
+	ValidityObjectConstraint ValidityObjectKind = "constraint"
 )
 
 // ValidityCondition records conditional DDL syntax that turns an otherwise
@@ -93,6 +95,35 @@ type StatementValidity struct {
 	Requirements        []ValidityRequirement `json:"requirements,omitempty"`
 	Effects             []ValidityEffect      `json:"effects,omitempty"`
 	Unsupported         string                `json:"unsupported,omitempty"`
+}
+
+// IsUnmodeledSyntax reports whether the statement is syntactically valid DDL
+// outside the bounded existence simulator's scope (as opposed to a parse
+// fallback, mapper failure, or engine-unsupported conditional DDL).
+func (v StatementValidity) IsUnmodeledSyntax() bool {
+	if v.Complete {
+		return false
+	}
+	switch v.Unsupported {
+	case "unsupported_view",
+		"create_table_as_select",
+		"unsupported_schema_object",
+		"unsupported_create_object",
+		"unsupported_drop_object",
+		"unsupported_alter_object",
+		"unsupported_alter_action",
+		"unsupported_add_action",
+		"unsupported_drop_action",
+		"unsupported_modify_action",
+		"unsupported_alter_column_action",
+		"unsupported_operation",
+		"unsupported_standalone_index",
+		"unsupported_alter_constraint",
+		"unsupported_sequential_alter_actions":
+		return true
+	default:
+		return false
+	}
 }
 
 type validityBuilder struct {
@@ -271,7 +302,21 @@ func (b *validityBuilder) parseAlterAction(
 			return nil
 		}
 		if hasAnyWord(b.toks, first+1, end, "primary", "unique", "foreign", "check", "constraint") {
-			b.invalidate("unsupported_alter_constraint")
+			cond := conditionFromSpan(b.toks, first+1, end)
+			if constraints := b.rolePositions(first+1, end, privacy.KindConstraint, RelationDefine); len(constraints) > 0 {
+				object, ok := b.objectAt(constraints[0])
+				if !ok {
+					b.invalidate("unmapped_add_constraint")
+					return nil
+				}
+				b.addRequirement(ValidityRequirement{
+					Object: object, State: ValidityRequirementAbsent, Condition: cond,
+				})
+				b.out.Effects = append(b.out.Effects, ValidityEffect{
+					Action: ValidityEffectCreate, Object: object, Condition: cond,
+				})
+			}
+			b.addObjectRequirements(first+1, end, true)
 			return nil
 		}
 		b.invalidate("unsupported_add_action")
@@ -310,7 +355,22 @@ func (b *validityBuilder) parseAlterAction(
 			})
 			return nil
 		}
-		if hasAnyWord(b.toks, p, end, "primary", "foreign", "constraint", "check") {
+		if constraints := b.rolePositions(first+1, end, privacy.KindConstraint, RelationTarget); len(constraints) > 0 {
+			condition = conditionFromSpan(b.toks, first+1, end)
+			object, ok := b.objectAt(constraints[0])
+			if !ok {
+				b.invalidate("unmapped_drop_constraint")
+				return nil
+			}
+			b.addRequirement(ValidityRequirement{
+				Object: object, State: ValidityRequirementPresent, Condition: condition,
+			})
+			b.out.Effects = append(b.out.Effects, ValidityEffect{
+				Action: ValidityEffectDrop, Object: object, Condition: condition,
+			})
+			return nil
+		}
+		if hasAnyWord(b.toks, first+1, end, "primary", "foreign", "constraint", "check") {
 			b.invalidate("unsupported_alter_constraint")
 			return nil
 		}
@@ -333,7 +393,26 @@ func (b *validityBuilder) parseAlterAction(
 			Condition: ValidityConditionNone,
 		})
 	case "change":
-		b.invalidate("unsupported_change_action")
+		oldCols := b.rolePositions(first+1, end, privacy.KindColumn, RelationTarget)
+		newCols := b.rolePositions(first+1, end, privacy.KindColumn, RelationDefine)
+		if len(oldCols) == 0 || len(newCols) == 0 {
+			b.invalidate("unsupported_change_action")
+			return nil
+		}
+		oldObj, oldOK := b.objectAt(oldCols[0])
+		newObj, newOK := b.objectAt(newCols[0])
+		if !oldOK || !newOK {
+			b.invalidate("unmapped_change_column")
+			return nil
+		}
+		if oldObj == newObj {
+			b.addRequirement(ValidityRequirement{
+				Object: oldObj, State: ValidityRequirementPresent, Condition: ValidityConditionNone,
+			})
+		} else {
+			b.addRename(table, oldObj, newObj)
+		}
+		b.addObjectRequirements(first+1, end, true)
 	case "alter":
 		columns := b.rolePositions(first+1, end, privacy.KindColumn, "")
 		if len(columns) == 0 {
@@ -350,7 +429,11 @@ func (b *validityBuilder) parseAlterAction(
 			Condition: ValidityConditionNone,
 		})
 	case "convert", "enable", "disable", "validate", "owner", "cluster",
-		"set", "attach", "detach", "replica":
+		"set", "attach", "detach", "replica",
+		"engine", "comment", "auto_increment", "character", "charset", "default",
+		"collate", "algorithm", "lock", "row_format", "key_block_size", "checksum",
+		"delay_key_write", "stats_persistent", "stats_auto_recalc", "stats_sample_pages",
+		"pack_keys", "insert_method", "compression", "tablespace", "force":
 		b.addObjectRequirements(first+1, end, true)
 	default:
 		b.invalidate("unsupported_alter_action")

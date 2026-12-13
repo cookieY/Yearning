@@ -342,11 +342,15 @@ export default function SubmissionWizard({ mode }: { mode: "create" | "draft" })
               flowsErrorDetail={flowsQuery.error}
               flowsSuccess={flowsQuery.isSuccess}
               selectedFlowId={selectedFlowId}
+              flowError={stepError === t("precheck.wizard.error.needFlow") ? stepError : null}
               onRetryFlows={() => void flowsQuery.refetch()}
               onSelectFlow={(id) => {
                 setSelectedFlowId(id);
                 setSchemasRequested(false);
                 updateTargetDatabase("");
+                if (stepError === t("precheck.wizard.error.needFlow")) {
+                  setStepError(null);
+                }
               }}
               primaryTargetStage={primaryTargetStage}
               isPostgresTargetStage={isPostgresTargetStage}
@@ -392,7 +396,7 @@ export default function SubmissionWizard({ mode }: { mode: "create" | "draft" })
               }
               metaRollbackEnabled={metaRollbackEnabled}
               createRollbackEnabled={createRollbackEnabled}
-              stepError={stepError}
+              stepError={stepError === t("precheck.wizard.error.needTitle") ? stepError : null}
               draft={draft}
               onTitleChange={(value) => {
                 metadataEditRevisionRef.current += 1;

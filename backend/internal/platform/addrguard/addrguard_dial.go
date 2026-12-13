@@ -44,6 +44,66 @@ func SetAllowLoopbackDatasourceForTest(enabled bool) (restore func()) {
 	return func() { allowLoopbackDSOverride.Store(prev) }
 }
 
+func normalizeAllowedHost(host string) string {
+	h := strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(host), "."))
+	if h == "" || strings.ContainsAny(h, " \t\r\n*:/") {
+		return ""
+	}
+	if parseHostIPLiteral(h) != nil {
+		return ""
+	}
+	return strings.ToLower(h)
+}
+
+func buildAllowedHostSet(hosts []string) map[string]struct{} {
+	set := make(map[string]struct{}, len(hosts))
+	for _, raw := range hosts {
+		if norm := normalizeAllowedHost(raw); norm != "" {
+			set[norm] = struct{}{}
+		}
+	}
+	return set
+}
+
+// SetAllowedHosts configures the deployment allowlist of internal hostnames that may resolve to
+// RFC 2544 benchmark/gateway proxy space (198.18.0.0/15); metadata, loopback, and SelfGuard remain denied.
+func SetAllowedHosts(hosts []string) {
+	if len(hosts) == 0 {
+		allowedHosts.Store(nil)
+		return
+	}
+	set := buildAllowedHostSet(hosts)
+	if len(set) == 0 {
+		allowedHosts.Store(nil)
+		return
+	}
+	allowedHosts.Store(&set)
+}
+
+// SetAllowedHostsForTest deterministically overrides outbound.allowed_hosts in tests.
+func SetAllowedHostsForTest(hosts []string) (restore func()) {
+	set := buildAllowedHostSet(hosts)
+	prev := allowedHostsOverride.Swap(&set)
+	return func() { allowedHostsOverride.Store(prev) }
+}
+
+// IsAllowedHost reports whether host is explicitly listed in outbound.allowed_hosts.
+func IsAllowedHost(host string) bool {
+	norm := normalizeAllowedHost(host)
+	if norm == "" {
+		return false
+	}
+	set := allowedHostsOverride.Load()
+	if set == nil {
+		set = allowedHosts.Load()
+	}
+	if set == nil {
+		return false
+	}
+	_, ok := (*set)[norm]
+	return ok
+}
+
 // SetDialerResolverForTest injects a custom *net.Resolver used by GuardedDialer* in tests (e.g. DNS rebinding stubs).
 func SetDialerResolverForTest(r *net.Resolver) (restore func()) {
 	prev := dialerResolverForTestPtr.Swap(r)
@@ -495,8 +555,9 @@ func ValidateHostFor(ctx context.Context, purpose Purpose, host string, resolver
 	if err != nil || len(ips) == 0 {
 		return nil
 	}
+	hostAllowed := IsAllowedHost(host)
 	for _, ip := range ips {
-		if verr := ValidateIPFor(purpose, ip); verr != nil {
+		if verr := validateIPFor(purpose, ip, hostAllowed); verr != nil {
 			return verr
 		}
 	}
@@ -524,8 +585,9 @@ func ValidateEndpointFor(ctx context.Context, purpose Purpose, host string, port
 	if err != nil || len(ips) == 0 {
 		return nil
 	}
+	hostAllowed := IsAllowedHost(host)
 	for _, ip := range ips {
-		if verr := ValidateIPFor(purpose, ip); verr != nil {
+		if verr := validateIPFor(purpose, ip, hostAllowed); verr != nil {
 			return verr
 		}
 		if serr := checkSelfTarget(purpose, ip, port, targetDBName, allowEmptyDS); serr != nil {
@@ -536,6 +598,10 @@ func ValidateEndpointFor(ctx context.Context, purpose Purpose, host string, port
 }
 
 func controlGuardFor(purpose Purpose, targetDBName string) func(network, address string, _ syscall.RawConn) error {
+	return controlGuardForHost(purpose, targetDBName, false)
+}
+
+func controlGuardForHost(purpose Purpose, targetDBName string, hostAllowed bool) func(network, address string, _ syscall.RawConn) error {
 	return func(network, address string, _ syscall.RawConn) error {
 		if network == "unix" || network == "unixgram" || network == "unixpacket" {
 			return ErrUnixSocket
@@ -555,7 +621,7 @@ func controlGuardFor(purpose Purpose, targetDBName string) func(network, address
 		if ip == nil {
 			return forbiddenIP{ErrAddressForbidden, "dial address is not an IP literal"}
 		}
-		if verr := ValidateIPFor(purpose, ip); verr != nil {
+		if verr := validateIPFor(purpose, ip, hostAllowed); verr != nil {
 			return verr
 		}
 		return CheckSelfTargetFor(purpose, ip, port, targetDBName)
@@ -572,11 +638,20 @@ func GuardedDialerFor(purpose Purpose, timeout time.Duration) *net.Dialer {
 	return GuardedDialerForDatabase(purpose, "", timeout)
 }
 
+// GuardedDialerForHost returns a net.Dialer honoring outbound.allowed_hosts for hostname dialing.
+func GuardedDialerForHost(purpose Purpose, host string, timeout time.Duration) *net.Dialer {
+	return guardedDialerForDatabase(purpose, "", IsAllowedHost(host), timeout)
+}
+
 // GuardedDialerForDatabase returns a guarded net.Dialer carrying the target database name for metadata-DB isolation.
 func GuardedDialerForDatabase(purpose Purpose, targetDBName string, timeout time.Duration) *net.Dialer {
+	return guardedDialerForDatabase(purpose, targetDBName, false, timeout)
+}
+
+func guardedDialerForDatabase(purpose Purpose, targetDBName string, hostAllowed bool, timeout time.Duration) *net.Dialer {
 	d := &net.Dialer{
 		Timeout: timeout,
-		Control: controlGuardFor(purpose, targetDBName),
+		Control: controlGuardForHost(purpose, targetDBName, hostAllowed),
 	}
 	if tr := dialerResolverForTestPtr.Load(); tr != nil {
 		d.Resolver = tr
@@ -603,7 +678,11 @@ func DialFuncForDatabase(purpose Purpose, targetDBName string, timeout time.Dura
 		if len(addr) > 0 && addr[0] == '/' {
 			return nil, ErrUnixSocket
 		}
-		d := GuardedDialerForDatabase(purpose, targetDBName, timeout)
+		hostAllowed := false
+		if dialHost, _, err := net.SplitHostPort(addr); err == nil {
+			hostAllowed = IsAllowedHost(dialHost)
+		}
+		d := guardedDialerForDatabase(purpose, targetDBName, hostAllowed, timeout)
 		return d.DialContext(ctx, network, addr)
 	}
 }

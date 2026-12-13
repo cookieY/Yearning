@@ -71,6 +71,7 @@ type stagePromptRequest struct {
 	evidenceIncomplete bool
 	localePending      bool
 	schemaPending      bool
+	duplicateToolRetry bool
 	cachedSANGroups    *[]provider.AnonymizedGroup
 }
 
@@ -140,6 +141,7 @@ func buildSANStageRequest(ctx context.Context, in stagePromptRequest) (provider.
 		EvidenceIncomplete: in.evidenceIncomplete,
 		LocaleRetry:        in.localePending,
 		SchemaRetry:        in.schemaPending,
+		DuplicateToolRetry: in.duplicateToolRetry,
 	})
 
 	evidenceOut := in.sanEvidence
@@ -302,7 +304,8 @@ func translateSANToolArgsToTokens(
 			}
 			tok := lookupTableTokenForSAN(mapper, binding, physSchema, rawSchema, rawTable)
 			if tok == "" {
-				return nil, false
+				delete(out, "table")
+				return out, false
 			}
 			out["table"] = tok
 		}

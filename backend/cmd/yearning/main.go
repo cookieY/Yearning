@@ -132,6 +132,7 @@ func runServe(ctx context.Context, args []string) error {
 	}
 	applyInstanceDefaults(&cfg)
 	addrguard.SetAllowLoopbackDatasource(cfg.Outbound.AllowLoopbackDatasource)
+	addrguard.SetAllowedHosts(cfg.Outbound.AllowedHosts)
 	if dbPort, perr := strconv.Atoi(strings.TrimSpace(cfg.Database.Port)); perr == nil && dbPort > 0 {
 		addrguard.RegisterMetadataDB(ctx, cfg.Database.Host, dbPort, cfg.Database.DBName)
 	}
@@ -313,6 +314,11 @@ func runServe(ctx context.Context, args []string) error {
 		}
 	}()
 
+	disableCSRF := cfg.Environment != "production" && config.DisableCSRFEnabled()
+	if disableCSRF {
+		logger.Warn("CSRF protection disabled (development only)", zap.String("env", config.DisableCSRFEnv))
+	}
+
 	wiredDeps, err := httpapi.BuildServeDeps(ctx, httpapi.ServeDeps{
 		Logger:       logger,
 		Readiness:    readiness,
@@ -331,6 +337,7 @@ func runServe(ctx context.Context, args []string) error {
 		// NEW-AUTH-01: trusted proxy CIDRs (empty/nil = trust no proxies, direct-connection semantics).
 		TrustedProxies:   cfg.TrustedProxies,
 		DevViewAsEnabled: cfg.Environment == "development",
+		DisableCSRF:      disableCSRF,
 		RealtimeHub:      hub,
 		B3: &httpapi.B3Deps{
 			Identity:     identitySvc,

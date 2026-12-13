@@ -281,6 +281,8 @@ func (w *walker) parseStatement() {
 		w.parseTruncateBody()
 	case "rename":
 		w.parseRenameBody()
+	case "comment":
+		w.parseCommentBody()
 	default:
 		w.fail()
 	}

@@ -7828,6 +7828,12 @@ components:
               Active platform display timezone configured under general
               settings (IANA timezone identifier, e.g. Asia/Shanghai or UTC).
             type: string
+          query_approval_enabled:
+            description: >-
+              Whether global query access approval is currently enabled
+              (query.approval_enabled). Absent defaults to true for
+              fail-closed compatibility.
+            type: boolean
     ChangeMyPasswordRequest:
       type: object
       additionalProperties: false

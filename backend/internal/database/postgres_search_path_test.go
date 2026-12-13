@@ -13,7 +13,7 @@ import (
 	"testing"
 )
 
-var _ searchPathDDLExecutor = (*postgresAdapter)(nil)
+var _ searchPathDDLInspectedExecutor = (*postgresAdapter)(nil)
 
 func TestPostgresSearchPathValidate(t *testing.T) {
 	t.Parallel()
@@ -410,17 +410,17 @@ func TestExecuteDDLWithSearchPathBeforeSendReportsProvablePreSendFailures(t *tes
 	adapter := NewPostgreSQLAdapter(
 		Endpoint{CompatibilityMod: "postgresql"}, AdapterOptions{},
 	)
-	if _, ok := adapter.(searchPathDDLExecutor); !ok {
-		t.Fatalf("adapter type %T does not implement searchPathDDLExecutor", adapter)
+	if _, ok := adapter.(searchPathDDLInspectedExecutor); !ok {
+		t.Fatalf("adapter type %T does not implement searchPathDDLInspectedExecutor", adapter)
 	}
 	invalid := &PurposePool{
 		engine: "postgresql", purpose: PurposeExecution,
 	}
 	called := false
-	_, err := ExecuteDDLWithSearchPathBeforeSend(
+	_, err := ExecuteDDLWithSearchPathInspectedBeforeSend(
 		context.Background(), adapter, invalid, []string{`unsafe"name`},
 		"CREATE TABLE should_not_run (id integer)",
-		func(context.Context) error {
+		func(context.Context, *sql.Conn) error {
 			called = true
 			return nil
 		},
@@ -444,10 +444,10 @@ func TestExecuteDDLWithSearchPathBeforeSendReportsProvablePreSendFailures(t *tes
 		db: db, engine: "postgresql", purpose: PurposeExecution,
 		execCancels: map[string]context.CancelFunc{}, execBackends: map[string]int64{},
 	}
-	_, err = ExecuteDDLWithSearchPathBeforeSend(
+	_, err = ExecuteDDLWithSearchPathInspectedBeforeSend(
 		context.Background(), adapter, closedPool, []string{"public"},
 		"CREATE TABLE should_not_run (id integer)",
-		func(context.Context) error {
+		func(context.Context, *sql.Conn) error {
 			called = true
 			return nil
 		},
@@ -457,143 +457,6 @@ func TestExecuteDDLWithSearchPathBeforeSendReportsProvablePreSendFailures(t *tes
 	}
 	if called {
 		t.Fatal("beforeSend ran after connection initialization failed")
-	}
-}
-
-func TestResolvePostgresRelationValidationAndSelection(t *testing.T) {
-	t.Parallel()
-
-	path := validSearchPathForTest()
-	for name, tc := range map[string]struct {
-		pool     *PurposePool
-		path     PostgresSearchPath
-		relation string
-		want     error
-	}{
-		"nil pool": {
-			path: path, relation: "orders", want: ErrPostgresSearchPathUnavailable,
-		},
-		"wrong engine": {
-			pool:     &PurposePool{engine: "mysql", purpose: PurposeReview},
-			path:     path,
-			relation: "orders",
-			want:     ErrPostgresSearchPathUnavailable,
-		},
-		"wrong purpose": {
-			pool:     &PurposePool{engine: "postgresql", purpose: PurposeQuery},
-			path:     path,
-			relation: "orders",
-			want:     ErrPostgresSearchPathUnavailable,
-		},
-		"invalid snapshot": {
-			pool:     &PurposePool{engine: "postgresql", purpose: PurposeReview},
-			path:     PostgresSearchPath{},
-			relation: "orders",
-			want:     ErrPostgresSearchPathUnavailable,
-		},
-		"invalid relation": {
-			pool:     &PurposePool{engine: "postgresql", purpose: PurposeReview},
-			path:     path,
-			relation: `orders"`,
-			want:     ErrPostgresRelationUnresolved,
-		},
-	} {
-		name, tc := name, tc
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			_, _, err := ResolvePostgresRelation(context.Background(), tc.pool, tc.path, tc.relation)
-			if !errors.Is(err, tc.want) {
-				t.Fatalf("error = %v, want %v", err, tc.want)
-			}
-		})
-	}
-
-	db := newCoverageFakeDB(func(context.Context) (driver.Conn, error) {
-		return &searchPathCoverageConn{session: &searchPathCoverageSession{
-			execHook: func(context.Context, string) (driver.Result, error) {
-				return driver.RowsAffected(0), nil
-			},
-			queryHook: func(_ context.Context, _ string, args []driver.NamedValue) (driver.Rows, error) {
-				schema, _ := args[0].Value.(string)
-				var relkind driver.Value
-				if schema == "deploy_user" {
-					relkind = "r"
-				}
-				return &searchPathCoverageRows{
-					columns: []string{"exists", "usage", "relkind"},
-					values:  [][]driver.Value{{true, true, relkind}},
-				}, nil
-			},
-		}}, nil
-	}, nil)
-	t.Cleanup(func() { _ = db.Close() })
-	pool := newCoveragePurposePool(db, "postgresql", PurposeReview)
-
-	got, found, err := ResolvePostgresRelation(context.Background(), pool, path, "orders")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !found || got.Schema != "deploy_user" || got.Name != "orders" || got.Kind != PostgresRelationTable {
-		t.Fatalf("relation = %+v found=%v, want deploy_user.orders table", got, found)
-	}
-
-	tests := map[string]struct {
-		row     []driver.Value
-		rowErr  error
-		wantErr error
-		found   bool
-	}{
-		"query failure": {
-			rowErr: errors.New("catalog query failed"), wantErr: ErrPostgresSearchPathUnavailable,
-		},
-		"schema absent": {
-			row:     []driver.Value{false, false, nil},
-			wantErr: ErrPostgresSearchPathUnavailable,
-		},
-		"schema usage absent": {
-			row:     []driver.Value{true, false, nil},
-			wantErr: ErrPostgresSearchPathUnavailable,
-		},
-		"absent relation": {
-			row: []driver.Value{true, true, nil},
-		},
-	}
-	for name, tc := range tests {
-		name, tc := name, tc
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			db := newCoverageFakeDB(func(context.Context) (driver.Conn, error) {
-				return &searchPathCoverageConn{session: &searchPathCoverageSession{
-					execHook: func(context.Context, string) (driver.Result, error) {
-						return driver.RowsAffected(0), nil
-					},
-					queryHook: func(context.Context, string, []driver.NamedValue) (driver.Rows, error) {
-						if tc.rowErr != nil {
-							return nil, tc.rowErr
-						}
-						return &searchPathCoverageRows{
-							columns: []string{"exists", "usage", "relkind"},
-							values:  [][]driver.Value{tc.row},
-						}, nil
-					},
-				}}, nil
-			}, nil)
-			t.Cleanup(func() { _ = db.Close() })
-			pool := newCoveragePurposePool(db, "postgresql", PurposeReview)
-
-			_, found, err := ResolvePostgresRelation(
-				context.Background(), pool, path, "orders",
-			)
-			if tc.wantErr != nil {
-				if !errors.Is(err, tc.wantErr) || found {
-					t.Fatalf("error = %v found=%v, want %v and false", err, found, tc.wantErr)
-				}
-				return
-			}
-			if err != nil || found != tc.found {
-				t.Fatalf("found = %v error = %v, want found=%v nil error", found, err, tc.found)
-			}
-		})
 	}
 }
 
@@ -793,9 +656,9 @@ func TestExecuteDDLWithSearchPathFailureClassification(t *testing.T) {
 		name, tc := name, tc
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			result, err := ExecuteDDLWithSearchPathBeforeSend(
+			result, err := ExecuteDDLWithSearchPathInspectedBeforeSend(
 				context.Background(), tc.adapter, tc.pool, tc.path, tc.statementSQL,
-				func(context.Context) error {
+				func(context.Context, *sql.Conn) error {
 					t.Fatal("beforeSend must not run for precondition failure")
 					return nil
 				},
@@ -875,9 +738,9 @@ func TestExecuteDDLWithSearchPathExecutionBoundaries(t *testing.T) {
 				Endpoint{CompatibilityMod: "postgresql"}, AdapterOptions{},
 			)
 			beforeCalled := false
-			result, err := ExecuteDDLWithSearchPathBeforeSend(
+			result, err := ExecuteDDLWithSearchPathInspectedBeforeSend(
 				context.Background(), adapter, pool, []string{"public"}, targetSQL,
-				func(context.Context) error {
+				func(context.Context, *sql.Conn) error {
 					beforeCalled = true
 					return tc.beforeSendErr
 				},
@@ -907,7 +770,7 @@ func TestExecuteDDLWithSearchPathExecutionBoundaries(t *testing.T) {
 				return
 			}
 			if err != nil {
-				t.Fatalf("ExecuteDDLWithSearchPathBeforeSend() error = %v", err)
+				t.Fatalf("ExecuteDDLWithSearchPathInspectedBeforeSend() error = %v", err)
 			}
 			if result == nil || result.SendBoundary != SendBoundarySent {
 				t.Fatalf("result = %+v, want sent statement result", result)
@@ -954,12 +817,12 @@ func TestExecuteDDLWithSearchPathWrapperDelegates(t *testing.T) {
 			t.Cleanup(func() { _ = db.Close() })
 			pool := newCoveragePurposePool(db, tc.engine, PurposeExecution)
 
-			result, err := ExecuteDDLWithSearchPath(
+			result, err := ExecuteDDLWithSearchPathInspectedBeforeSend(
 				context.Background(), adapter, pool, tc.path,
-				"CREATE TABLE t (id integer)",
+				"CREATE TABLE t (id integer)", nil,
 			)
 			if err != nil {
-				t.Fatalf("ExecuteDDLWithSearchPath() error = %v", err)
+				t.Fatalf("ExecuteDDLWithSearchPathInspectedBeforeSend() error = %v", err)
 			}
 			if result == nil || result.Outcome != OutcomeSuccess || result.AffectedRows != 1 {
 				t.Fatalf("result = %+v, want successful one-row DDL result", result)

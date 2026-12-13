@@ -76,9 +76,10 @@ func (r *AgentRunner) reviewStageCore(ctx context.Context, db *gorm.DB, run *per
 		return "", err
 	}
 	out := &stageOutcome{
-		mapper:             runMapper,
-		evidenceIncomplete: !contextComplete || !inj.knowledgeScopeComplete[snap.ID],
-		incompleteReason:   incompleteReason,
+		mapper:                 runMapper,
+		evidenceIncomplete:     !contextComplete || !inj.knowledgeScopeComplete[snap.ID],
+		hardEvidenceIncomplete: !contextComplete || !inj.knowledgeScopeComplete[snap.ID],
+		incompleteReason:       incompleteReason,
 	}
 	deadline := time.Now().Add(time.Duration(rb.MaxDurationSec) * time.Second)
 	binding := schemaBindings[snap.StagePosition]
@@ -100,25 +101,50 @@ func (r *AgentRunner) reviewStageCore(ctx context.Context, db *gorm.DB, run *per
 		outputLocale:   outputLocale,
 		rb:             rb,
 		deadline:       deadline,
+		validity:       validity,
 	}
-	planRes, planErr := r.planAndExecuteStageBatches(ctx, stagePlanningInput{
+	planInput := stagePlanningInput{
 		singleBatchStageInput: baseInput,
 		objectScope:           objectScope,
 		contextComplete:       contextComplete,
 		incompleteReason:      incompleteReason,
 		out:                   out,
-	})
+	}
+	pre, preErr := r.prepareStagePolicyAndPrehydrate(ctx, planInput)
+	if preErr != nil {
+		return "", preErr
+	}
+	preRes, ffErr := r.preAIDeterministicFailFast(ctx, planInput, &pre, schemaBindings, validity)
+	if ffErr != nil {
+		return "", ffErr
+	}
+	if preRes.blocked {
+		return out.outcome, commit(ctx, out)
+	}
+	planRes, planErr := r.planAndExecuteStageBatchesWithPreplan(ctx, planInput, &pre)
 	if planErr != nil {
 		return "", planErr
 	}
+	out.evidence = append(out.evidence, preRes.backfillEvidence...)
+	out.toolCalls = append(out.toolCalls, preRes.backfillToolCalls...)
 
 	objectScope = planRes.objectScope
 	policyObjects := planRes.policyObjects
 	evidenceRefs := planRes.evidenceRefs
 	sanEvidenceRefs := planRes.sanEvidenceRefs
 	cachedSANGroups := planRes.cachedSANGroups
+	explainRowsByGroup := planRes.explainRowsByGroup
+	if explainRowsByGroup == nil {
+		explainRowsByGroup = map[string]int64{}
+	}
+	for gid, rows := range preRes.explainRows {
+		if prev, exists := explainRowsByGroup[gid]; !exists || rows > prev {
+			explainRowsByGroup[gid] = rows
+		}
+	}
 	lastResult := planRes.lastResult
 	lastResp := planRes.lastResp
+	provenInvalidShortCircuit := false
 
 	if planRes.runSingleBatch {
 		factByHash := map[string]string{}
@@ -129,17 +155,20 @@ func (r *AgentRunner) reviewStageCore(ctx context.Context, db *gorm.DB, run *per
 				planRes.prehydratedStore.singleBatchHandoff(), out, factByHash, seenStoredCalls,
 			)
 		}
+		evidenceRefs = append(evidenceRefs, preRes.addedEvidence...)
+		sanEvidenceRefs = append(sanEvidenceRefs, preRes.addedSANEvidence...)
 		singleState := &singleBatchStageState{
-			out:              out,
-			objectScope:      objectScope,
-			policyObjects:    policyObjects,
-			evidenceRefs:     evidenceRefs,
-			sanEvidenceRefs:  sanEvidenceRefs,
-			cachedSANGroups:  &cachedSANGroups,
-			factByHash:       factByHash,
-			executedCalls:    map[string]string{},
-			seenStoredCalls:  seenStoredCalls,
-			prehydratedBySig: prehydratedBySig,
+			out:                out,
+			objectScope:        objectScope,
+			policyObjects:      policyObjects,
+			evidenceRefs:       evidenceRefs,
+			sanEvidenceRefs:    sanEvidenceRefs,
+			cachedSANGroups:    &cachedSANGroups,
+			explainRowsByGroup: explainRowsByGroup,
+			factByHash:         factByHash,
+			executedCalls:      map[string]string{},
+			seenStoredCalls:    seenStoredCalls,
+			prehydratedBySig:   prehydratedBySig,
 		}
 		baseInput.precompiled = planRes.precompiled
 		baseInput.hasPrecompiled = planRes.hasPrecompiled
@@ -149,18 +178,28 @@ func (r *AgentRunner) reviewStageCore(ctx context.Context, db *gorm.DB, run *per
 		objectScope = singleState.objectScope
 		policyObjects = singleState.policyObjects
 		evidenceRefs = singleState.evidenceRefs
+		sanEvidenceRefs = singleState.sanEvidenceRefs
+		explainRowsByGroup = singleState.explainRowsByGroup
 		lastResult = singleState.lastResult
 		lastResp = singleState.lastResp
+		provenInvalidShortCircuit = singleState.provenInvalidShortCircuit
+	} else {
+		evidenceRefs = append(evidenceRefs, preRes.addedEvidence...)
+		sanEvidenceRefs = append(sanEvidenceRefs, preRes.addedSANEvidence...)
 	}
 
 	if out.outcome == "" && lastResp != nil {
 		out.outcome = lastResp.Outcome
 	}
-	if lastResp == nil || len(lastResp.ToolRequests) > 0 {
+	if !provenInvalidShortCircuit && (lastResp == nil || len(lastResp.ToolRequests) > 0) {
 		out.evidenceIncomplete = true
+		out.hardEvidenceIncomplete = true
+		setIncompleteReason(out, "model_turn_limit_reached")
 	}
 	if !objectScope.observed(evidenceRefs) || !metadataAdditionalFactsObserved(append(append([]provider.AnonymizedGroup{}, groups...), provider.AnonymizedGroup{Objects: policyObjects}), evidenceRefs) {
 		out.evidenceIncomplete = true
+		out.hardEvidenceIncomplete = true
+		setIncompleteReason(out, "coverage_incomplete")
 	}
 	validityRes, technicalFindings, validityProof, err := validity(ctx, db, run,
 		schemaBindings[snap.StagePosition], runMapper, stageEngine, outputLocale, evidenceRefs)
@@ -168,8 +207,13 @@ func (r *AgentRunner) reviewStageCore(ctx context.Context, db *gorm.DB, run *per
 		return "", err
 	}
 	out.findings = append(out.findings, technicalFindings...)
+	if validityRes.Status == ValidityInvalid && stageHasBlockingFinding(technicalFindings) {
+		out.provenInvalidExecution = true
+	}
 	if validityRes.Status == ValidityUnknown {
 		out.evidenceIncomplete = true
+		out.hardEvidenceIncomplete = true
+		setIncompleteReason(out, "coverage_incomplete")
 	}
 	if out.evidenceIncomplete {
 		out.outcome = "partial"
@@ -179,25 +223,50 @@ func (r *AgentRunner) reviewStageCore(ctx context.Context, db *gorm.DB, run *per
 	// rather than silently degrading to model_only.
 	out.evidenceUnavailable = len(evidenceRefs) == 0
 	if lastResp == nil {
-		out.summary = map[string]any{"stage_position": snap.StagePosition, "model_outcome": "partial",
+		setIncompleteReason(out, "model_turn_limit_reached")
+		if out.provenInvalidExecution {
+			finalizeStageOutcomeConvergence(out)
+			if out.outcome != "partial" {
+				out.acceptedSummary = preconditionBlockedSummary(outputLocale)
+				out.acceptedOutputLocale = outputLocale
+			}
+		}
+		out.summary = map[string]any{"stage_position": snap.StagePosition, "model_outcome": out.outcome,
 			"evidence_unavailable": out.evidenceUnavailable, "execution_validity": validityProof}
 		return out.outcome, commit(ctx, out)
 	}
-	mapGovernedStageFindings(out, lastResp.Findings, groups, evidenceRefs, stageMandatoryKeys, stageAdvisoryCaps)
-	if out.evidenceIncomplete {
-		out.outcome = "partial"
+	mapGovernedStageFindings(out, lastResp.Findings, groups, evidenceRefs, stageMandatoryKeys, stageAdvisoryCaps, stageSkills, outputLocale)
+	hadBlockingBefore := false
+	for _, f := range out.findings {
+		if domain.SeverityRank(f.severity) >= domain.SeverityRank(domain.BlockSeverityThreshold) {
+			hadBlockingBefore = true
+			break
+		}
 	}
+	guardGroups, guardEvidence := selectGuardGroupsAndEvidence(groups, cachedSANGroups, evidenceRefs, sanEvidenceRefs)
+	r.backfillSafeExplainForMaxAffectRows(
+		ctx, out, run, snap, target, binding, runMapper, objectScope,
+		stageSkills, groups, guardGroups, guardEvidence,
+		&evidenceRefs, &sanEvidenceRefs, explainRowsByGroup,
+	)
+	_, guardEvidence = selectGuardGroupsAndEvidence(groups, cachedSANGroups, evidenceRefs, sanEvidenceRefs)
+	pruned := pruneDeterministicBuiltinFalsePositivesWithExplain(out, stageSkills, guardGroups, guardEvidence, stageEngine, explainRowsByGroup)
+	supplemented := appendDeterministicBuiltinFindingsWithExplain(out, stageSkills, guardGroups, guardEvidence, stageEngine, outputLocale, explainRowsByGroup)
+	finalizeStageOutcomeConvergence(out)
 	// Accept human text only after all runtime evidence and finding-reference
 	// checks. A downgraded result must not retain a claim of completion.
 	if len(lastResp.ToolRequests) == 0 && out.outcome == lastResp.Outcome {
-		out.acceptedSummary = lastResp.Summary
+		out.acceptedSummary = scrubInternalProseIdentifiers(lastResp.Summary, buildSkillNamesByKey(stageSkills), outputLocale)
 		out.acceptedOutputLocale = outputLocale
 	}
 	if validityRes.Status == ValidityInvalid && out.outcome != "partial" {
-		out.acceptedSummary = "\u5b58\u5728\u76ee\u6807\u5bf9\u8c61\u72b6\u6001\u4e0e\u8bed\u53e5\u524d\u63d0\u4e0d\u7b26\u7684\u8bed\u53e5\uff08\u8be6\u89c1\u98ce\u9669\u53d1\u73b0\uff09\uff0c\u5df2\u963b\u65ad\u63d0\u4ea4\u3002"
-		if outputLocale == "en-US" {
-			out.acceptedSummary = "At least one statement's object state contradicts its execution prerequisite (see findings). Submission is blocked."
-		}
+		out.acceptedSummary = preconditionBlockedSummary(outputLocale)
+		out.acceptedOutputLocale = outputLocale
+	} else if supplemented > 0 && !hadBlockingBefore && out.outcome != "partial" {
+		out.acceptedSummary = deterministicGuardBlockedSummary(outputLocale, supplemented)
+		out.acceptedOutputLocale = outputLocale
+	} else if pruned > 0 && len(out.findings) == 0 && out.outcome != "partial" {
+		out.acceptedSummary = deterministicGuardPassedSummary(outputLocale)
 		out.acceptedOutputLocale = outputLocale
 	}
 	providerName, modelName, fallbackCount := providerNameOf(chain), "unknown", 0
@@ -225,37 +294,6 @@ func (r *AgentRunner) reviewStageCore(ctx context.Context, db *gorm.DB, run *per
 	return out.outcome, commit(ctx, out)
 }
 
-func validateStagePolicyParameters(
-	runID string,
-	stagePos int32,
-	stageSkills []agent.SkillInjection,
-	stageKnowledge []*knowledge.Entry,
-) error {
-	for _, skill := range stageSkills {
-		if err := agent.ValidatePolicyParameters(skill.KnowledgeText, skill.Parameters); err != nil {
-			zap.L().Error("policy_parameters_invalid",
-				zap.String("review_run_id", runID),
-				zap.Int64("stage_position", int64(stagePos)),
-				zap.String("prompt_tool_name", skill.Name))
-			return &domain.Error{Code: domain.CodeReviewCoverageIncomp, Name: "policy_parameter_invalid"}
-		}
-	}
-	for _, entry := range stageKnowledge {
-		if entry == nil || agent.ValidatePolicyParameters(entry.Definition.KnowledgeText, nil) != nil {
-			entryName := ""
-			if entry != nil {
-				entryName = entry.Name
-			}
-			zap.L().Error("policy_parameters_invalid",
-				zap.String("review_run_id", runID),
-				zap.Int64("stage_position", int64(stagePos)),
-				zap.String("knowledge_entry_name", entryName))
-			return &domain.Error{Code: domain.CodeReviewCoverageIncomp, Name: "policy_parameter_invalid"}
-		}
-	}
-	return nil
-}
-
 func applySingleBatchPrehydrateHandoff(
 	h singleBatchPrehydrateHandoff,
 	out *stageOutcome,
@@ -272,6 +310,12 @@ func applySingleBatchPrehydrateHandoff(
 	}
 	if h.evidenceIncomplete {
 		out.evidenceIncomplete = true
+		if h.hardEvidenceIncomplete {
+			out.hardEvidenceIncomplete = true
+		}
+		if h.toolExecHardIncomplete {
+			out.toolExecHardIncomplete = true
+		}
 		if out.incompleteReason == "" && h.incompleteReason != "" {
 			out.incompleteReason = h.incompleteReason
 		}
@@ -286,6 +330,8 @@ func mapGovernedStageFindings(
 	evidenceRefs []provider.NormalizedEvidenceRef,
 	stageMandatoryKeys map[string]bool,
 	stageAdvisoryCaps map[string]string,
+	stageSkills []agent.SkillInjection,
+	outputLocale string,
 ) {
 	groupIDs := make(map[string]bool, len(groups))
 	for _, g := range groups {
@@ -295,22 +341,41 @@ func mapGovernedStageFindings(
 	for _, e := range evidenceRefs {
 		evidenceIDs[e.EvidenceID] = true
 	}
+	skillNamesByKey := buildSkillNamesByKey(stageSkills)
 	for _, f := range findings {
-		severity, accepted := governFindingSeverity(f.FindingKey, f.Severity, stageMandatoryKeys, stageAdvisoryCaps)
+		normKey, keyReason := normalizeFindingKey(f.FindingKey, stageSkills, stageMandatoryKeys, stageAdvisoryCaps)
+		if keyReason != "" {
+			zap.L().Warn("review_finding_key_normalized",
+				zap.String("raw_key", f.FindingKey),
+				zap.String("normalized_key", normKey),
+				zap.String("reason", keyReason))
+		}
+		severity, accepted := governFindingSeverity(normKey, f.Severity, stageMandatoryKeys, stageAdvisoryCaps)
 		if !accepted {
 			continue
 		}
 		cause, sourceKey := "agent_observation", ""
-		if stageMandatoryKeys[f.FindingKey] {
-			cause, sourceKey = "policy_finding", f.FindingKey
-		} else if _, isAdvisory := stageAdvisoryCaps[f.FindingKey]; isAdvisory {
-			cause, sourceKey = "knowledge_advisory", f.FindingKey
+		if stageMandatoryKeys[normKey] {
+			cause, sourceKey = "policy_finding", normKey
+		} else if _, isAdvisory := stageAdvisoryCaps[normKey]; isAdvisory {
+			cause, sourceKey = "knowledge_advisory", normKey
 		}
 		ev := []string{}
 		if f.FactBasis == "evidence" {
+			seenEv := make(map[string]bool, len(f.EvidenceIDs))
 			for _, eid := range f.EvidenceIDs {
-				if evidenceIDs[eid] {
-					ev = append(ev, eid)
+				normEID, healed := normalizeUUIDRef(eid, evidenceIDs)
+				if healed {
+					zap.L().Warn("review_finding_ref_normalized",
+						zap.String("ref_kind", "evidence_id"),
+						zap.String("raw_ref", eid),
+						zap.String("normalized_ref", normEID))
+				}
+				if evidenceIDs[normEID] {
+					if !seenEv[normEID] {
+						seenEv[normEID] = true
+						ev = append(ev, normEID)
+					}
 				} else {
 					out.evidenceIncomplete = true
 				}
@@ -320,15 +385,30 @@ func mapGovernedStageFindings(
 				continue
 			}
 		}
+		title := scrubInternalProseIdentifiers(f.Title, skillNamesByKey, outputLocale)
+		message := scrubInternalProseIdentifiers(f.Message, skillNamesByKey, outputLocale)
+		suggest := scrubInternalProseIdentifiers(f.Suggestion, skillNamesByKey, outputLocale)
+		seenGID := make(map[string]bool, len(f.FingerprintGroupIDs))
 		for _, gid := range f.FingerprintGroupIDs {
-			if !groupIDs[gid] {
+			normGID, healed := normalizeUUIDRef(gid, groupIDs)
+			if healed {
+				zap.L().Warn("review_finding_ref_normalized",
+					zap.String("ref_kind", "group_id"),
+					zap.String("raw_ref", gid),
+					zap.String("normalized_ref", normGID))
+			}
+			if !groupIDs[normGID] {
 				out.evidenceIncomplete = true
 				continue
 			}
+			if seenGID[normGID] {
+				continue
+			}
+			seenGID[normGID] = true
 			out.findings = append(out.findings, mappedFinding{
 				cause: cause, sourceKey: sourceKey,
-				groupID: gid, category: f.Category, severity: domain.Severity(severity),
-				title: f.Title, message: f.Message, suggest: f.Suggestion, evidence: ev,
+				groupID: normGID, category: f.Category, severity: domain.Severity(severity),
+				title: title, message: message, suggest: suggest, evidence: ev,
 			})
 		}
 	}
@@ -366,10 +446,14 @@ func (r *AgentRunner) runSingleBatchStage(
 				return &domain.Error{Code: 2009, Name: "REVIEW_SCHEMA_INVALID"}
 			}
 			st.out.outcome = "partial"
+			st.out.hardEvidenceIncomplete = true
+			setIncompleteReason(st.out, "timed_out")
 			break
 		}
 		if st.modelCalls >= in.rb.MaxModelCalls {
 			st.out.outcome = "partial"
+			st.out.hardEvidenceIncomplete = true
+			setIncompleteReason(st.out, "model_turn_limit_reached")
 			break
 		}
 		compiled, compileErr := r.resolveSingleBatchPolicy(ctx, in, st, turn)
@@ -379,7 +463,7 @@ func (r *AgentRunner) runSingleBatchStage(
 		st.objectScope = compiled.scope
 		st.policyObjects = compiled.objects
 
-		turnOut := r.invokeSingleBatchTurn(ctx, in, st, compiled, turn, localePending, schemaPending)
+		turnOut := r.invokeSingleBatchTurn(ctx, in, st, compiled, turn, localePending, schemaPending, consecutiveNoOpToolTurns > 0)
 		if turnOut.err != nil {
 			return turnOut.err
 		}
@@ -403,10 +487,18 @@ func (r *AgentRunner) runSingleBatchStage(
 
 		prevUniqueIDs := len(seenEvidenceIDs)
 		prevIncomplete := st.out.evidenceIncomplete
-		liveCalls := collectSingleBatchLiveToolCalls(in, st, result)
+		liveCalls := r.collectSingleBatchLiveToolCalls(in, st, result)
 		if len(liveCalls) > 0 {
 			if err := r.executeSingleBatchLiveToolCalls(ctx, in, st, seenEvidenceIDs, seenEvidenceRefKeys, liveCalls); err != nil {
 				return err
+			}
+		}
+		if st.out.provenInvalidExecution || (len(seenEvidenceIDs) > prevUniqueIDs && stageExecutionProvenInvalid(ctx, in, st.evidenceRefs)) {
+			st.out.provenInvalidExecution = true
+			if st.objectScope.observed(st.evidenceRefs) &&
+				metadataAdditionalFactsObserved(append(append([]provider.AnonymizedGroup{}, in.groups...), provider.AnonymizedGroup{Objects: st.policyObjects}), st.evidenceRefs) {
+				st.provenInvalidShortCircuit = true
+				break
 			}
 		}
 
@@ -418,7 +510,9 @@ func (r *AgentRunner) runSingleBatchStage(
 		)
 		if abortSpin {
 			st.out.evidenceIncomplete = true
+			st.out.hardEvidenceIncomplete = true
 			st.out.outcome = "partial"
+			setIncompleteReason(st.out, "tool_loop_stalled")
 			break
 		}
 	}
@@ -448,7 +542,7 @@ func (r *AgentRunner) invokeSingleBatchTurn(
 	st *singleBatchStageState,
 	compiled compiledPolicy,
 	turn int,
-	localePending, schemaPending bool,
+	localePending, schemaPending, duplicateToolRetry bool,
 ) stageModelTurnOutcome {
 	buildReqForEndpoint := func(reqCtx context.Context, ep provider.Endpoint) (provider.Request, error) {
 		req := newBaseStagePromptRequest(
@@ -463,6 +557,7 @@ func (r *AgentRunner) invokeSingleBatchTurn(
 		req.sanEvidence = st.sanEvidenceRefs
 		req.localePending = localePending
 		req.schemaPending = schemaPending
+		req.duplicateToolRetry = duplicateToolRetry
 		return r.buildStageEndpointRequest(reqCtx, req, ep)
 	}
 	canRetry := turn+1 < in.rb.MaxModelTurns && st.modelCalls+1 < in.rb.MaxModelCalls && time.Now().Before(in.deadline)
@@ -473,6 +568,7 @@ func (r *AgentRunner) invokeSingleBatchTurn(
 		chain:           in.chain,
 		budgetSettings:  in.budgetSettings,
 		perModelTimeout: in.rb.PerModelTimeout,
+		deadline:        in.deadline,
 		outputLocale:    in.outputLocale,
 		canRetry:        canRetry,
 		localeFailures:  &st.localeFailures,
@@ -489,7 +585,7 @@ func (r *AgentRunner) invokeSingleBatchTurn(
 	})
 }
 
-func collectSingleBatchLiveToolCalls(
+func (r *AgentRunner) collectSingleBatchLiveToolCalls(
 	in singleBatchStageInput,
 	st *singleBatchStageState,
 	result *provider.Result,
@@ -500,12 +596,14 @@ func collectSingleBatchLiveToolCalls(
 		signature, err := toolRequestSignature(tr)
 		if err != nil {
 			st.out.evidenceIncomplete = true
+			setIncompleteReason(st.out, "tool_execution_failed")
 			continue
 		}
 		storedID := storedToolCallID(in.run.ID, in.snap.ID, tr.ToolCallID, signature)
 		if prior, seen := st.executedCalls[tr.ToolCallID]; seen {
 			if prior != signature {
 				st.out.evidenceIncomplete = true
+				setIncompleteReason(st.out, "tool_execution_failed")
 				recordRejectedSingleBatchToolCall(in, st, storedID, tr.ToolName, true)
 			}
 			continue
@@ -521,22 +619,28 @@ func collectSingleBatchLiveToolCalls(
 		}
 		if st.toolCalls >= in.rb.MaxToolCalls {
 			st.out.evidenceIncomplete = true
+			st.out.hardEvidenceIncomplete = true
+			setIncompleteReason(st.out, "tool_execution_failed")
 			break
 		}
 
 		st.executedCalls[tr.ToolCallID] = signature
 		st.seenStoredCalls[storedID] = true
 		st.toolCalls++
-		modelArgs, resolved, valid := validateSingleBatchCallScope(in, st, callArgs, translationOK)
-		if !valid {
+		scoped := validateToolCallScope(in.binding, in.runMapper, st.objectScope, r.registry, tr.ToolName, callArgs, translationOK)
+		if !scoped.valid {
 			st.out.evidenceIncomplete = true
+			if scoped.hardReject {
+				st.out.hardEvidenceIncomplete = true
+			}
+			setIncompleteReason(st.out, "tool_execution_failed")
 			recordRejectedSingleBatchToolCall(in, st, storedID, tr.ToolName, false)
 			continue
 		}
 		reqCopy := tr
 		reqCopy.Arguments = callArgs
 		liveCalls = append(liveCalls, boundSingleBatchToolCall{
-			req: reqCopy, args: resolved, modelArgs: modelArgs, storedID: storedID,
+			req: reqCopy, args: scoped.resolved, modelArgs: scoped.modelArgs, storedID: storedID,
 		})
 	}
 	return liveCalls
@@ -562,22 +666,14 @@ func hitPrehydratedSingleBatchCall(
 	st.executedCalls[toolCallID] = signature
 	if !cached.success {
 		st.out.evidenceIncomplete = true
+		if cached.toolExecFailure && !cached.hardFailure {
+			st.out.toolExecHardIncomplete = true
+		} else {
+			st.out.hardEvidenceIncomplete = true
+		}
+		setIncompleteReason(st.out, "tool_execution_failed")
 	}
 	return true
-}
-
-func validateSingleBatchCallScope(
-	in singleBatchStageInput,
-	st *singleBatchStageState,
-	callArgs map[string]any,
-	translationOK bool,
-) (map[string]any, map[string]any, bool) {
-	if !translationOK || !knownToolIdentifiers(callArgs, in.runMapper) || !st.objectScope.allows(callArgs) {
-		return nil, nil, false
-	}
-	modelArgs := detokenizeToolArgs(callArgs, in.runMapper)
-	resolved, bindingOK := resolveStageBindingToolArgs(in.binding, modelArgs)
-	return modelArgs, resolved, bindingOK
 }
 
 func recordRejectedSingleBatchToolCall(
@@ -612,6 +708,7 @@ func (r *AgentRunner) executeSingleBatchLiveToolCalls(
 	factSrc, closeSrc, ferr := r.deps.FactSourceFor(ctx, in.snap.DatasourceID, in.target, in.run.ID)
 	if ferr != nil {
 		st.out.evidenceIncomplete = true
+		st.out.hardEvidenceIncomplete = true
 		if st.out.incompleteReason == "" {
 			st.out.incompleteReason = factSourceFailureReason(ferr)
 		}
@@ -623,6 +720,12 @@ func (r *AgentRunner) executeSingleBatchLiveToolCalls(
 	defer closeSrc()
 	factSrc = bindSchemaFactSource(factSrc, in.binding)
 	for _, bc := range liveCalls {
+		// Short-circuit diagnostics (e.g. safe_explain) once object-existence facts
+		// already prove execution is invalid, preventing missing-object tool errors.
+		if bc.req.ToolName == tool.NameSafeExplain && (st.out.provenInvalidExecution || stageExecutionProvenInvalid(ctx, in, st.evidenceRefs)) {
+			st.out.provenInvalidExecution = true
+			continue
+		}
 		execOut, execErr := r.executeValidatedToolCall(
 			ctx, factSrc, bc.storedID, bc.req.ToolName, bc.args, bc.req.Arguments, bc.modelArgs, in.runMapper, in.binding,
 		)
@@ -634,6 +737,8 @@ func (r *AgentRunner) executeSingleBatchLiveToolCalls(
 		})
 		if !execOut.res.Success {
 			st.out.evidenceIncomplete = true
+			st.out.toolExecHardIncomplete = true
+			setIncompleteReason(st.out, "tool_execution_failed")
 			continue
 		}
 		if execErr != nil {
@@ -641,6 +746,12 @@ func (r *AgentRunner) executeSingleBatchLiveToolCalls(
 		}
 		if execOut.metadataIncomplete {
 			st.out.evidenceIncomplete = true
+			st.out.hardEvidenceIncomplete = true
+			setIncompleteReason(st.out, "coverage_incomplete")
+		}
+		if bc.req.ToolName == "safe_explain" {
+			groupID, _ := bc.req.Arguments["group_id"].(string)
+			recordExplainRowsMap(st.explainRowsByGroup, groupID, execOut.res.NormalizedFact)
 		}
 		factID := execOut.factID
 		if priorFactID, ok := st.factByHash[execOut.mac]; ok {

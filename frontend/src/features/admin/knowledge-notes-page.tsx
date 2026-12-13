@@ -297,6 +297,7 @@ export function KnowledgeNotesPage() {
                 />
               ) : (
                 <KnowledgeDetailPanel
+                  key={selected.id}
                   selected={selected}
                   draftText={knowledgeTextDraft}
                   onDraftChange={setKnowledgeTextDraft}

@@ -1,6 +1,12 @@
 package application
 
-import "testing"
+import (
+	"sort"
+	"testing"
+	"time"
+
+	"github.com/cookieY/YearningX/backend/internal/review/domain"
+)
 
 func TestGovernFindingSeverity(t *testing.T) {
 	policy := map[string]bool{
@@ -39,5 +45,59 @@ func TestGovernFindingSeverity(t *testing.T) {
 				t.Fatalf("governFindingSeverity()=(%q,%v), want (%q,%v)", got, ok, tt.want, tt.accept)
 			}
 		})
+	}
+}
+
+func TestSortStageFindingsByPriority(t *testing.T) {
+	findings := []mappedFinding{
+		{cause: "agent_observation", severity: domain.SeverityMedium, title: "obs-med"},
+		{cause: "knowledge_advisory", severity: domain.SeverityLow, title: "exp-low"},
+		{cause: "knowledge_advisory", severity: domain.SeverityMedium, title: "exp-med"},
+		{cause: "policy_finding", severity: domain.SeverityCritical, title: "skill-crit"},
+		{cause: "proven_invalid_execution", severity: domain.SeverityCritical, title: "valid-crit"},
+	}
+
+	sortStageFindingsByPriority(findings)
+
+	wantTitles := []string{"valid-crit", "skill-crit", "exp-med", "exp-low", "obs-med"}
+	for i, want := range wantTitles {
+		if findings[i].title != want {
+			t.Fatalf("sorted[%d] = %q, want %q (all=%+v)", i, findings[i].title, want, findings)
+		}
+	}
+
+	// Verify descending-microsecond CreatedAt preserves priority order under (created_at DESC, id DESC).
+	baseTime := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	type stampedFinding struct {
+		id        string
+		title     string
+		createdAt time.Time
+	}
+	stamped := make([]stampedFinding, len(findings))
+	// Deliberately assign smaller UUID to higher-priority item so only CreatedAt decides order.
+	ids := []string{"00000001", "00000002", "00000003", "00000004", "ffffffff"}
+	for i, f := range findings {
+		stamped[i] = stampedFinding{
+			id:        ids[i],
+			title:     f.title,
+			createdAt: baseTime.Add(-time.Duration(i) * time.Microsecond),
+		}
+	}
+	// Reverse input before sorting by ListEphemeralRunFindings/ListRunFindings comparator.
+	for i, j := 0, len(stamped)-1; i < j; i, j = i+1, j-1 {
+		stamped[i], stamped[j] = stamped[j], stamped[i]
+	}
+	sort.SliceStable(stamped, func(i, j int) bool {
+		ti := stamped[i].createdAt.UTC().Truncate(time.Microsecond)
+		tj := stamped[j].createdAt.UTC().Truncate(time.Microsecond)
+		if ti.Equal(tj) {
+			return stamped[i].id > stamped[j].id
+		}
+		return ti.After(tj)
+	})
+	for i, want := range wantTitles {
+		if stamped[i].title != want {
+			t.Fatalf("readOrder[%d] = %q, want %q", i, stamped[i].title, want)
+		}
 	}
 }

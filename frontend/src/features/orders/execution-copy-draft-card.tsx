@@ -19,7 +19,7 @@ import {
   DialogTitle,
 } from "@/shared/components/ui/dialog";
 import { Input } from "@/shared/components/ui/input";
-import { Label } from "@/shared/components/ui/label";
+import { FieldError, RequiredLabel } from "@/shared/components/form-field";
 import {
   Select,
   SelectContent,
@@ -53,12 +53,23 @@ export function CopyDraftCard({ order }: { order: ChangeOrder }) {
   const [flows, setFlows] = useState<Array<{ id: string; name: string }>>([]);
   const [flowsLoaded, setFlowsLoaded] = useState(false);
   const [flowsPending, setFlowsPending] = useState(false);
+  const [attemptedCopy, setAttemptedCopy] = useState(false);
 
   if (!COPY_ONLY_STATES.has(order.state)) return null;
+
+  const flowError =
+    attemptedCopy && flowId === ""
+      ? t("validation.selectRequired", { field: t("orders.execution.copyFlow") })
+      : null;
+  const titleError =
+    attemptedCopy && title.trim() === ""
+      ? t("validation.required", { field: t("orders.execution.copyTitleLabel") })
+      : null;
 
   const openDialog = async (): Promise<void> => {
     setOpen(true);
     setError(null);
+    setAttemptedCopy(false);
     if (flowsLoaded) return;
     setFlowsPending(true);
     try {
@@ -75,6 +86,8 @@ export function CopyDraftCard({ order }: { order: ChangeOrder }) {
   };
 
   const runCopy = (): void => {
+    setAttemptedCopy(true);
+    if (flowId === "" || title.trim() === "") return;
     copy.mutate(
       { target_flow_id: flowId, title: title.trim() },
       {
@@ -114,7 +127,7 @@ export function CopyDraftCard({ order }: { order: ChangeOrder }) {
         </CardContent>
       </Card>
 
-      <Dialog open={open} onOpenChange={(next) => { if (!next) { setOpen(false); setError(null); } }}>
+      <Dialog open={open} onOpenChange={(next) => { if (!next) { setOpen(false); setError(null); setAttemptedCopy(false); } }}>
         <DialogContent data-testid="copy-draft-dialog">
           <DialogHeader>
             <DialogTitle>{t("orders.execution.copyDialogTitle")}</DialogTitle>
@@ -122,13 +135,13 @@ export function CopyDraftCard({ order }: { order: ChangeOrder }) {
           </DialogHeader>
           <div className="flex flex-col gap-3">
             <div className="flex flex-col gap-1">
-              <Label htmlFor="copy-draft-flow">{t("orders.execution.copyFlow")}</Label>
+              <RequiredLabel htmlFor="copy-draft-flow" required>{t("orders.execution.copyFlow")}</RequiredLabel>
               <Select
                 value={flowId}
                 onValueChange={(value) => { if (value !== null) setFlowId(value); }}
                 items={Object.fromEntries(flows.map((flow) => [flow.id, flow.name]))}
               >
-                <SelectTrigger data-testid="copy-draft-flow">
+                <SelectTrigger aria-invalid={flowError !== null} data-testid="copy-draft-flow">
                   <SelectValue placeholder={t("orders.execution.copyFlowPlaceholder")} />
                 </SelectTrigger>
                 <SelectContent>
@@ -137,29 +150,32 @@ export function CopyDraftCard({ order }: { order: ChangeOrder }) {
                   ))}
                 </SelectContent>
               </Select>
+              <FieldError message={flowError} testId="copy-draft-flow-error" />
             </div>
             <div className="flex flex-col gap-1">
-              <Label htmlFor="copy-draft-title">{t("orders.execution.copyTitleLabel")}</Label>
+              <RequiredLabel htmlFor="copy-draft-title" required>{t("orders.execution.copyTitleLabel")}</RequiredLabel>
               <Input
                 id="copy-draft-title"
                 value={title}
                 onChange={(event) => { setTitle(event.target.value); }}
                 maxLength={128}
+                required
+                aria-invalid={titleError !== null}
                 data-testid="copy-draft-title"
               />
+              <FieldError message={titleError} testId="copy-draft-title-error" />
             </div>
             {error !== null && (
               <p role="alert" className="text-destructive text-sm" data-testid="copy-draft-error">{error}</p>
             )}
           </div>
           <DialogFooter>
-            <Button variant="outline" onClick={() => { setOpen(false); setError(null); }} data-testid="copy-draft-cancel">
+            <Button variant="outline" onClick={() => { setOpen(false); setError(null); setAttemptedCopy(false); }} data-testid="copy-draft-cancel">
               {t("common.cancel")}
             </Button>
             <PendingButton
               onClick={runCopy}
               pending={copy.isPending}
-              disabled={flowId === "" || title.trim() === ""}
               data-testid="copy-draft-confirm"
             >
               {t("orders.execution.copyOpen")}

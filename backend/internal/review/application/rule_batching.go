@@ -274,8 +274,12 @@ func (st *stageEvidenceStore) executeToolRequests(
 			callArgs, translationOK = translateSANToolArgsToTokens(tr.Arguments, st.mapper, st.binding)
 		}
 		if !translationOK {
+			hardReject := !isInScopeNonTableToolReject(st.binding, st.mapper, st.scope, tr.ToolName, callArgs)
 			st.mu.Lock()
 			st.evidenceIncomplete = true
+			if hardReject {
+				st.hardEvidenceIncomplete = true
+			}
 			now := time.Now().UTC()
 			if rawSig, serr := toolRequestSignature(tr); serr == nil {
 				storedID := storedToolCallID(st.runID, st.snap.ID, tr.ToolCallID, rawSig)
@@ -336,6 +340,7 @@ func (st *stageEvidenceStore) executeToolRequests(
 		}
 		if st.toolCallCount >= st.rb.MaxToolCalls {
 			st.evidenceIncomplete = true
+			st.hardEvidenceIncomplete = true
 			st.mu.Unlock()
 			incomplete = true
 			break
@@ -346,11 +351,17 @@ func (st *stageEvidenceStore) executeToolRequests(
 		storedID := storedToolCallID(st.runID, st.snap.ID, tr.ToolCallID, sig)
 		// SEC-0041: validate token membership, stage object scope, and schema
 		// binding BEFORE opening a FactSource or touching the target database.
-		modelArgs := detokenizeToolArgs(callArgs, st.mapper)
-		_, bindingOK := resolveStageBindingToolArgs(st.binding, modelArgs)
-		if !knownToolIdentifiers(callArgs, st.mapper) || !st.scope.allows(callArgs) || !bindingOK {
+		var reg *tool.Registry
+		if st.runner != nil {
+			reg = st.runner.registry
+		}
+		scoped := validateToolCallScope(st.binding, st.mapper, st.scope, reg, tr.ToolName, callArgs, true)
+		if !scoped.valid {
 			st.mu.Lock()
 			st.evidenceIncomplete = true
+			if scoped.hardReject {
+				st.hardEvidenceIncomplete = true
+			}
 			now := time.Now().UTC()
 			if !st.seenStoredCalls[storedID] {
 				st.seenStoredCalls[storedID] = true
@@ -361,7 +372,7 @@ func (st *stageEvidenceStore) executeToolRequests(
 					Success: false, ErrorCode: factErrCodePtr(2012), StartedAt: now, FinishedAt: now,
 				})
 			}
-			st.bySig[sig] = cachedEvidenceEntry{success: false}
+			st.bySig[sig] = cachedEvidenceEntry{success: false, hardFailure: scoped.hardReject}
 			st.mu.Unlock()
 			incomplete = true
 			continue
@@ -379,6 +390,7 @@ func (st *stageEvidenceStore) executeToolRequests(
 			if ferr != nil {
 				st.mu.Lock()
 				st.evidenceIncomplete = true
+				st.hardEvidenceIncomplete = true
 				if st.incompleteReason == "" {
 					st.incompleteReason = factSourceFailureReason(ferr)
 				}
@@ -481,6 +493,7 @@ func (r *AgentRunner) buildWorkItemTurnInput(
 		req.sanEvidence = st.batchSANEvidence
 		req.localePending = st.localePending
 		req.schemaPending = st.schemaPending
+		req.duplicateToolRetry = st.consecutiveNoOpToolTurns > 0
 		return r.buildStageEndpointRequest(reqCtx, req, ep)
 	}
 
@@ -492,6 +505,7 @@ func (r *AgentRunner) buildWorkItemTurnInput(
 		chain:            in.chain,
 		budgetSettings:   in.budgetSettings,
 		perModelTimeout:  in.rb.PerModelTimeout,
+		deadline:         in.deadline,
 		outputLocale:     in.outputLocale,
 		canRetry:         canRetry,
 		localeFailures:   &st.localeFailures,
@@ -526,6 +540,12 @@ func applyWorkItemToolTurn(
 	}
 	if inc {
 		st.res.evidenceIncomplete = true
+		if in.store.hasHardIncomplete() {
+			st.res.hardEvidenceIncomplete = true
+		}
+		if in.store.hasToolExecHardIncomplete() {
+			st.res.toolExecHardIncomplete = true
+		}
 	}
 	for i := range added {
 		if st.seenEvidence[added[i].EvidenceID] {
@@ -545,7 +565,11 @@ func applyWorkItemToolTurn(
 	)
 	if abortSpin {
 		st.res.evidenceIncomplete = true
+		st.res.hardEvidenceIncomplete = true
 		st.res.outcome = "partial"
+		if st.res.incompleteReason == "" {
+			st.res.incompleteReason = "tool_loop_stalled"
+		}
 		return true, nil
 	}
 	return false, nil
@@ -557,7 +581,11 @@ func finalizeWorkItemResult(st *workItemTurnState) ruleBatchResult {
 	}
 	if st.res.lastResp == nil || len(st.res.lastResp.ToolRequests) > 0 {
 		st.res.evidenceIncomplete = true
+		st.res.hardEvidenceIncomplete = true
 		st.res.outcome = "partial"
+		if st.res.incompleteReason == "" {
+			st.res.incompleteReason = "model_turn_limit_reached"
+		}
 	}
 	return st.res
 }
@@ -580,10 +608,18 @@ func (r *AgentRunner) executeSingleWorkItem(
 				return st.res
 			}
 			st.res.outcome = "partial"
+			st.res.hardEvidenceIncomplete = true
+			if st.res.incompleteReason == "" {
+				st.res.incompleteReason = "timed_out"
+			}
 			break
 		}
 		if st.batchCalls >= in.rb.MaxModelCalls {
 			st.res.outcome = "partial"
+			st.res.hardEvidenceIncomplete = true
+			if st.res.incompleteReason == "" {
+				st.res.incompleteReason = "model_turn_limit_reached"
+			}
 			break
 		}
 		turnOut := r.invokeStageModelTurn(ctx, r.buildWorkItemTurnInput(in, st, turn, modelCallSeq))

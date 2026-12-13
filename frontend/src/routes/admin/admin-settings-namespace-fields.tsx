@@ -4,6 +4,7 @@ import type { DraftSetter } from "@/routes/admin/admin-settings-execution-fields
 import { Alert, AlertDescription } from "@/shared/components/ui/alert";
 import { Checkbox } from "@/shared/components/ui/checkbox";
 import { Input } from "@/shared/components/ui/input";
+import { FieldError, RequiredLabel } from "@/shared/components/form-field";
 import { Label } from "@/shared/components/ui/label";
 import { NumberInput } from "@/shared/components/ui/number-input";
 import { ScrollArea } from "@/shared/components/ui/scroll-area";
@@ -48,7 +49,7 @@ export function GeneralFields({ draft, setDraft }: { draft: SettingsValue; setDr
         </Label>
       </div>
       <div className="flex flex-col gap-2">
-        <Label htmlFor="settings-general-timezone">{t("adminSettings.general.timezone")}</Label>
+        <RequiredLabel htmlFor="settings-general-timezone">{t("adminSettings.general.timezone")}</RequiredLabel>
         {/* Owner feedback 2026-11-05: the timezone is picked, not typed. */}
         <Select
           value={draft.system_timezone}
@@ -85,7 +86,45 @@ export function GeneralFields({ draft, setDraft }: { draft: SettingsValue; setDr
   );
 }
 
-export function QueryFields({ draft, setDraft }: { draft: SettingsValue; setDraft: DraftSetter }) {
+export interface QueryFieldErrors {
+  timeout?: string;
+  duration?: string;
+  maxRows?: string;
+}
+
+export function validateQuerySettings(
+  draft: SettingsValue,
+  t: (key: string, opts?: Record<string, unknown>) => string,
+): QueryFieldErrors {
+  if (!("approval_enabled" in draft)) return {};
+  const errors: QueryFieldErrors = {};
+  if (!Number.isInteger(draft.default_timeout_ms) || draft.default_timeout_ms < 1 || draft.default_timeout_ms > 300000) {
+    errors.timeout = t("validation.range", { field: t("adminSettings.query.timeout"), min: 1, max: 300000 });
+  }
+  if (
+    !Number.isInteger(draft.maximum_approved_access_duration_minutes) ||
+    draft.maximum_approved_access_duration_minutes < 1 ||
+    draft.maximum_approved_access_duration_minutes > 525600
+  ) {
+    errors.duration = t("validation.range", { field: t("adminSettings.query.maxDuration"), min: 1, max: 525600 });
+  }
+  if (!Number.isInteger(draft.max_result_rows) || draft.max_result_rows < 1 || draft.max_result_rows > 100000) {
+    errors.maxRows = t("validation.range", { field: t("adminSettings.query.maxResultRows"), min: 1, max: 100000 });
+  }
+  return errors;
+}
+
+export function QueryFields({
+  draft,
+  setDraft,
+  errors = {},
+  onClearError,
+}: {
+  draft: SettingsValue;
+  setDraft: DraftSetter;
+  errors?: QueryFieldErrors;
+  onClearError?: (field: keyof QueryFieldErrors) => void;
+}) {
   const { t } = useTranslation();
   if (!("approval_enabled" in draft)) return null;
   return (
@@ -105,39 +144,57 @@ export function QueryFields({ draft, setDraft }: { draft: SettingsValue; setDraf
         <p className="text-muted-foreground text-xs">{t("adminSettings.query.approvalHint")}</p>
       </div>
       <div className="flex flex-col gap-2">
-        <Label htmlFor="settings-query-timeout">{t("adminSettings.query.timeout")}</Label>
+        <RequiredLabel htmlFor="settings-query-timeout">{t("adminSettings.query.timeout")}</RequiredLabel>
         <NumberInput
           id="settings-query-timeout"
           min={1}
           max={300000}
           value={draft.default_timeout_ms}
-          onChange={(event) => { setDraft({ ...draft, default_timeout_ms: Number(event.target.value) }); }}
+          onChange={(event) => {
+            onClearError?.("timeout");
+            setDraft({ ...draft, default_timeout_ms: Number(event.target.value) });
+          }}
+          required
+          aria-invalid={errors.timeout !== undefined}
           data-testid="settings-query-timeout"
         />
         <p className="text-muted-foreground text-xs">{t("adminSettings.query.timeoutHint")}</p>
+        <FieldError message={errors.timeout} testId="settings-query-timeout-error" />
       </div>
       <div className="flex flex-col gap-2">
-        <Label htmlFor="settings-query-duration">{t("adminSettings.query.maxDuration")}</Label>
+        <RequiredLabel htmlFor="settings-query-duration">{t("adminSettings.query.maxDuration")}</RequiredLabel>
         <NumberInput
           id="settings-query-duration"
           min={1}
           max={525600}
           value={draft.maximum_approved_access_duration_minutes}
-          onChange={(event) => { setDraft({ ...draft, maximum_approved_access_duration_minutes: Number(event.target.value) }); }}
+          onChange={(event) => {
+            onClearError?.("duration");
+            setDraft({ ...draft, maximum_approved_access_duration_minutes: Number(event.target.value) });
+          }}
+          required
+          aria-invalid={errors.duration !== undefined}
           data-testid="settings-query-duration"
         />
+        <FieldError message={errors.duration} testId="settings-query-duration-error" />
       </div>
       <div className="flex flex-col gap-2">
-        <Label htmlFor="settings-query-max-rows">{t("adminSettings.query.maxResultRows")}</Label>
+        <RequiredLabel htmlFor="settings-query-max-rows">{t("adminSettings.query.maxResultRows")}</RequiredLabel>
         <NumberInput
           id="settings-query-max-rows"
           min={1}
           max={100000}
           value={draft.max_result_rows}
-          onChange={(event) => { setDraft({ ...draft, max_result_rows: Number(event.target.value) }); }}
+          onChange={(event) => {
+            onClearError?.("maxRows");
+            setDraft({ ...draft, max_result_rows: Number(event.target.value) });
+          }}
+          required
+          aria-invalid={errors.maxRows !== undefined}
           data-testid="settings-query-max-rows"
         />
         <p className="text-muted-foreground text-xs">{t("adminSettings.query.maxResultRowsHint")}</p>
+        <FieldError message={errors.maxRows} testId="settings-query-max-rows-error" />
       </div>
       <Alert>
         <AlertDescription data-testid="settings-query-no-limit">{t("adminSettings.query.noLimitNote")}</AlertDescription>

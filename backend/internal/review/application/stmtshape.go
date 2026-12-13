@@ -47,17 +47,18 @@ var (
 	reIndexEntry    = regexp.MustCompile(`(?i)[,(\s](unique\s+)?(?:key|index|constraint\s+[^\s(]+\s+key)\s*([^\s(]*)\s*\(`)
 	reCharLen       = regexp.MustCompile(`(?i)\bchar\s*\(\s*(\d+)\s*\)`)
 	reVarCharLen    = regexp.MustCompile(`(?i)\bvarchar\s*\(\s*(\d+)\s*\)`)
-	reFloatDouble   = regexp.MustCompile(`(?i)\b(float|double)\s*[(\s]`)
-	reSpecialType   = regexp.MustCompile(`(?i)\b(enum|set|geometry|point|blob|text|json)\s*[(,\s]`)
+	reFloatDouble   = regexp.MustCompile(`(?i)\b(?:float4|float8|float|double\s+precision|double|real)\b(?:\s*[(,)\s]|$)`)
+	reSpecialType   = regexp.MustCompile(`(?i)\b(?:enum|set|geometry|point|tinyblob|mediumblob|longblob|blob|tinytext|mediumtext|longtext|text|jsonb|json|bytea|xml)\b(?:\s*[(,)\s]|$)`)
 	reCreateView    = regexp.MustCompile(`(?i)^create\s+(or\s+replace\s+)?(algorithm\s*=\s*\w+\s+)?(sql\s+security\s+\w+\s+)?view\b`)
+	reCreateIndex   = regexp.MustCompile("(?is)^create\\s+(?:unique\\s+)?index\\s+(?:concurrently\\s+)?(?:if\\s+not\\s+exists\\s+)?(?:[`\"]?([a-z0-9_$.]+)[`\"]?\\s+)?on\\s+[^\\s(]+\\s*(?:using\\s+[a-z0-9_]+\\s*)?\\(")
 	reViewStar      = regexp.MustCompile(`(?i)\bselect\s+\*`)
 	reCharset       = regexp.MustCompile(`(?i)\b(charset|character\s+set)\s*=?\s*([a-z0-9_]{1,64})`)
 	reCollation     = regexp.MustCompile(`(?i)\bcollate\s*=?\s*([a-z0-9_]{1,64})`)
 	reNotnull       = regexp.MustCompile(`(?i)\bnot\s+null\b`)
 	reDefault       = regexp.MustCompile(`(?i)\bdefault\b`)
-	reModifyChange  = regexp.MustCompile(`(?i)\b(modify|change)\s+(column\s+)?[^\s]+`)
+	reModifyChange  = regexp.MustCompile(`(?i)\b(?:(?:modify|change)\s+(?:column\s+)?[^\s]+|alter\s+(?:column\s+)?[^\s]+\s+(?:set\s+data\s+)?type\b)`)
 	reAfterFirst    = regexp.MustCompile(`(?i)\b(after|first)\b`)
-	reDropTarget    = regexp.MustCompile(`(?is)^drop\s+(table|database|schema|view|index|trigger|procedure|function)\b`)
+	reDropTarget    = regexp.MustCompile(`(?is)^drop\s+(table|database|schema|materialized\s+view|view|index|trigger|procedure|function|sequence|type)\b`)
 	reParens        = regexp.MustCompile(`\(`)
 )
 
@@ -80,20 +81,31 @@ func extractStmtFacts(sql []byte, op, class string) stmtFacts {
 		mergeStmtFactsInto(&f, sql, op, class)
 		return f
 	}
+	// DDL family: prefer dialect-native AST parsing over regexes, falling back to regex only when unparseable.
+	if astFacts, ok := extractDDLStmtFactsAST(sql, op); ok {
+		return astFacts
+	}
 	s := string(sql)
-	// DDL family.
 	switch {
 	case reCreateView.MatchString(s):
 		f.set("ddl_is_create_view", true)
 		f.set("ddl_view_select_star", reViewStar.MatchString(s))
 		return f
+	case reCreateIndex.MatchString(s):
+		populateCreateIndexFacts(&f, s)
+		return f
 	case op == "drop":
 		m := reDropTarget.FindStringSubmatch(s)
 		kind := "other"
 		if m != nil {
-			kind = strings.ToLower(m[1])
-			if kind == "schema" {
+			kind = strings.Join(strings.Fields(strings.ToLower(m[1])), " ")
+			switch kind {
+			case "schema":
 				kind = "database"
+			case "materialized view":
+				kind = "view"
+			case "sequence", "type":
+				kind = "other"
 			}
 		}
 		f.set("ddl_drop_target", kind)
@@ -106,7 +118,7 @@ func extractStmtFacts(sql []byte, op, class string) stmtFacts {
 		return f
 	case op == "alter":
 		f.set("ddl_alters_column_type", reModifyChange.MatchString(s))
-		f.set("ddl_changes_column_position", reAfterFirst.MatchString(s))
+		f.set("ddl_changes_column_position", hasAlterColumnPosition(sql))
 		return f
 	case op == "create", op == "truncate":
 		if op == "truncate" {
@@ -132,11 +144,13 @@ func extractStmtFacts(sql []byte, op, class string) stmtFacts {
 			f.set("ddl_autoincrement_init_one", n == 1)
 		}
 	}
-	// Column comments / NOT NULL / default values / column count (approximate count).
-	f.set("ddl_column_comment_count", int64(strings.Count(strings.ToLower(s), "comment '")))
-	f.set("ddl_column_count", int64(len(reColumnDefs.FindAllString(s, -1))))
-	f.set("ddl_not_null_count", int64(len(reNotnull.FindAllString(s, -1))))
-	f.set("ddl_default_count", int64(len(reDefault.FindAllString(s, -1))))
+	// Column comments / NOT NULL / default values / column count inside CREATE TABLE (...) body
+	// so table-level options (e.g. DEFAULT CHARSET) are never counted as column defaults.
+	body := createTableBody(s)
+	f.set("ddl_column_comment_count", int64(strings.Count(strings.ToLower(body), "comment '")))
+	f.set("ddl_column_count", int64(len(reColumnDefs.FindAllString(body, -1))))
+	f.set("ddl_not_null_count", int64(len(reNotnull.FindAllString(body, -1))))
+	f.set("ddl_default_count", int64(len(reDefault.FindAllString(body, -1))))
 	// Indexes: count, max column count, empty name, prefix compliance (code-computed boolean).
 	// PRIMARY KEY (...) counts as an index (MySQL clustered PRIMARY index) without being flagged
 	// as an unnamed secondary index or failing idx_/uniq_ naming; FOREIGN KEY (...) is a constraint
@@ -197,7 +211,7 @@ func extractStmtFacts(sql []byte, op, class string) stmtFacts {
 	if pk := extractPrimaryKeyColumn(s); pk != "" {
 		f.set("ddl_pk_named_id", strings.EqualFold(pk, "id"))
 		if col := extractColumnDef(s, pk); col != "" {
-			f.set("ddl_pk_is_integer", regexp.MustCompile(`(?i)\b(tinyint|smallint|mediumint|int|integer|bigint)\b`).MatchString(col))
+			f.set("ddl_pk_is_integer", regexp.MustCompile(`(?i)\b(tinyint|smallint|mediumint|int|integer|bigint|int2|int4|int8|smallserial|serial|bigserial)\b`).MatchString(col))
 		}
 	}
 	// Maximum length of char/varchar columns.
@@ -249,8 +263,8 @@ func extractStmtFacts(sql []byte, op, class string) stmtFacts {
 
 var (
 	rePKColumn   = regexp.MustCompile(`(?i)primary\s+key\s*\(\s*[` + "`" + `"]?([a-z0-9_]+)`)
-	reTableName  = regexp.MustCompile(`(?is)^create\s+(temporary\s+)?table\s+(if\s+not\s+exists\s+)?[` + "`" + `"]?([a-z0-9_.]+)`)
-	reColumnDefs = regexp.MustCompile(`(?i)\b([` + "`" + `"]?[a-z_][a-z0-9_]*[` + "`" + `"]?)\s+(tinyint|smallint|mediumint|int|integer|bigint|char|varchar|text|blob|decimal|numeric|float|double|date|datetime|timestamp|time|year|enum|set|json|geometry|point|bit|boolean|bool)\b`)
+	reTableName  = regexp.MustCompile(`(?is)^create\s+(temporary\s+)?table\s+(if\s+not\s+exists\s+)?[` + "`" + `"]?([a-z0-9_.]+)[` + "`" + `"]?`)
+	reColumnDefs = regexp.MustCompile(`(?i)\b([` + "`" + `"]?[a-z_][a-z0-9_]*[` + "`" + `"]?)\s+(tinyint|smallint|mediumint|int|integer|bigint|int2|int4|int8|smallserial|serial|bigserial|char|varchar|tinytext|mediumtext|longtext|text|tinyblob|mediumblob|longblob|blob|bytea|varbinary|binary|decimal|numeric|money|float|float4|float8|double|real|date|datetime|timestamp|timestamptz|time|timetz|interval|year|enum|set|jsonb|json|xml|uuid|inet|cidr|macaddr|geometry|point|bit|boolean|bool)\b`)
 )
 
 func precedingSQLWord(s string, pos int) string {
@@ -268,6 +282,22 @@ func precedingSQLWord(s string, pos int) string {
 func extractPrimaryKeyColumn(s string) string {
 	if m := rePKColumn.FindStringSubmatch(s); m != nil {
 		return strings.Trim(m[1], "`\"")
+	}
+	for _, item := range splitTopLevelCommaItems(createTableBody(s)) {
+		if !rePrimaryKey.MatchString(item) {
+			continue
+		}
+		fields := strings.Fields(strings.TrimSpace(item))
+		if len(fields) < 2 {
+			continue
+		}
+		head := strings.Trim(strings.ToLower(fields[0]), "`\"")
+		switch head {
+		case "", "constraint", "primary", "unique", "key", "index", "foreign", "check", "exclude":
+			continue
+		default:
+			return head
+		}
 	}
 	return ""
 }

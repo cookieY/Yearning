@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -204,8 +205,8 @@ func TestCanonicalSANGoldenSHA256Fixtures(t *testing.T) {
 	}{
 		"review_normal": {
 			text:      reviewNormal,
-			wantBytes: 754,
-			wantSHA:   "26abb3bda7d2deba6d035d70009b63b4b0ee1fac7d1e7263e54e0d4fad43f8af",
+			wantBytes: 1327,
+			wantSHA:   "a4e5714d8e68dc930f304853ed73729fccc428459f3303ba07c81b082e1c15a2",
 		},
 		"review_probe": {
 			text:      reviewProbe,
@@ -230,6 +231,12 @@ func TestCanonicalSANGoldenSHA256Fixtures(t *testing.T) {
 	}
 
 	forbiddenSubstrings := []string{"v3", "v4", "_v1", "4.0.0", "mode=", "tokens:"}
+
+	if !strings.Contains(reviewNormal, "Priority: <skill>") ||
+		!strings.Contains(reviewNormal, "Trust & batching:") ||
+		!strings.Contains(reviewNormal, "Copywriting:") {
+		t.Fatalf("review_normal missing expected priority/trust/copywriting lines:\n%s", reviewNormal)
+	}
 
 	for name, g := range golden {
 		if len(g.text) != g.wantBytes {
@@ -358,6 +365,7 @@ func TestPromptProfile_ConfigExtractionTruncationAndPromptBranches(t *testing.T)
 		EvidenceIncomplete: true,
 		LocaleRetry:        true,
 		SchemaRetry:        true,
+		DuplicateToolRetry: true,
 	})
 	for _, want := range []string{
 		"locale=en-US; target=unknown@unknown",
@@ -365,6 +373,7 @@ func TestPromptProfile_ConfigExtractionTruncationAndPromptBranches(t *testing.T)
 		"flag: evidence_incomplete",
 		"flag: retry_locale",
 		"flag: retry_schema",
+		"flag: retry_no_tools",
 	} {
 		if !strings.Contains(revPrompt, want) {
 			t.Fatalf("expected %q in review prompt:\n%s", want, revPrompt)
@@ -406,4 +415,50 @@ func TestPromptProfile_ConfigExtractionTruncationAndPromptBranches(t *testing.T)
 	if diagEN := BuildSANDiagnoseSystemPrompt("en-US"); !strings.Contains(diagEN, "locale=en-US") {
 		t.Fatalf("expected locale=en-US in diagnose prompt, got %q", diagEN)
 	}
+}
+
+func TestCompactOversizedSQLLists(t *testing.T) {
+	t.Run("compacts_1005_values_tuples", func(t *testing.T) {
+		var rows []string
+		for i := 1; i <= 1005; i++ {
+			rows = append(rows, fmt.Sprintf("('B%04d', 'new')", i))
+		}
+		sql := "INSERT INTO t_batch_log (code, status) VALUES " + strings.Join(rows, ", ") + ";"
+		got := TruncateSQL(sql)
+		if !strings.Contains(got, "('B0001', 'new')") || !strings.Contains(got, "('B0003', 'new')") ||
+			!strings.Contains(got, "('B1005', 'new')") || !strings.Contains(got, "+1001 more rows omitted") {
+			t.Fatalf("unexpected compacted VALUES SQL: %s", got)
+		}
+		if strings.Contains(got, "B0500") {
+			t.Fatalf("middle row should be omitted: %s", got)
+		}
+	})
+
+	t.Run("compacts_1000_in_items", func(t *testing.T) {
+		var ids []string
+		for i := 10001; i <= 11000; i++ {
+			ids = append(ids, fmt.Sprintf("%d", i))
+		}
+		sql := "DELETE FROM demo.items WHERE id IN (" + strings.Join(ids, ", ") + ");"
+		got := TruncateSQL(sql)
+		if !strings.Contains(got, "10001") || !strings.Contains(got, "10008") ||
+			!strings.Contains(got, "10999") || !strings.Contains(got, "11000") ||
+			!strings.Contains(got, "+990 more items omitted") {
+			t.Fatalf("unexpected compacted IN SQL: %s", got)
+		}
+		if strings.Contains(got, "10500") {
+			t.Fatalf("middle IN element should be omitted: %s", got)
+		}
+	})
+
+	t.Run("preserves_subselect_literals_and_short_lists", func(t *testing.T) {
+		sub := "DELETE FROM demo.accounts WHERE id IN (SELECT id FROM demo.items);"
+		if got := TruncateSQL(sub); got != sub {
+			t.Fatalf("IN subselect altered: %s", got)
+		}
+		lit := "UPDATE demo.items SET label = 'VALUES (1),(2),(3) IN (1,2,3)' WHERE id IN (1, 2, 3);"
+		if got := TruncateSQL(lit); got != lit {
+			t.Fatalf("short list or literal altered: %s", got)
+		}
+	})
 }

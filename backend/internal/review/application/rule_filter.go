@@ -17,9 +17,11 @@ var canonicalStatementKinds = map[string]bool{
 	"alter":    true,
 	"drop":     true,
 	"truncate": true,
+	"comment":  true,
 	"insert":   true,
 	"update":   true,
 	"delete":   true,
+	"replace":  true,
 	"merge":    true,
 	"select":   true,
 }
@@ -63,6 +65,7 @@ var (
 		"insert":   regexp.MustCompile(`(?i)\binsert\b`),
 		"update":   regexp.MustCompile(`(?i)\bupdate\b`),
 		"delete":   regexp.MustCompile(`(?i)\bdelete\b`),
+		"replace":  regexp.MustCompile(`(?i)\breplace\b`),
 		"merge":    regexp.MustCompile(`(?i)\bmerge\b`),
 		"select":   regexp.MustCompile(`(?i)\bselect\b`),
 	}
@@ -97,7 +100,42 @@ var (
 
 	// Hyphenated/underscored column or attribute compounds (e.g. update-time,
 	// create-at, delete-flag) refer to field names rather than SQL operations.
-	reNonVerbCompound = regexp.MustCompile(`(?i)\b(?:create|alter|drop|truncate|insert|update|delete|merge|select)[-_](?:at|time|date|ts|timestamp|flag|status|col|column|field|by|user|id)\b`)
+	reNonVerbCompound = regexp.MustCompile(`(?i)\b(?:create|alter|drop|truncate|insert|update|delete|replace|merge|select)[-_](?:at|time|date|ts|timestamp|flag|status|col|column|field|by|user|id)\b`)
+
+	// Explicit operation buckets for built-in skills whose descriptions omit
+	// SQL operation keywords (e.g. table-definition DDL rules or explain-only
+	// DML row-limit rules) so unrelated DML/DDL batches avoid prompt dilution.
+	builtinRuleOpBuckets = map[string]map[string]bool{
+		"builtin.ddl-allow-partition":         {"create": true},
+		"builtin.ddl-autoincrement-init-one":  {"create": true},
+		"builtin.ddl-autoincrement-unsigned":  {"create": true},
+		"builtin.ddl-charset-allowlist":       {"create": true},
+		"builtin.ddl-collation-allowlist":     {"create": true},
+		"builtin.ddl-column-default-check":    {"create": true},
+		"builtin.ddl-column-nullable-check":   {"create": true},
+		"builtin.ddl-float-double-decimal":    {"create": true},
+		"builtin.ddl-forbid-foreign-key":      {"create": true},
+		"builtin.ddl-forbid-unnamed-index":    {"create": true},
+		"builtin.ddl-identifier-keyword":      {"create": true},
+		"builtin.ddl-index-name-prefix":       {"create": true},
+		"builtin.ddl-max-char-length":         {"create": true},
+		"builtin.ddl-max-index-count":         {"create": true},
+		"builtin.ddl-max-index-key-parts":     {"create": true},
+		"builtin.ddl-max-table-name-length":   {"create": true},
+		"builtin.ddl-pk-auto-increment":       {"create": true},
+		"builtin.ddl-pk-integer":              {"create": true},
+		"builtin.ddl-pk-named-id":             {"create": true},
+		"builtin.ddl-require-column-comments": {"create": true, "comment": true},
+		"builtin.ddl-require-primary-key":     {"create": true},
+		"builtin.ddl-require-table-comment":   {"create": true, "comment": true},
+		"builtin.ddl-special-type":            {"create": true},
+		"builtin.ddl-max-affect-rows":         {"create": true, "alter": true, "drop": true, "truncate": true},
+		"builtin.ddl-multi-ddl":               {"create": true, "alter": true, "drop": true, "truncate": true},
+		"builtin.ddl-forbid-across-db-rename": {"create": true, "alter": true, "drop": true, "truncate": true},
+		"builtin.ddl-forbid-duplicate-index":  {"create": true, "alter": true},
+		"builtin.dml-require-indexed-where":   {"update": true, "delete": true},
+		"builtin.max-affect-rows":             {"select": true, "insert": true, "update": true, "delete": true, "replace": true, "merge": true},
+	}
 )
 
 // compatibleStatementOpGroups defines explicit multi-operation combinations that
@@ -109,7 +147,11 @@ var compatibleStatementOpGroups = []map[string]bool{
 	{"drop": true, "truncate": true},
 	{"insert": true, "update": true},
 	{"insert": true, "update": true, "delete": true},
+	{"insert": true, "replace": true},
+	{"insert": true, "update": true, "replace": true},
+	{"insert": true, "update": true, "delete": true, "replace": true},
 	{"insert": true, "update": true, "delete": true, "merge": true},
+	{"insert": true, "update": true, "delete": true, "merge": true, "replace": true},
 	{"create": true, "alter": true},
 	{"create": true, "alter": true, "drop": true},
 	{"create": true, "alter": true, "drop": true, "truncate": true},
@@ -171,6 +213,9 @@ func normalizeCanonicalStatementKind(raw string) (string, bool) {
 // strictly conservative (fail-open): generic phrases, zero bucket hits, or
 // cross-category/conflicting multi-bucket hits always return isAll=true.
 func classifySkillOps(sk agent.SkillInjection) (map[string]bool, bool) {
+	if ops, ok := builtinRuleOpBuckets[strings.TrimSpace(sk.FindingKey)]; ok {
+		return ops, false
+	}
 	combined := strings.Join([]string{sk.Name, sk.FindingKey, sk.KnowledgeText}, "\n")
 	lower := strings.ToLower(combined)
 

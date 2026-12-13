@@ -103,15 +103,14 @@ export function ProviderPricingPanel({ providerId }: { providerId: string }) {
   const submit = () => {
     setErrorText(null);
     setFieldErrors({});
-    if (draft.effective_from === "") {
-      setErrorText(t("admin.providers.pricing.effectiveFrom"));
-      return;
-    }
-    // Client field validation (mirroring contract): currency is constrained by Select; timezone is required; until is not earlier
-    // than from; four price fields are targeted per-field by PRICE_PATTERN (cached may be empty).
+    // Client field validation (mirroring contract): currency is constrained by Select; effective_from and timezone are required;
+    // until is not earlier than from; four price fields are targeted per-field by PRICE_PATTERN (cached may be empty).
     // Timezone is now a Select (owner 2026-11-05), so normal operation cannot produce an empty value; this
     // branch remains as a defense in case the draft carries an empty string when the server holds an empty timezone.
     const errors: Record<string, string> = {};
+    if (draft.effective_from === "") {
+      errors.effectiveFrom = t("validation.required", { field: t("admin.providers.pricing.effectiveFrom") });
+    }
     if (draft.timezone.trim() === "") {
       errors.timezone = t("admin.providers.pricing.timezoneRequired");
     }
@@ -177,6 +176,10 @@ export function ProviderPricingPanel({ providerId }: { providerId: string }) {
           if (timezoneMessage !== undefined) {
             merged.timezone = timezoneMessage;
           }
+          const fromMessage = firstOf(server.effective_from);
+          if (fromMessage !== undefined) {
+            merged.effectiveFrom = fromMessage;
+          }
           const untilMessage = firstOf(server.effective_until);
           if (untilMessage !== undefined) {
             merged.effectiveUntil = untilMessage;
@@ -190,7 +193,7 @@ export function ProviderPricingPanel({ providerId }: { providerId: string }) {
             }
           });
           if (Object.keys(merged).length > 0) setFieldErrors(merged);
-          const mapped = new Set(["timezone", "effective_until", "input_price", "output_price",
+          const mapped = new Set(["timezone", "effective_from", "effective_until", "input_price", "output_price",
             "cached_read_price", "cached_write_price"]);
           const unmapped = Object.keys(server).filter((field) => !mapped.has(field));
           if (Object.keys(merged).length === 0 || unmapped.length > 0) {

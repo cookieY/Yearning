@@ -66,10 +66,14 @@ func (b *stageSchemaBinding) postgresObjectSchemaForReference(
 			return "", false
 		}
 		if !resolution.Present {
-			if database.ValidateIdentifier(b.postgres.Path.CreationSchema) != nil {
+			schema := resolution.Schema
+			if schema == "" {
+				schema = b.postgres.Path.CreationSchema
+			}
+			if database.ValidateIdentifier(schema) != nil {
 				return "", false
 			}
-			return b.postgres.Path.CreationSchema, true
+			return schema, true
 		}
 		if database.ValidateIdentifier(resolution.Schema) != nil {
 			return "", false
@@ -426,7 +430,7 @@ func preparePostgresObjectBindingsWithOptions(
 	}
 	for _, statement := range statements {
 		facts := statement.Facts
-		if !facts.Complete || facts.Unsupported != "" {
+		if (!facts.Complete || facts.Unsupported != "") && !facts.IsUnmodeledSyntax() {
 			parserComplete = false
 		}
 		pathUnsafe := unsafeByOrdinal[statement.Ordinal]

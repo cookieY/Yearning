@@ -10,6 +10,7 @@ import {
 } from "@/features/review/submission-dialogs";
 import { StagePath } from "@/features/review/stage-path";
 import { EmptyState } from "@/shared/components/status/empty-state";
+import { FieldError, RequiredMark } from "@/shared/components/form-field";
 import { LoadingState } from "@/shared/components/status/loading-state";
 import { ErrorState } from "@/shared/components/status/status-components";
 import { Badge } from "@/shared/components/ui/badge";
@@ -266,6 +267,7 @@ export interface SubmissionWizardFlowSectionProps extends TargetDatabaseFieldPro
   flowsErrorDetail: unknown;
   flowsSuccess: boolean;
   selectedFlowId: string | null;
+  flowError?: string | null;
   onRetryFlows: () => void;
   onSelectFlow: (flowId: string) => void;
 }
@@ -281,6 +283,7 @@ export function SubmissionWizardFlowSection({
   flowsErrorDetail,
   flowsSuccess,
   selectedFlowId,
+  flowError = null,
   onRetryFlows,
   onSelectFlow,
   ...targetProps
@@ -306,7 +309,12 @@ export function SubmissionWizardFlowSection({
 
   return (
     <FormSection
-      title={t("precheck.wizard.section.flow")}
+      title={
+        <span className="inline-flex items-center gap-1.5">
+          <span>{t("precheck.wizard.section.flow")}</span>
+          <RequiredMark />
+        </span>
+      }
       hint={t("precheck.wizard.section.flowHint")}
     >
       {flowsPending && <LoadingState variant="table" columns={3} />}
@@ -332,6 +340,7 @@ export function SubmissionWizardFlowSection({
           onSelect={onSelectFlow}
         />
       )}
+      <FieldError message={flowError} testId="wizard-flow-error" />
       <TargetDatabaseField {...targetProps} />
     </FormSection>
   );

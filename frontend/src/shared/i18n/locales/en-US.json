@@ -581,6 +581,11 @@
       "timed_out": "Precheck timed out.",
       "schema_invalid": "AI output failed JSON schema validation; retry or check provider config.",
       "coverage_incomplete": "Missing schema/policy coverage; check data source default DB and read-only SELECT privileges.",
+      "prehydrate_deadline_exceeded": "Timed out while prehydrating target database metadata; check database load and retry.",
+      "model_turn_limit_reached": "AI review reached its maximum turn limit without converging; split the SQL or retry.",
+      "tool_loop_stalled": "AI evidence collection stalled without new facts; retry the review.",
+      "model_returned_partial": "The AI model reported an incomplete review outcome; check the SQL and rule configuration and retry.",
+      "tool_execution_failed": "Failed to collect target database metadata; check read-only connectivity and privileges and retry.",
       "risk_blocked": "Precheck found blocking high or critical risks; inspect findings, revise SQL, and re-run precheck.",
       "sql_schema_out_of_scope": "An explicit database or schema qualifier in your SQL is disallowed (system/temporary namespaces such as mysql/sys/information_schema/performance_schema/pg_temp/pg_toast are forbidden; on PostgreSQL, qualifiers refer to schemas inside the connected database, not databases); revise the SQL and retry.",
       "datasource_database_required": "The target data source is missing a valid default database; an admin must configure Default Database in Data Sources.",
@@ -1428,16 +1433,17 @@
         "reverted": "Reverted",
         "maxTokensRange": "256 – 200,000",
         "contextWindowUnspecified": "Auto",
-        "contextWindowHint": "Positive int (e.g. 8192)",
+        "contextWindowHint": "Positive int (default 32768)",
         "temperatureRange": "0 – 2 (0 sends explicit zero)",
         "maxTokensInvalid": "Max tokens must be 256–200,000.",
         "contextWindowInvalid": "Context window must be a positive integer.",
         "temperatureInvalid": "Temperature must be 0–2.",
         "allowedHeads": "Allowed task heads",
-        "allowedHeadsHint": "Leave all unchecked to serve every task head; check specific heads to restrict routing (e.g. ai-review only for a local SAN model).",
+        "allowedHeadsHint": "All task heads are selected by default (unrestricted). Uncheck heads to restrict routing (e.g. keep only ai-review for a local SAN model).",
         "allowedHeadsStatusAll": "Routing scope: all task heads (unrestricted).",
         "allowedHeadsStatusRestricted": "Routing scope: restricted to {{count}}/4 selected head(s).",
-        "allowedHeadsClear": "Allow all",
+        "allowedHeadsClear": "Select all",
+        "allowedHeadsRequired": "Select at least one task head.",
         "allowedHeadLabels": {
           "ai-review": "Change SQL Review",
           "ai-assistant": "AI SQL Assistant",
@@ -1595,6 +1601,8 @@
       "queryCancelled": "Query canceled on target DB.",
       "requestedUntilInPast": "Requested expiry must be in the future.",
       "requestedUntilExceedsMax": "Requested expiry exceeds the maximum allowed duration ({{limit}}). Choose an earlier date and try again.",
+      "approvalDisabled": "Query access approval is currently disabled; you can enter the query workspace directly.",
+      "approvalDisabledDecision": "Query access approval is currently disabled; pending access requests can no longer be approved or rejected.",
       "durationDays": "{{count}} days",
       "durationHours": "{{count}} hours",
       "durationMinutes": "{{count}} minutes"
@@ -2048,6 +2056,8 @@
     },
     "markdown": "Markdown",
     "markdownHint": "Supports headings, bold, and inline code; scripts, iframes, and event handlers are stripped.",
+    "titleRequired": "Announcement title is required.",
+    "markdownRequired": "Announcement content is required.",
     "publish": "Publish",
     "published": "Published",
     "operationFailed": "Action failed"
@@ -2370,6 +2380,7 @@
       "description": "Approves the exact manifest hash without triggering Apply.",
       "manifestHash": "Manifest Hash",
       "phrase": "Confirmation Phrase",
+      "phraseMismatch": "Confirmation phrase must match exactly.",
       "submit": "Approve",
       "pendingCandidates": "Unconfirmed candidate mappings remain."
     }
@@ -2850,6 +2861,13 @@
       "copyFailed": "Copy blocked — press {{shortcut}} instead.",
       "pasteShortcutHint": "Clipboard menu blocked by browser — press {{shortcut}} to paste."
     }
+  },
+  "validation": {
+    "required": "{{field}} is required.",
+    "selectRequired": "Please select {{field}}.",
+    "minItems": "Select at least one {{field}}.",
+    "range": "{{field}} must be between {{min}} and {{max}}.",
+    "positiveInteger": "{{field}} must be a positive integer."
   },
   "demo": {
     "badge": "Sandbox",

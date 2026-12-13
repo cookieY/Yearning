@@ -4,7 +4,7 @@ import { useTranslation } from "react-i18next";
 import { listAiProviderModels } from "@/api/generated/client/administration/administration";
 import { unwrapApi } from "@/shared/api/mutator";
 import { Input } from "@/shared/components/ui/input";
-import { Label } from "@/shared/components/ui/label";
+import { FieldError, RequiredLabel } from "@/shared/components/form-field";
 import { ScrollArea } from "@/shared/components/ui/scroll-area";
 import { usePortalAnchor } from "@/shared/lib/use-portal-anchor";
 
@@ -13,6 +13,7 @@ export interface ProviderModelFieldProps {
   baseUrl: string;
   apiKey: string;
   editingProviderId: string | null;
+  error?: string | null;
   onModelChange: (nextModel: string) => void;
 }
 
@@ -25,6 +26,7 @@ export function ProviderModelField({
   baseUrl,
   apiKey,
   editingProviderId,
+  error = null,
   onModelChange,
 }: ProviderModelFieldProps) {
   const { t } = useTranslation();
@@ -87,7 +89,7 @@ export function ProviderModelField({
 
   return (
     <div className="flex flex-col gap-1">
-      <Label htmlFor="provider-model">{t("admin.providers.model")}</Label>
+      <RequiredLabel htmlFor="provider-model">{t("admin.providers.model")}</RequiredLabel>
       <div ref={modelAnchorRef} className="relative">
         <Input
           id="provider-model"
@@ -101,6 +103,8 @@ export function ProviderModelField({
           onBlur={() => {
             setSuggestOpen(false);
           }}
+          required
+          aria-invalid={error !== null}
           data-testid="provider-model"
         />
         {suggestOpen && catalogItems.length > 0 && typeof document !== "undefined"
@@ -152,6 +156,7 @@ export function ProviderModelField({
           </p>
         ) : null}
       </div>
+      <FieldError message={error} testId="provider-model-error" />
     </div>
   );
 }

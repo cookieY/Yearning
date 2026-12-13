@@ -15,6 +15,7 @@ export interface SessionStubOptions {
   canAccessAdmin?: boolean;
   authProvider?: string;
   systemTimezone?: string;
+  queryApprovalEnabled?: boolean;
   version?: number;
   requestId?: string;
 }
@@ -36,6 +37,7 @@ export function buildSessionUser(options: SessionStubOptions = {}) {
     can_access_admin: options.canAccessAdmin ?? admin,
     ...(options.authProvider === undefined ? {} : { auth_provider: options.authProvider }),
     ...(options.systemTimezone === undefined ? {} : { system_timezone: options.systemTimezone }),
+    ...(options.queryApprovalEnabled === undefined ? {} : { query_approval_enabled: options.queryApprovalEnabled }),
   };
 }
 

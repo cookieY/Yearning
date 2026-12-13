@@ -210,7 +210,8 @@ export const GetCurrentUserResponse = zod.union([zod.object({
 }).and(zod.object({
   "can_access_admin": zod.boolean(),
   "auth_provider": zod.enum(['local', 'ldap', 'oidc']).optional().describe('Where the account password is managed. local accounts may use the self-service password change; ldap\/oidc accounts have their password managed by the identity source. Absent means local.'),
-  "system_timezone": zod.string().optional().describe('Active platform display timezone configured under general settings (IANA timezone identifier, e.g. Asia\/Shanghai or UTC).')
+  "system_timezone": zod.string().optional().describe('Active platform display timezone configured under general settings (IANA timezone identifier, e.g. Asia\/Shanghai or UTC).'),
+  "query_approval_enabled": zod.boolean().optional().describe('Whether global query access approval is currently enabled (query.approval_enabled). Absent defaults to true for fail-closed compatibility.')
 })),
   "request_id": zod.uuid()
 }),zod.object({

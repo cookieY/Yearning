@@ -244,9 +244,11 @@ type measuredRuleItem struct {
 // concurrent rule batches in a stage so target databases are never queried
 // redundantly for the same fact.
 type cachedEvidenceEntry struct {
-	success bool
-	ref     provider.NormalizedEvidenceRef
-	sanRef  provider.NormalizedEvidenceRef
+	success         bool
+	hardFailure     bool
+	toolExecFailure bool
+	ref             provider.NormalizedEvidenceRef
+	sanRef          provider.NormalizedEvidenceRef
 }
 
 type scopedEvidenceEntry struct {
@@ -257,15 +259,17 @@ type scopedEvidenceEntry struct {
 }
 
 type singleBatchPrehydrateHandoff struct {
-	evidence           []evidenceDraft
-	toolCalls          []persistence.ReviewToolCallModel
-	evidenceRefs       []provider.NormalizedEvidenceRef
-	sanEvidenceRefs    []provider.NormalizedEvidenceRef
-	factByHash         map[string]string
-	seenStoredCalls    map[string]bool
-	bySig              map[string]cachedEvidenceEntry
-	evidenceIncomplete bool
-	incompleteReason   string
+	evidence               []evidenceDraft
+	toolCalls              []persistence.ReviewToolCallModel
+	evidenceRefs           []provider.NormalizedEvidenceRef
+	sanEvidenceRefs        []provider.NormalizedEvidenceRef
+	factByHash             map[string]string
+	seenStoredCalls        map[string]bool
+	bySig                  map[string]cachedEvidenceEntry
+	evidenceIncomplete     bool
+	hardEvidenceIncomplete bool
+	toolExecHardIncomplete bool
+	incompleteReason       string
 }
 
 type stageEvidenceStore struct {
@@ -280,19 +284,22 @@ type stageEvidenceStore struct {
 
 	sf singleflight.Group
 
-	mu                 sync.Mutex
-	bySig              map[string]cachedEvidenceEntry
-	factByHash         map[string]string
-	executedCalls      map[string]string
-	seenStoredCalls    map[string]bool
-	toolCallCount      int
-	toolCalls          []persistence.ReviewToolCallModel
-	evidence           []evidenceDraft
-	evidenceRefs       []provider.NormalizedEvidenceRef
-	sanEvidenceRefs    []provider.NormalizedEvidenceRef
-	scopedRefs         []scopedEvidenceEntry
-	evidenceIncomplete bool
-	incompleteReason   string
+	mu                     sync.Mutex
+	bySig                  map[string]cachedEvidenceEntry
+	factByHash             map[string]string
+	executedCalls          map[string]string
+	seenStoredCalls        map[string]bool
+	toolCallCount          int
+	toolCalls              []persistence.ReviewToolCallModel
+	evidence               []evidenceDraft
+	evidenceRefs           []provider.NormalizedEvidenceRef
+	sanEvidenceRefs        []provider.NormalizedEvidenceRef
+	scopedRefs             []scopedEvidenceEntry
+	explainRowsByGroup     map[string]int64
+	evidenceIncomplete     bool
+	hardEvidenceIncomplete bool
+	toolExecHardIncomplete bool
+	incompleteReason       string
 }
 
 func newStageEvidenceStore(
@@ -306,21 +313,22 @@ func newStageEvidenceStore(
 	rb agent.RuntimeBudget,
 ) *stageEvidenceStore {
 	return &stageEvidenceStore{
-		runner:          runner,
-		runID:           runID,
-		snap:            snap,
-		target:          target,
-		binding:         binding,
-		mapper:          mapper,
-		scope:           scope,
-		rb:              rb,
-		bySig:           map[string]cachedEvidenceEntry{},
-		factByHash:      map[string]string{},
-		executedCalls:   map[string]string{},
-		seenStoredCalls: map[string]bool{},
-		evidenceRefs:    []provider.NormalizedEvidenceRef{},
-		sanEvidenceRefs: []provider.NormalizedEvidenceRef{},
-		scopedRefs:      []scopedEvidenceEntry{},
+		runner:             runner,
+		runID:              runID,
+		snap:               snap,
+		target:             target,
+		binding:            binding,
+		mapper:             mapper,
+		scope:              scope,
+		rb:                 rb,
+		bySig:              map[string]cachedEvidenceEntry{},
+		factByHash:         map[string]string{},
+		executedCalls:      map[string]string{},
+		seenStoredCalls:    map[string]bool{},
+		explainRowsByGroup: map[string]int64{},
+		evidenceRefs:       []provider.NormalizedEvidenceRef{},
+		sanEvidenceRefs:    []provider.NormalizedEvidenceRef{},
+		scopedRefs:         []scopedEvidenceEntry{},
 	}
 }
 

@@ -26,6 +26,9 @@ import (
 	"github.com/cookieY/YearningX/backend/internal/review/domain"
 )
 
+// PromptToolLocaleCopy stores optional per-locale copy for built-in prompt tools.
+type PromptToolLocaleCopy = agent.SkillLocaleCopy
+
 // PromptToolDefinition holds the three-field definition (runtime contract
 // prompt_tool_definition_fields).
 type PromptToolDefinition struct {
@@ -334,11 +337,51 @@ type promptToolRow struct {
 	ConfigHash  string
 	Version     int64
 	IsBuiltin   bool
+	I18n        []byte
 	CreatedAt   time.Time
 	UpdatedAt   time.Time
 }
 
-const promptToolColumns = "id, name, description, state, engine, parameters, definition, config_hash, version, is_builtin, created_at, updated_at"
+const promptToolColumns = "id, name, description, state, engine, parameters, definition, config_hash, version, is_builtin, i18n, created_at, updated_at"
+
+func firstLocale(locales []string) string {
+	if len(locales) == 0 {
+		return "zh-CN"
+	}
+	return ResolveOutputLocale(locales[0])
+}
+
+func parsePromptToolI18n(raw []byte) map[string]PromptToolLocaleCopy {
+	if len(raw) == 0 {
+		return nil
+	}
+	var parsed map[string]PromptToolLocaleCopy
+	if err := json.Unmarshal(raw, &parsed); err != nil || len(parsed) == 0 {
+		return nil
+	}
+	out := make(map[string]PromptToolLocaleCopy, len(parsed))
+	for loc, entry := range parsed {
+		if entry == (PromptToolLocaleCopy{}) {
+			continue
+		}
+		out[loc] = entry
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+func clonePromptToolI18n(in map[string]PromptToolLocaleCopy) map[string]PromptToolLocaleCopy {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make(map[string]PromptToolLocaleCopy, len(in))
+	for k, v := range in {
+		out[k] = v
+	}
+	return out
+}
 
 func promptToolView(r promptToolRow) *PromptToolView {
 	def := PromptToolDefinition{}
@@ -357,8 +400,24 @@ func promptToolView(r promptToolRow) *PromptToolView {
 		CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt}
 }
 
+func localizePromptToolView(r promptToolRow, locale string) *PromptToolView {
+	view := promptToolView(r)
+	if !r.IsBuiltin || locale != "en-US" {
+		return view
+	}
+	if loc, ok := parsePromptToolI18n(r.I18n)["en-US"]; ok {
+		if strings.TrimSpace(loc.Description) != "" {
+			view.Description = loc.Description
+		}
+		if strings.TrimSpace(loc.KnowledgeText) != "" {
+			view.Definition.KnowledgeText = loc.KnowledgeText
+		}
+	}
+	return view
+}
+
 // ListPromptTools paginates skills (limit+1 prefetch; returns next-page cursor; search = name substring, section 18.73).
-func (s *Services) ListPromptTools(ctx context.Context, limit int, after, search string) ([]*PromptToolView, *string, error) {
+func (s *Services) ListPromptTools(ctx context.Context, limit int, after, search string, locale ...string) ([]*PromptToolView, *string, error) {
 	q := s.DB.WithContext(ctx).Table("prompt_tools")
 	if after != "" {
 		created, id, err := pagecursor.DecodeUUID(after)
@@ -381,15 +440,16 @@ func (s *Services) ListPromptTools(ctx context.Context, limit int, after, search
 		v := pagecursor.Encode(rows[len(rows)-1].CreatedAt, rows[len(rows)-1].ID)
 		next = &v
 	}
+	resolvedLocale := firstLocale(locale)
 	out := make([]*PromptToolView, 0, len(rows))
 	for i := range rows {
-		out = append(out, promptToolView(rows[i]))
+		out = append(out, localizePromptToolView(rows[i], resolvedLocale))
 	}
 	return out, next, nil
 }
 
 // GetPromptTool fetches a skill by ID.
-func (s *Services) GetPromptTool(ctx context.Context, id string) (*PromptToolView, error) {
+func (s *Services) GetPromptTool(ctx context.Context, id string, locale ...string) (*PromptToolView, error) {
 	var row promptToolRow
 	err := s.DB.WithContext(ctx).Table("prompt_tools").
 		Select(promptToolColumns).
@@ -400,7 +460,7 @@ func (s *Services) GetPromptTool(ctx context.Context, id string) (*PromptToolVie
 	if row.ID == "" {
 		return nil, ErrNotFound
 	}
-	return promptToolView(row), nil
+	return localizePromptToolView(row, firstLocale(locale)), nil
 }
 
 // ReplacePromptTool performs optimistic-lock replacement (engine=all compatibility wrapper).
@@ -409,6 +469,44 @@ func (s *Services) ReplacePromptTool(ctx context.Context, id string, expectVersi
 	// Omitted engine/params/description = reuse persisted row values (so toggling state on a mysql row or
 	// a parameterized row does not wipe them).
 	return s.ReplacePromptToolForEngine(ctx, id, expectVersion, name, state, "", nil, def, "")
+}
+
+func verifyAndCanonicalizeBuiltinReplace(row promptToolRow, rowEngine, name, engine string, def PromptToolDefinition, params, rowParams map[string]any) (PromptToolDefinition, error) {
+	rowDef := PromptToolDefinition{}
+	if err := json.Unmarshal(row.Definition, &rowDef); err != nil {
+		return PromptToolDefinition{}, err
+	}
+	payloadDefHash, err := promptToolDefinitionHash(name, engine, def)
+	if err != nil {
+		return PromptToolDefinition{}, err
+	}
+	rowDefHash, err := promptToolDefinitionHash(row.Name, rowEngine, rowDef)
+	if err != nil {
+		return PromptToolDefinition{}, err
+	}
+	matched := rowDefHash == payloadDefHash
+	if !matched {
+		if loc, ok := parsePromptToolI18n(row.I18n)["en-US"]; ok && strings.TrimSpace(loc.KnowledgeText) != "" {
+			enDef := PromptToolDefinition{KnowledgeText: loc.KnowledgeText, MaxSeverity: rowDef.MaxSeverity, Version: rowDef.Version}
+			if enHash, herr := promptToolDefinitionHash(row.Name, rowEngine, enDef); herr == nil && enHash == payloadDefHash {
+				matched = true
+			}
+		}
+	}
+	if !matched {
+		return PromptToolDefinition{}, &domain.Error{Code: 1001, Name: "VALIDATION_FAILED"}
+	}
+	next := normalizeParams(params)
+	if len(next) != len(rowParams) {
+		return PromptToolDefinition{}, &domain.Error{Code: 1001, Name: "VALIDATION_FAILED"}
+	}
+	for k, v := range rowParams {
+		nv, ok := next[k]
+		if !ok || paramsTypeOf(nv) != paramsTypeOf(v) {
+			return PromptToolDefinition{}, &domain.Error{Code: 1001, Name: "VALIDATION_FAILED"}
+		}
+	}
+	return rowDef, nil
 }
 
 // ReplacePromptToolForEngine performs optimistic-lock replacement; changing enabled runs through the
@@ -421,7 +519,7 @@ func (s *Services) ReplacePromptTool(ctx context.Context, id string, expectVersi
 // Empty engine / nil params mean "reuse current persisted values" (used by the B7 compatibility wrapper
 // and pure state-toggle paths to avoid hashing a mysql row as all or wiping parameters on parameterized rows).
 func (s *Services) ReplacePromptToolForEngine(ctx context.Context, id string, expectVersion int64,
-	name, state, engine string, params map[string]any, def PromptToolDefinition, description string) (*PromptToolView, error) {
+	name, state, engine string, params map[string]any, def PromptToolDefinition, description string, locale ...string) (*PromptToolView, error) {
 	if engine != "" && !ValidPromptToolEngine(engine) {
 		return nil, &domain.Error{Code: 1001, Name: "VALIDATION_FAILED"}
 	}
@@ -433,6 +531,7 @@ func (s *Services) ReplacePromptToolForEngine(ctx context.Context, id string, ex
 			return nil, err
 		}
 	}
+	resolvedLocale := firstLocale(locale)
 	var out *PromptToolView
 	err := s.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var row promptToolRow
@@ -468,51 +567,27 @@ func (s *Services) ReplacePromptToolForEngine(ctx context.Context, id string, ex
 		if params == nil {
 			params = rowParams // Reuse persisted row value when omitted
 		}
-		// newHash must be computed after resolving defaulted engine/params: config_hash always equals
-		// the hash recomputed from the persisted row data (high-severity defect caught during closure verification).
-		newHash, err := promptToolConfigHash(name, engine, params, def)
-		if err != nil {
-			return err
-		}
 		// B8 ruling (three-part governance): the definition surface (name/engine/definition) of built-in rows
 		// is immutable — verified by comparing the definition hash (excluding parameters); parameter key sets
 		// and types must match the persisted row (values are tunable so users can customize thresholds); state is toggleable.
 		if row.IsBuiltin {
-			rowDef := PromptToolDefinition{}
-			if err := json.Unmarshal(row.Definition, &rowDef); err != nil {
-				return err
+			canonicalDef, berr := verifyAndCanonicalizeBuiltinReplace(row, rowEngine, name, engine, def, params, rowParams)
+			if berr != nil {
+				return berr
 			}
-			rowDefHash, err := promptToolDefinitionHash(row.Name, rowEngine, rowDef)
-			if err != nil {
-				return err
-			}
-			payloadDefHash, err := promptToolDefinitionHash(name, engine, def)
-			if err != nil {
-				return err
-			}
-			if rowDefHash != payloadDefHash {
-				return &domain.Error{Code: 1001, Name: "VALIDATION_FAILED"}
-			}
-			next := normalizeParams(params)
-			if len(next) != len(rowParams) {
-				return &domain.Error{Code: 1001, Name: "VALIDATION_FAILED"}
-			}
-			for k, v := range rowParams {
-				nv, ok := next[k]
-				if !ok || paramsTypeOf(nv) != paramsTypeOf(v) {
-					return &domain.Error{Code: 1001, Name: "VALIDATION_FAILED"}
-				}
-			}
+			// Always persist canonical definition text so locale-specific UI display edits never alter config_hash.
+			def = canonicalDef
+			description = row.Description
+		}
+		// newHash must be computed after resolving defaulted engine/params and canonicalizing built-in def.
+		newHash, err := promptToolConfigHash(name, engine, params, def)
+		if err != nil {
+			return err
 		}
 		if state == "enabled" && (row.State != "enabled" || newHash != row.ConfigHash) {
 			if err := RunPromptToolEval(name, params, def); err != nil {
 				return &domain.Error{Code: 1001, Name: "EVAL_GATE_FAILED"}
 			}
-		}
-		// section 18.80: built-in row descriptions are owned by system seed data — payload description is always
-		// ignored and the persisted value is retained; non-built-in rows write with full-replacement semantics.
-		if row.IsBuiltin {
-			description = row.Description
 		}
 		defJSON, err := json.Marshal(def)
 		if err != nil {
@@ -541,9 +616,17 @@ func (s *Services) ReplacePromptToolForEngine(ctx context.Context, id string, ex
 				return err
 			}
 		}
-		out = &PromptToolView{ID: id, Name: name, Description: description, State: state, Engine: engine, Parameters: normalizeParams(params), Definition: def,
-			ConfigHash: newHash, Version: expectVersion + 1, IsBuiltin: row.IsBuiltin,
-			CreatedAt: row.CreatedAt, UpdatedAt: now}
+		updatedRow := row
+		updatedRow.Name = name
+		updatedRow.Description = description
+		updatedRow.State = state
+		updatedRow.Engine = engine
+		updatedRow.Parameters = paramsJSON
+		updatedRow.Definition = defJSON
+		updatedRow.ConfigHash = newHash
+		updatedRow.Version = expectVersion + 1
+		updatedRow.UpdatedAt = now
+		out = localizePromptToolView(updatedRow, resolvedLocale)
 		return nil
 	})
 	if err != nil {

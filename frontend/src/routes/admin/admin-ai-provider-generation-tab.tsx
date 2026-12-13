@@ -9,11 +9,13 @@ import {
   AI_PROVIDER_TASK_HEADS,
   allowedHeadsEqual,
   applyProfileTransition,
+  isAllAllowedHeads,
   normalizeAllowedHeads,
   type ProviderFormState,
 } from "@/routes/admin/admin-ai-provider-form-model";
 import { Button } from "@/shared/components/ui/button";
 import { Checkbox } from "@/shared/components/ui/checkbox";
+import { RequiredLabel } from "@/shared/components/form-field";
 import { Label } from "@/shared/components/ui/label";
 import { NumberInput } from "@/shared/components/ui/number-input";
 import {
@@ -38,13 +40,11 @@ export function ProviderGenerationTabContent({
   setForm,
   paramErrors,
   setParamErrors,
-  isCreate,
 }: {
   form: ProviderFormState;
   setForm: Dispatch<SetStateAction<ProviderFormState>>;
   paramErrors: ProviderParamErrorState;
   setParamErrors: Dispatch<SetStateAction<ProviderParamErrorState>>;
-  isCreate: boolean;
 }) {
   const { t } = useTranslation();
 
@@ -71,7 +71,7 @@ export function ProviderGenerationTabContent({
               if (next === null) return;
               const value: PromptProfileSetting = next === "auto" ? "" : (next as "default" | "san");
               setParamErrors((current) => ({ ...current, systemPromptProfile: null }));
-              setForm((prev) => applyProfileTransition(prev, prev.modelName, value, isCreate));
+              setForm((prev) => applyProfileTransition(prev, prev.modelName, value));
             }}
           >
             <SelectTrigger
@@ -94,7 +94,7 @@ export function ProviderGenerationTabContent({
             onRevert={() => {
               setParamErrors((current) => ({ ...current, systemPromptProfile: null }));
               setForm((prev) =>
-                applyProfileTransition(prev, prev.modelName, prev.initialParams.systemPromptProfile, isCreate),
+                applyProfileTransition(prev, prev.modelName, prev.initialParams.systemPromptProfile),
               );
             }}
           />
@@ -239,16 +239,16 @@ export function ProviderGenerationTabContent({
       </div>
       <div className="flex flex-col gap-1.5">
         <div className="flex items-center justify-between gap-2">
-          <Label>{t("admin.providers.gen.allowedHeads")}</Label>
+          <RequiredLabel>{t("admin.providers.gen.allowedHeads")}</RequiredLabel>
           <div className="flex items-center gap-1">
-            {form.allowedHeads.length > 0 && (
+            {!isAllAllowedHeads(form.allowedHeads) && (
               <Button
                 type="button"
                 size="sm"
                 variant="ghost"
                 onClick={() => {
                   setParamErrors((current) => ({ ...current, allowedHeads: null }));
-                  setForm((prev) => ({ ...prev, allowedHeads: [] }));
+                  setForm((prev) => ({ ...prev, allowedHeads: [...AI_PROVIDER_TASK_HEADS] }));
                 }}
                 data-testid="provider-gen-allowed-heads-clear"
               >
@@ -304,7 +304,7 @@ export function ProviderGenerationTabContent({
           })}
         </div>
         <p className="text-muted-foreground text-xs" data-testid="provider-gen-allowed-heads-status">
-          {form.allowedHeads.length === 0
+          {isAllAllowedHeads(form.allowedHeads)
             ? t("admin.providers.gen.allowedHeadsStatusAll")
             : t("admin.providers.gen.allowedHeadsStatusRestricted", { count: form.allowedHeads.length })}
         </p>
