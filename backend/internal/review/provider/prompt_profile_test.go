@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -17,14 +18,23 @@ import (
 func TestParseBaseURLTieredScheme(t *testing.T) {
 	restore := addrguard.SetLoopbackBypassForTest(false)
 	defer restore()
+	t.Cleanup(addrguard.ResetSelfGuardForTest())
 
-	allowedWithoutBypass := []string{
+	allowed := []string{
 		"https://api.example.com/v1",
+		"http://api.example.com/v1",
+		"http://vllm.internal:8000/v1",
+		"http://ollama:11434/v1",
+		"http://8.8.8.8:8000/v1",
 		"http://192.168.1.50:8000/v1",
 		"http://10.20.30.40:11434/v1",
 		"http://172.16.0.12:8000/v1",
+		"http://198.18.0.10:8000/v1",
+		"http://127.0.0.1:8000/v1",
+		"http://localhost:8000/v1",
+		"http://[::1]:8000/v1",
 	}
-	for _, raw := range allowedWithoutBypass {
+	for _, raw := range allowed {
 		if _, err := ParseBaseURL(raw); err != nil {
 			t.Fatalf("expected allowed URL %q, got error: %v", raw, err)
 		}
@@ -33,40 +43,43 @@ func TestParseBaseURLTieredScheme(t *testing.T) {
 	rejectedAlways := []string{
 		"",
 		"ftp://192.168.1.10/v1",
-		"http://api.example.com/v1",
-		"http://8.8.8.8:8000/v1",
+		"file:///etc/passwd",
 		"http://169.254.169.254/latest/meta-data",
 		"http://100.100.100.200/v1",
 		"http://[fd00:ec2::254]/v1",
 		"http://[fe80::1%eth0]:8000/v1",
-		"http://127.0.0.1:8000/v1",
-		"http://localhost:8000/v1",
-		"http://[::1]:8000/v1",
+		"http://0.0.0.0:8000/v1",
+		"http://example.com:99999/v1",
 	}
 	for _, raw := range rejectedAlways {
 		if u, err := ParseBaseURL(raw); err == nil {
-			t.Fatalf("expected rejected URL %q when loopback disabled, got %v", raw, u)
+			t.Fatalf("expected rejected URL %q, got %v", raw, u)
 		}
 	}
 
-	_ = addrguard.SetLoopbackBypassForTest(true)
-	for _, raw := range []string{
-		"http://127.0.0.1:8000/v1",
-		"http://localhost:8000/v1",
-		"http://[::1]:8000/v1",
+	// SelfGuard listener port remains denied at ParseBaseURL time for 127.0.0.1, ::1, and localhost(.).
+	restoreSelf := addrguard.SetSelfListenerForTest([]net.IP{net.IPv4(127, 0, 0, 1)}, 19090)
+	defer restoreSelf()
+	for _, selfURL := range []string{
+		"http://127.0.0.1:19090/v1",
+		"http://localhost:19090/v1",
+		"http://localhost.:19090/v1",
+		"https://127.0.0.1:19090/v1",
 	} {
-		if _, err := ParseBaseURL(raw); err != nil {
-			t.Fatalf("expected loopback HTTP allowed when bypass active for %q: %v", raw, err)
+		if _, err := ParseBaseURL(selfURL); err == nil {
+			t.Fatalf("expected SelfGuard rejection for %q", selfURL)
 		}
 	}
-	for _, metadata := range []string{
-		"http://169.254.169.254/latest/meta-data",
-		"http://100.100.100.200/v1",
-		"http://[fd00:ec2::254]/v1",
-		"http://api.example.com/v1",
+
+	restoreSelfV6 := addrguard.SetSelfListenerForTest([]net.IP{net.IPv6loopback}, 19091)
+	defer restoreSelfV6()
+	for _, selfURL := range []string{
+		"http://[::1]:19091/v1",
+		"http://localhost:19091/v1",
+		"http://localhost.:19091/v1",
 	} {
-		if _, err := ParseBaseURL(metadata); err == nil {
-			t.Fatalf("expected metadata/public HTTP rejected even with loopback bypass for %q", metadata)
+		if _, err := ParseBaseURL(selfURL); err == nil {
+			t.Fatalf("expected IPv6 SelfGuard rejection for %q", selfURL)
 		}
 	}
 }
@@ -86,19 +99,22 @@ func TestPrivacyContractHashesAndPlanHash(t *testing.T) {
 
 	baseEP := Endpoint{
 		ProviderID: "p1", ModelName: "san", ProviderKind: "openai_compatible",
-		PrivacyContractHash: PrivacyContractHashSAN, OutputSchemaHash: OutputSchemaHash,
+		PrivacyContractHash: PrivacyContractHashDefault, OutputSchemaHash: OutputSchemaHash,
 	}
 	explicitSAN := baseEP
+	explicitSAN.PrivacyContractHash = PrivacyContractHashSAN
 	explicitSAN.Configuration = map[string]any{"system_prompt_profile": "san"}
 	explicitDefault := baseEP
-	explicitDefault.PrivacyContractHash = PrivacyContractHashDefault
 	explicitDefault.Configuration = map[string]any{"system_prompt_profile": "default"}
 
-	hAuto := PlanHash([]Endpoint{baseEP})
+	hOmitted := PlanHash([]Endpoint{baseEP})
 	hExplicitSAN := PlanHash([]Endpoint{explicitSAN})
 	hExplicitDef := PlanHash([]Endpoint{explicitDefault})
-	if hAuto == hExplicitSAN || hAuto == hExplicitDef || hExplicitSAN == hExplicitDef {
-		t.Fatalf("PlanHash must distinguish auto vs explicit profile and profile changes: %s / %s / %s", hAuto, hExplicitSAN, hExplicitDef)
+	if hOmitted != hExplicitDef {
+		t.Fatalf("omitted and explicit default must produce the same PlanHash: omitted=%s explicit=%s", hOmitted, hExplicitDef)
+	}
+	if hExplicitDef == hExplicitSAN {
+		t.Fatalf("PlanHash must distinguish default vs san profile changes: %s / %s", hExplicitDef, hExplicitSAN)
 	}
 }
 
@@ -129,7 +145,7 @@ func TestOpenAIAdapterSANProbeAndWireElision(t *testing.T) {
 		PrivacyContractHash: PrivacyContractHashSAN,
 		OutputSchemaHash:    OutputSchemaHash,
 		APIKey:              "k",
-		Configuration:       map[string]any{ConfigKeyOutputMode: OutputModeJSONObject},
+		Configuration:       map[string]any{ConfigKeyOutputMode: OutputModeJSONObject, "system_prompt_profile": "san"},
 	}, &HTTPClient{Inner: srv.Client()})
 	if err != nil {
 		t.Fatal(err)

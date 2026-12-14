@@ -225,7 +225,7 @@ func TestPostChatCompletionWithOverflowHeal_SelfHealAndErrors(t *testing.T) {
 	}
 
 	// Case 4: Invalid base URL rejected cleanly
-	_, err = PostChatCompletionWithOverflowHeal(context.Background(), hc, Endpoint{BaseURL: "http://example.com"}, ChatCompletionTransportRequest{
+	_, err = PostChatCompletionWithOverflowHeal(context.Background(), hc, Endpoint{BaseURL: "http://169.254.169.254/v1"}, ChatCompletionTransportRequest{
 		ErrorDomain: "assistant",
 	})
 	if err == nil || !strings.Contains(err.Error(), "assistant: invalid provider base_url") {

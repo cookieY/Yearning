@@ -197,7 +197,7 @@ func (s *Services) CreateAIProvider(ctx context.Context, actorUserID string, in 
 		return nil, err
 	}
 	cfgMap := sanitizeProviderConfiguration(in.Configuration)
-	effProf, _, profErr := promptprofile.ResolveFromConfiguration(in.ModelName, cfgMap)
+	effProf, profErr := promptprofile.ResolveFromConfiguration(cfgMap)
 	if profErr != nil {
 		return nil, &domain.Error{
 			Code: 1001, Name: "VALIDATION_FAILED",
@@ -392,7 +392,7 @@ func (s *Services) ReplaceAIProvider(ctx context.Context, id string, in ReplaceA
 		return nil, err
 	}
 	if in.Configuration != nil {
-		if _, _, profErr := promptprofile.ResolveFromConfiguration(in.ModelName, sanitizeProviderConfiguration(in.Configuration)); profErr != nil {
+		if _, profErr := promptprofile.ResolveFromConfiguration(sanitizeProviderConfiguration(in.Configuration)); profErr != nil {
 			return nil, &domain.Error{
 				Code: 1001, Name: "VALIDATION_FAILED",
 				Fields: map[string][]string{"system_prompt_profile": {profErr.Error()}},
@@ -438,7 +438,7 @@ func (s *Services) ReplaceAIProvider(ctx context.Context, id string, in ReplaceA
 				probeKey = string(plain)
 			}
 			effective := sanitizeProviderConfiguration(effectiveConfiguration(pre.Configuration, in.Configuration))
-			effProf, _, profErr := promptprofile.ResolveFromConfiguration(in.ModelName, effective)
+			effProf, profErr := promptprofile.ResolveFromConfiguration(effective)
 			if profErr != nil {
 				return nil, &domain.Error{
 					Code: 1001, Name: "VALIDATION_FAILED",
@@ -490,7 +490,7 @@ func (s *Services) ReplaceAIProvider(ctx context.Context, id string, in ReplaceA
 		if effCfgForProfile == nil {
 			effCfgForProfile = decodeConfiguration(row.Configuration)
 		}
-		effProf, _, profErr := promptprofile.ResolveFromConfiguration(in.ModelName, effCfgForProfile)
+		effProf, profErr := promptprofile.ResolveFromConfiguration(effCfgForProfile)
 		if profErr != nil {
 			return &domain.Error{
 				Code: 1001, Name: "VALIDATION_FAILED",

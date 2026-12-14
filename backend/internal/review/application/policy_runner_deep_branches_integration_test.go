@@ -851,7 +851,7 @@ func TestDeepEdgeBranchesPhase2_CoverageBoost(t *testing.T) {
 	}
 	if _, err := b.svc.ReplaceAIProvider(ctx, prov2.ID, ReplaceAIProviderInput{
 		ExpectVersion: prov2.Version, Name: prov2.Name, ProviderKind: prov2.ProviderKind,
-		BaseURL: "http://insecure.example.com/v1", ModelName: prov2.ModelName, SelectionPriority: 50,
+		BaseURL: "http://169.254.169.254/v1", ModelName: prov2.ModelName, SelectionPriority: 50,
 	}); err == nil {
 		t.Fatal("expected error for insecure BaseURL in ReplaceAIProvider")
 	}

@@ -119,10 +119,12 @@ func TestChainEmptyFailsClosed(t *testing.T) {
 }
 
 func TestEndpointRequiresHTTPS(t *testing.T) {
-	bad := ep("p1", hashA(), hashB(), 1)
-	bad.BaseURL = "http://insecure.example.com"
-	if err := bad.Validate(); err == nil {
-		t.Fatal("http base_url accepted")
+	for _, rawURL := range []string{"ftp://insecure.example.com", "http://169.254.169.254/v1"} {
+		bad := ep("p1", hashA(), hashB(), 1)
+		bad.BaseURL = rawURL
+		if err := bad.Validate(); err == nil {
+			t.Fatalf("forbidden base_url %q accepted", rawURL)
+		}
 	}
 }
 

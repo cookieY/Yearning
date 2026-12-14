@@ -20,53 +20,34 @@ func TestResolveSystemPromptProfile(t *testing.T) {
 	t.Parallel()
 
 	cases := []struct {
-		name       string
-		model      string
-		explicit   *string
-		wantProf   string
-		wantSource string
-		wantErr    bool
+		name     string
+		explicit *string
+		wantProf string
+		wantErr  bool
 	}{
-		{name: "explicit san overrides gpt-4o", model: "gpt-4o", explicit: strPtr("san"), wantProf: ProfileSAN, wantSource: SourceExplicit},
-		{name: "explicit default overrides san", model: "san", explicit: strPtr("default"), wantProf: ProfileDefault, wantSource: SourceExplicit},
-		{name: "explicit empty invalid", model: "san", explicit: strPtr(""), wantErr: true},
-		{name: "explicit invalid value", model: "san", explicit: strPtr("v4"), wantErr: true},
-
-		{name: "auto exact san", model: "san", wantProf: ProfileSAN, wantSource: SourceAuto},
-		{name: "auto upper san", model: "SAN-4B", wantProf: ProfileSAN, wantSource: SourceAuto},
-		{name: "auto namespaced san", model: "ollama/san-4b-v4:latest", wantProf: ProfileSAN, wantSource: SourceAuto},
-		{name: "auto sql-audit-nano", model: "registry.local/sql-audit-nano:latest", wantProf: ProfileSAN, wantSource: SourceAuto},
-		{name: "auto sql-audit-nano-v4", model: "sql-audit-nano-v4", wantProf: ProfileSAN, wantSource: SourceAuto},
-
-		{name: "auto xmodel-v4 defaults without explicit", model: "xmodel-v4", wantProf: ProfileDefault, wantSource: SourceAuto},
-		{name: "auto transitional xmodel-v3.1 defaults", model: "xmodel-v3.1", wantProf: ProfileDefault, wantSource: SourceAuto},
-		{name: "auto transitional san-v3.1 defaults", model: "san-v3.1", wantProf: ProfileDefault, wantSource: SourceAuto},
-		{name: "auto transitional SAN-4B-v3.1 defaults", model: "SAN-4B-v3.1", wantProf: ProfileDefault, wantSource: SourceAuto},
-		{name: "auto transitional san:v3.1 defaults", model: "san:v3.1", wantProf: ProfileDefault, wantSource: SourceAuto},
-		{name: "auto transitional san:4b-v3.1 defaults", model: "san:4b-v3.1", wantProf: ProfileDefault, wantSource: SourceAuto},
-		{name: "auto transitional sql-audit-nano:v3.1 defaults", model: "sql-audit-nano:v3.1", wantProf: ProfileDefault, wantSource: SourceAuto},
-		{name: "auto transitional ollama/xmodel-v3:latest defaults", model: "ollama/xmodel-v3:latest", wantProf: ProfileDefault, wantSource: SourceAuto},
-		{name: "auto legacy san_v1 defaults", model: "san_v1", wantProf: ProfileDefault, wantSource: SourceAuto},
-		{name: "auto legacy san.v2 defaults", model: "san.v2", wantProf: ProfileDefault, wantSource: SourceAuto},
-		{name: "auto generic deepseek", model: "deepseek-chat", wantProf: ProfileDefault, wantSource: SourceAuto},
-		{name: "auto empty model defaults", model: "", wantProf: ProfileDefault, wantSource: SourceAuto},
+		{name: "omitted defaults to default", explicit: nil, wantProf: ProfileDefault},
+		{name: "explicit default", explicit: strPtr("default"), wantProf: ProfileDefault},
+		{name: "explicit san", explicit: strPtr("san"), wantProf: ProfileSAN},
+		{name: "explicit empty invalid", explicit: strPtr(""), wantErr: true},
+		{name: "explicit auto invalid", explicit: strPtr("auto"), wantErr: true},
+		{name: "explicit invalid value", explicit: strPtr("v4"), wantErr: true},
 	}
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			prof, src, err := Resolve(tc.model, tc.explicit)
+			prof, err := Resolve(tc.explicit)
 			if tc.wantErr {
 				if err == nil {
-					t.Fatalf("expected error, got profile=%q source=%q", prof, src)
+					t.Fatalf("expected error, got profile=%q", prof)
 				}
 				return
 			}
 			if err != nil {
 				t.Fatalf("unexpected error: %v", err)
 			}
-			if prof != tc.wantProf || src != tc.wantSource {
-				t.Fatalf("got (%q, %q), want (%q, %q)", prof, src, tc.wantProf, tc.wantSource)
+			if prof != tc.wantProf {
+				t.Fatalf("got %q, want %q", prof, tc.wantProf)
 			}
 		})
 	}
@@ -288,16 +269,19 @@ func TestPromptProfile_ConfigExtractionTruncationAndPromptBranches(t *testing.T)
 		t.Fatalf("expected ErrInvalidProfile for non-string type, got %v", err)
 	}
 
-	if _, _, err := ResolveFromConfiguration("san", map[string]any{"system_prompt_profile": "bad"}); !errors.Is(err, ErrInvalidProfile) {
+	if _, err := ResolveFromConfiguration(map[string]any{"system_prompt_profile": "bad"}); !errors.Is(err, ErrInvalidProfile) {
 		t.Fatalf("expected ErrInvalidProfile from ResolveFromConfiguration, got %v", err)
 	}
-	if !IsSAN("san", nil) {
-		t.Fatal("expected IsSAN=true for san model")
+	if IsSAN(nil) {
+		t.Fatal("expected IsSAN=false when omitted")
 	}
-	if IsSAN("xmodel-v3.1", nil) {
-		t.Fatal("expected IsSAN=false for xmodel-v3.1")
+	if IsSAN(map[string]any{"system_prompt_profile": "default"}) {
+		t.Fatal("expected IsSAN=false for explicit default")
 	}
-	if IsSAN("san", map[string]any{"system_prompt_profile": "bad"}) {
+	if !IsSAN(map[string]any{"system_prompt_profile": "san"}) {
+		t.Fatal("expected IsSAN=true for explicit san")
+	}
+	if IsSAN(map[string]any{"system_prompt_profile": "bad"}) {
 		t.Fatal("expected invalid explicit config to fail closed as IsSAN=false")
 	}
 

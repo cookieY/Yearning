@@ -85,6 +85,7 @@ func TestCallEndpointsJSON_SANVsDefaultAndMixedFallback(t *testing.T) {
 			ModelName:         "san-4b",
 			SelectionPriority: 1,
 			APIKey:            "sk-san",
+			Configuration:     map[string]any{"system_prompt_profile": "san"},
 		},
 		{
 			ProviderID:        "p-v31",
@@ -154,20 +155,20 @@ func TestCallEndpointsJSON_SANVsDefaultAndMixedFallback(t *testing.T) {
 		t.Fatalf("expected single SAN call without json suffix, got %+v", seen)
 	}
 
-	// Verify public HTTP endpoint is rejected.
+	// Verify cloud metadata endpoint is rejected.
 	if _, _, err := callEndpointsJSON(ctx, hc, []provider.Endpoint{
 		{
-			ProviderID:   "p-pub-http",
+			ProviderID:   "p-meta-http",
 			Name:         "bad-http",
 			ProviderKind: "openai_compatible",
-			BaseURL:      "http://8.8.8.8:8000/v1",
+			BaseURL:      "http://169.254.169.254/v1",
 			ModelName:    "san",
 			APIKey:       "sk-bad",
 		},
 	}, func(ep provider.Endpoint) (string, string, error) {
 		return "sys", `{"sql_template":"SELECT 1"}`, nil
 	}); err == nil {
-		t.Fatal("expected public http:// endpoint to be rejected by ParseBaseURL")
+		t.Fatal("expected cloud metadata endpoint to be rejected by ParseBaseURL")
 	}
 }
 

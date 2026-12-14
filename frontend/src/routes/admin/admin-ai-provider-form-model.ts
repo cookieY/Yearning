@@ -3,10 +3,7 @@ import type {
   AiProviderConfigurationAllowedHeadsItem,
   AiProviderWrite,
 } from "@/api/generated/client/yearningV4HTTPAPI.schemas";
-import {
-  resolvePromptProfile,
-  type PromptProfileSetting,
-} from "@/features/admin/prompt-profile";
+export type SystemPromptProfile = "default" | "san";
 
 export const AI_PROVIDER_TASK_HEADS: readonly AiProviderConfigurationAllowedHeadsItem[] = [
   "ai-review",
@@ -51,9 +48,10 @@ export interface ProviderFormState {
   enabled: boolean;
   selectionPriority: string;
   apiKey: string;
-  // S008 generation parameters: string state holds three states — "" = provider default / auto-detect (omitted), while temperature
-  // "0" is an explicit zero (still sent as 0 after Number conversion, never collapsed into default).
-  systemPromptProfile: PromptProfileSetting;
+  // S008 generation parameters: string state uses "default" | "san" for prompt/privacy mode (omitted when "default"),
+  // "" = provider default for reasoningEffort/maxTokens/contextWindow/temperature, while temperature "0" is an
+  // explicit zero (still sent as 0 after Number conversion, never collapsed into default).
+  systemPromptProfile: SystemPromptProfile;
   reasoningEffort: "" | "low" | "medium" | "high";
   maxTokens: string;
   contextWindow: string;
@@ -62,7 +60,7 @@ export interface ProviderFormState {
   /** Initial parameter snapshot: per-field undo (Revert Changes) restores to this; separated from "Use Provider Default"
       (clearing the value) semantics (deliverable: separate reverting edits from using provider defaults). */
   initialParams: {
-    systemPromptProfile: PromptProfileSetting;
+    systemPromptProfile: SystemPromptProfile;
     reasoningEffort: "" | "low" | "medium" | "high";
     maxTokens: string;
     contextWindow: string;
@@ -77,18 +75,6 @@ export const DEFAULT_GENERATION_PARAMS = {
   temperature: "0",
 } as const;
 
-export function applyProfileTransition(
-  prev: ProviderFormState,
-  nextModelName: string,
-  nextProfileSetting: PromptProfileSetting,
-): ProviderFormState {
-  return {
-    ...prev,
-    modelName: nextModelName,
-    systemPromptProfile: nextProfileSetting,
-  };
-}
-
 export function emptyProviderForm(): ProviderFormState {
   return {
     name: "",
@@ -98,14 +84,14 @@ export function emptyProviderForm(): ProviderFormState {
     enabled: true,
     selectionPriority: "10",
     apiKey: "",
-    systemPromptProfile: "",
+    systemPromptProfile: "default",
     reasoningEffort: "",
     maxTokens: DEFAULT_GENERATION_PARAMS.maxTokens,
     contextWindow: DEFAULT_GENERATION_PARAMS.contextWindow,
     temperature: DEFAULT_GENERATION_PARAMS.temperature,
     allowedHeads: [...AI_PROVIDER_TASK_HEADS],
     initialParams: {
-      systemPromptProfile: "",
+      systemPromptProfile: "default",
       reasoningEffort: "",
       maxTokens: DEFAULT_GENERATION_PARAMS.maxTokens,
       contextWindow: DEFAULT_GENERATION_PARAMS.contextWindow,
@@ -119,19 +105,18 @@ export function emptyProviderForm(): ProviderFormState {
  * S008 parameter write semantics (M2): if all user-governed fields keep their initial values -> omit the entire
  * configuration key (retaining stored config); if any field is modified (or on Create with non-empty defaults) ->
  * supply an explicit object for full replacement, where keys left empty clear that user override (i.e. "Use Provider
- * Default" / "Auto-detect"). When effective profile is "san", reasoning_effort is hidden and omitted so SAN requests
- * never carry an unsupported reasoning_effort setting. A trimmed "0" for temperature is preserved as explicit 0.
+ * Default"). Standard mode ("default") omits system_prompt_profile; Local Native mode ("san") sends "san" and omits
+ * reasoning_effort. A trimmed "0" for temperature is preserved as explicit 0.
  */
 export function configurationWrite(form: ProviderFormState, isCreate: boolean): AiProviderWrite["configuration"] {
   const initial = form.initialParams;
-  const effectiveProfile = resolvePromptProfile(form.modelName, form.systemPromptProfile).profile;
-  const effectiveReasoningEffort = effectiveProfile === "san" ? "" : form.reasoningEffort;
+  const effectiveReasoningEffort = form.systemPromptProfile === "san" ? "" : form.reasoningEffort;
   const allowedHeads = normalizeAllowedHeads(form.allowedHeads);
   const initialAllowedHeads = normalizeAllowedHeads(initial.allowedHeads);
   const isRestricted = allowedHeads.length > 0 && !isAllAllowedHeads(allowedHeads);
   const hasCreateValues =
     isCreate &&
-    (form.systemPromptProfile !== "" ||
+    (form.systemPromptProfile === "san" ||
       effectiveReasoningEffort !== "" ||
       form.maxTokens !== "" ||
       form.contextWindow !== "" ||
@@ -147,7 +132,7 @@ export function configurationWrite(form: ProviderFormState, isCreate: boolean): 
     !allowedHeadsEqual(allowedHeads, initialAllowedHeads);
   if (!touched) return undefined;
   const configuration: NonNullable<AiProviderWrite["configuration"]> = {};
-  if (form.systemPromptProfile !== "") configuration.system_prompt_profile = form.systemPromptProfile;
+  if (form.systemPromptProfile === "san") configuration.system_prompt_profile = "san";
   if (effectiveReasoningEffort !== "") configuration.reasoning_effort = effectiveReasoningEffort;
   if (form.maxTokens !== "") {
     const parsed = Number(form.maxTokens);
@@ -202,6 +187,8 @@ export function paramFieldErrors(form: ProviderFormState): {
 }
 
 export function providerFormForEdit(provider: AiProvider): ProviderFormState {
+  const initialPromptProfile: SystemPromptProfile =
+    provider.configuration?.system_prompt_profile === "san" ? "san" : "default";
   const initialAllowedHeads = formAllowedHeadsFromApi(provider.configuration?.allowed_heads);
   const initialMaxTokens =
     provider.configuration?.max_tokens != null
@@ -226,14 +213,14 @@ export function providerFormForEdit(provider: AiProvider): ProviderFormState {
     // key" (gate: Secrets are never prefilled).
     apiKey: "",
     // S008 full parameter backfill: stored values take precedence, unconfigured fields prefill unified defaults (8192 / 32768 / 0).
-    systemPromptProfile: provider.configuration?.system_prompt_profile ?? "",
+    systemPromptProfile: initialPromptProfile,
     reasoningEffort: provider.configuration?.reasoning_effort ?? "",
     maxTokens: initialMaxTokens,
     contextWindow: initialContextWindow,
     temperature: initialTemperature,
     allowedHeads: initialAllowedHeads,
     initialParams: {
-      systemPromptProfile: provider.configuration?.system_prompt_profile ?? "",
+      systemPromptProfile: initialPromptProfile,
       reasoningEffort: provider.configuration?.reasoning_effort ?? "",
       maxTokens: initialMaxTokens,
       contextWindow: initialContextWindow,

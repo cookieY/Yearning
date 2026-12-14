@@ -1,7 +1,7 @@
 {
   "contract_version": 1,
-  "openapi_sha": "a207017e3f3a0d66392e700cf322765cd3844f7bf1a47bf4806c990dcd4db90c",
-  "zod_runtime_sha256": "b340ccec2685a827252c073b9aa777cfe34bcbb75aeeedf2b5566ebf833881e3",
+  "openapi_sha": "55c7304ea908a70e5b07be9edf156310a51fe43b6072ef49bb21b3607010e09c",
+  "zod_runtime_sha256": "54dba6381b6ebb3eedf7ce35d1da2d57957d0f64b80adb5b55d83d98c4c49968",
   "operation_id": "listOrderReviewFindings",
   "case_id": "chain",
   "http_status": 200,
@@ -15,9 +15,9 @@
           "fingerprint_group_id": "00000000-0000-4000-8000-000000000011",
           "category": "governance",
           "severity": "info",
-          "title": "\u65b0\u8868\u521b\u5efa\u672a\u5305\u542b\u8868\u4e0e\u5217\u6ce8\u91ca\uff0c\u540e\u7eed\u6570\u636e\u5b57\u5178\u4e0e\u53d8\u66f4\u8ffd\u6eaf\u5c06\u7f3a\u5c11\u8bed\u4e49\u8bf4\u660e",
-          "message": "\u4ece\u8bed\u53e5\u53ef\u89c1\u5efa\u8868\u5b9a\u4e49\u4e2d\u672a\u9644\u5e26\u4efb\u4f55\u8868\u6ce8\u91ca\u6216\u5217\u6ce8\u91ca\uff1b\u65b0\u5efa\u5bf9\u8c61\u4e00\u65e6\u843d\u5730\uff0c\u5b57\u6bb5\u542b\u4e49\u53ea\u80fd\u4f9d\u8d56\u5916\u90e8\u6587\u6863\uff0c\u6392\u67e5\u4e0e\u6cbb\u7406\u6210\u672c\u4f1a\u4e0a\u5347\u3002",
-          "suggestion": "\u5efa\u8bae\u5728\u5efa\u8868\u8bed\u53e5\u4e2d\u4e3a\u8868\u4e0e\u5404\u5b57\u6bb5\u8865\u5145\u6ce8\u91ca\uff0c\u6216\u5728\u5efa\u8868\u540e\u7acb\u5373\u6267\u884c\u5bf9\u5e94\u7684\u6ce8\u91ca\u8bed\u53e5\uff0c\u4f7f\u6ce8\u91ca\u4e0e\u8868\u7ed3\u6784\u5728\u540c\u4e00\u6b21\u53d8\u66f4\u4e2d\u751f\u6548\u3002",
+          "title": "新表创建未包含表与列注释，后续数据字典与变更追溯将缺少语义说明",
+          "message": "从语句可见建表定义中未附带任何表注释或列注释；新建对象一旦落地，字段含义只能依赖外部文档，排查与治理成本会上升。",
+          "suggestion": "建议在建表语句中为表与各字段补充注释，或在建表后立即执行对应的注释语句，使注释与表结构在同一次变更中生效。",
           "model_confidence": null,
           "evidence_ids": []
         },
@@ -27,9 +27,9 @@
           "fingerprint_group_id": "00000000-0000-4000-8000-000000000011",
           "category": "correctness",
           "severity": "low",
-          "title": "`IF NOT EXISTS` \u5728\u540c\u540d\u8868\u5df2\u5b58\u5728\u65f6\u4f1a\u9759\u9ed8\u8df3\u8fc7\u521b\u5efa\uff0c\u5b9e\u9645\u7ed3\u6784\u4e0e\u9884\u671f\u4e0d\u4e00\u81f4\u4e5f\u4e0d\u4f1a\u62a5\u9519",
-          "message": "\u5df2\u786e\u8ba4\u76ee\u6807\u8868\u5f53\u524d\u4e0d\u5b58\u5728\uff0c\u672c\u8bed\u53e5\u4f1a\u6b63\u5e38\u5efa\u8868\uff1b\u4f46\u82e5\u540c\u540d\u8868\u5df2\u5b58\u5728\u4e14\u5b57\u6bb5\u5b9a\u4e49\u4e0d\u540c\uff0c\u8be5\u8bed\u53e5\u53ea\u53d1\u901a\u77e5\u800c\u4e0d\u6821\u9a8c\u6216\u4fee\u6b63\u7ed3\u6784\uff0c\u8c03\u7528\u65b9\u53ef\u80fd\u8bef\u4ee5\u4e3a\u53d8\u66f4\u5df2\u751f\u6548\u3002",
-          "suggestion": "\u82e5\u76ee\u6807\u662f\u4fdd\u8bc1\u5b57\u6bb5\u5b9a\u4e49\u4e0e\u672c\u6b21\u8bbe\u8ba1\u4e00\u81f4\uff0c\u53ef\u5728\u521b\u5efa\u524d\u5148\u8bfb\u53d6\u65e2\u6709\u8868\u7ed3\u6784\u5e76\u505a\u5dee\u5f02\u6bd4\u5bf9\uff0c\u518d\u51b3\u5b9a\u662f\u5426\u6267\u884c\u5efa\u8868\u6216\u6539\u8868\uff1b\u82e5\u4ec5\u9700\u5e42\u7b49\u521b\u5efa\u4e14\u63a5\u53d7\u5df2\u5b58\u5728\u5373\u8df3\u8fc7\uff0c\u5219\u53ef\u4fdd\u7559\u73b0\u72b6\u5e76\u660e\u786e\u5199\u5165\u53d8\u66f4\u8bf4\u660e\u3002",
+          "title": "`IF NOT EXISTS` 在同名表已存在时会静默跳过创建，实际结构与预期不一致也不会报错",
+          "message": "已确认目标表当前不存在，本语句会正常建表；但若同名表已存在且字段定义不同，该语句只发通知而不校验或修正结构，调用方可能误以为变更已生效。",
+          "suggestion": "若目标是保证字段定义与本次设计一致，可在创建前先读取既有表结构并做差异比对，再决定是否执行建表或改表；若仅需幂等创建且接受已存在即跳过，则可保留现状并明确写入变更说明。",
           "model_confidence": null,
           "evidence_ids": [
             "00000000-0000-4000-8000-000000000013"

@@ -1,7 +1,7 @@
 {
   "contract_version": 1,
-  "openapi_sha": "a207017e3f3a0d66392e700cf322765cd3844f7bf1a47bf4806c990dcd4db90c",
-  "zod_runtime_sha256": "b340ccec2685a827252c073b9aa777cfe34bcbb75aeeedf2b5566ebf833881e3",
+  "openapi_sha": "55c7304ea908a70e5b07be9edf156310a51fe43b6072ef49bb21b3607010e09c",
+  "zod_runtime_sha256": "54dba6381b6ebb3eedf7ce35d1da2d57957d0f64b80adb5b55d83d98c4c49968",
   "operation_id": "listReviewRunFindings",
   "case_id": "f12 withdraw order",
   "http_status": 200,
@@ -15,9 +15,9 @@
           "fingerprint_group_id": "00000000-0000-4000-8000-000000000026",
           "category": "correctness",
           "severity": "low",
-          "title": "\u4e3b\u952e\u5217\u672a\u5b9a\u4e49\u9ed8\u8ba4\u503c\u6216\u81ea\u589e\uff0c\u63d2\u5165\u5fc5\u987b\u7531\u5916\u90e8\u63d0\u4f9b\u4e3b\u952e\u503c",
-          "message": "\u5efa\u8868\u5b9a\u4e49\u4e2d\u4e3b\u952e\u5217\u4ec5\u6709 bigint primary key\uff0c\u672a\u89c1 identity\u3001\u5e8f\u5217\u6216\u9ed8\u8ba4\u503c\u5b9a\u4e49\uff1b\u82e5\u7531\u5e94\u7528\u751f\u6210\u4e3b\u952e\uff0c\u552f\u4e00\u6027\u4e0e\u751f\u6210\u987a\u5e8f\u9700\u81ea\u884c\u4fdd\u969c\u3002",
-          "suggestion": "\u5982\u679c\u5e0c\u671b\u7531\u6570\u636e\u5e93\u751f\u6210\u4e3b\u952e\uff0c\u8bc4\u4f30\u6539\u4e3a identity \u6216\u5e8f\u5217\u9ed8\u8ba4\u503c\uff1b\u82e5\u4fdd\u7559\u5e94\u7528\u4fa7\u751f\u6210\uff0c\u8bf7\u786e\u8ba4\u4e3b\u952e\u751f\u6210\u89c4\u5219\u5e76\u7eb3\u5165\u5199\u5165\u6d4b\u8bd5\u3002",
+          "title": "主键列未定义默认值或自增，插入必须由外部提供主键值",
+          "message": "建表定义中主键列仅有 bigint primary key，未见 identity、序列或默认值定义；若由应用生成主键，唯一性与生成顺序需自行保障。",
+          "suggestion": "如果希望由数据库生成主键，评估改为 identity 或序列默认值；若保留应用侧生成，请确认主键生成规则并纳入写入测试。",
           "model_confidence": null,
           "evidence_ids": []
         },
@@ -27,9 +27,9 @@
           "fingerprint_group_id": "00000000-0000-4000-8000-000000000026",
           "category": "operability",
           "severity": "low",
-          "title": "\u540c\u540d\u8868\u5df2\u5b58\u5728\u65f6 IF NOT EXISTS \u4f1a\u9759\u9ed8\u8df3\u8fc7\u5efa\u8868\uff0c\u5bfc\u81f4\u7ed3\u6784\u5dee\u5f02\u4e0d\u88ab\u53d1\u73b0",
-          "message": "\u76ee\u6807\u8868\u5f53\u524d\u4e0d\u5b58\u5728\uff0c\u672c\u6b21\u4f1a\u6b63\u5e38\u521b\u5efa\uff1b\u4f46\u8bed\u53e5\u5e26\u6709 IF NOT EXISTS\uff0c\u82e5\u4e4b\u540e\u540c\u540d\u8868\u5df2\u5b58\u5728\uff0c\u6267\u884c\u65e2\u4e0d\u62a5\u9519\u4e5f\u4e0d\u6821\u9a8c\u7ed3\u6784\u662f\u5426\u4e00\u81f4\u3002",
-          "suggestion": "\u786e\u8ba4\u8be5\u5efa\u8868\u53ea\u5728\u9996\u6b21\u90e8\u7f72\u6267\u884c\uff1b\u5982\u679c\u8981\u6c42\u7ed3\u6784\u5f3a\u5236\u7edf\u4e00\uff0c\u53ef\u53bb\u6389 IF NOT EXISTS \u8ba9\u51b2\u7a81\u663e\u5f0f\u5931\u8d25\uff0c\u6216\u4ea4\u7531\u72ec\u7acb\u7684\u8fc1\u79fb\u7248\u672c\u673a\u5236\u7ba1\u7406\u3002",
+          "title": "同名表已存在时 IF NOT EXISTS 会静默跳过建表，导致结构差异不被发现",
+          "message": "目标表当前不存在，本次会正常创建；但语句带有 IF NOT EXISTS，若之后同名表已存在，执行既不报错也不校验结构是否一致。",
+          "suggestion": "确认该建表只在首次部署执行；如果要求结构强制统一，可去掉 IF NOT EXISTS 让冲突显式失败，或交由独立的迁移版本机制管理。",
           "model_confidence": null,
           "evidence_ids": [
             "00000000-0000-4000-8000-000000000028",
@@ -42,9 +42,9 @@
           "fingerprint_group_id": "00000000-0000-4000-8000-000000000026",
           "category": "governance",
           "severity": "info",
-          "title": "\u5efa\u8868\u8bed\u53e5\u672a\u5305\u542b\u8868\u4e0e\u5217\u6ce8\u91ca\uff0c\u6570\u636e\u5b57\u5178\u548c\u5ba1\u8ba1\u7f3a\u5c11\u8bed\u4e49\u8bf4\u660e",
-          "message": "\u8be5\u5efa\u8868\u5b9a\u4e49\u770b\u8d77\u6765\u53ea\u5305\u542b\u4e3b\u952e\u5217\u548c\u4e00\u4e2a\u6587\u672c\u5217\uff0c\u672a\u9644\u5e26\u8868\u6216\u5217\u7684\u6ce8\u91ca\u5b9a\u4e49\uff1b\u540e\u7eed\u7ef4\u62a4\u9700\u8981\u4ece\u4ee3\u7801\u4fa7\u53cd\u67e5\u5b57\u6bb5\u542b\u4e49\u3002",
-          "suggestion": "\u5728\u5efa\u8868\u8bed\u53e5\u4e2d\u8865\u5145\u8868\u4e0e\u5217\u7684 COMMENT \u5b9a\u4e49\uff0c\u6216\u7d27\u968f\u5176\u540e\u6267\u884c\u5bf9\u5e94\u7684\u6ce8\u91ca\u8bed\u53e5\u3002",
+          "title": "建表语句未包含表与列注释，数据字典和审计缺少语义说明",
+          "message": "该建表定义看起来只包含主键列和一个文本列，未附带表或列的注释定义；后续维护需要从代码侧反查字段含义。",
+          "suggestion": "在建表语句中补充表与列的 COMMENT 定义，或紧随其后执行对应的注释语句。",
           "model_confidence": null,
           "evidence_ids": []
         }

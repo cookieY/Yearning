@@ -299,6 +299,7 @@ func TestProviderSynthesizer_KnowledgeDualTrackAndSANGoldenUnchanged(t *testing.
 		ModelName:         "san-4b",
 		SelectionPriority: 1,
 		APIKey:            "sk-san-key",
+		Configuration:     map[string]any{"system_prompt_profile": "san"},
 	}}
 	rawKnow := buildSANAssistantKnowledge([]*knowledge.Entry{{
 		ID:        "exp-san-1",

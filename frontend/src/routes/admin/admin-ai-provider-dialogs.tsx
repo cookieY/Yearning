@@ -13,7 +13,6 @@ import {
   useReplaceAiProvider,
 } from "@/features/admin/use-admin";
 import {
-  applyProfileTransition,
   configurationWrite,
   emptyProviderForm,
   paramFieldErrors,
@@ -350,7 +349,7 @@ export function ProviderFormDialog({
             error={connErrors.modelName}
             onModelChange={(nextModel) => {
               setConnErrors((prev) => ({ ...prev, modelName: null }));
-              setForm((prev) => applyProfileTransition(prev, nextModel, prev.systemPromptProfile));
+              setForm((prev) => ({ ...prev, modelName: nextModel }));
             }}
           />
           <div className="flex flex-col gap-1">

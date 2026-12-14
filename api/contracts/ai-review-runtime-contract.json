@@ -33,7 +33,7 @@
       "ReviewStructured",
       "Health"
     ],
-    "transport": "public_HTTPS_only_private_RFC1918_and_addrguard_loopback_HTTP_or_HTTPS",
+    "transport": "HTTP_or_HTTPS_with_addrguard_metadata_and_self_guard",
     "request_fields": [
       "request_schema_version",
       "review_run_id",

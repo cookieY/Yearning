@@ -93,6 +93,7 @@ func TestProviderSynthesizer_SANWireAndCanonicalSystemPrompt(t *testing.T) {
 			ModelName:         "san-4b",
 			SelectionPriority: 1,
 			APIKey:            "sk-test-san-key",
+			Configuration:     map[string]any{"system_prompt_profile": "san"},
 		},
 	}
 
@@ -276,6 +277,7 @@ func TestProviderSynthesizer_SANOutOfScopeSSEFirstKey(t *testing.T) {
 			ModelName:         "sql-audit-nano:4b",
 			SelectionPriority: 1,
 			APIKey:            "sk-test-san-key",
+			Configuration:     map[string]any{"system_prompt_profile": "san"},
 		},
 	}
 
@@ -320,6 +322,7 @@ func TestProviderSynthesizer_SANOutOfScopeSSEFirstKey(t *testing.T) {
 			{
 				ProviderID: "p0", Name: "san-sse-truncated", ProviderKind: "openai_compatible",
 				BaseURL: "http://10.0.1.20:8000/v1", ModelName: "san", SelectionPriority: 1, APIKey: "k0",
+				Configuration: map[string]any{"system_prompt_profile": "san"},
 			},
 			{
 				ProviderID: "p1", Name: "fallback-default", ProviderKind: "openai_compatible",
@@ -371,6 +374,7 @@ func TestProviderSynthesizer_SANOutOfScopeSSEFirstKey(t *testing.T) {
 			{
 				ProviderID: "p0", Name: "san-pre-delta-fail", ProviderKind: "openai_compatible",
 				BaseURL: "http://10.0.1.20:8000/v1", ModelName: "san", SelectionPriority: 1, APIKey: "k0",
+				Configuration: map[string]any{"system_prompt_profile": "san"},
 			},
 			{
 				ProviderID: "p1", Name: "fallback-default", ProviderKind: "openai_compatible",
@@ -455,6 +459,7 @@ func TestProviderSynthesizer_MixedChainFallbackZeroLeakAndLegacyV31(t *testing.T
 			ModelName:         "san",
 			SelectionPriority: 1,
 			APIKey:            "sk-test-san-key",
+			Configuration:     map[string]any{"system_prompt_profile": "san"},
 		},
 		{
 			ProviderID:        "prov-vllm-v31",
@@ -541,11 +546,19 @@ func TestProviderSynthesizer_MixedChainFallbackZeroLeakAndLegacyV31(t *testing.T
 }
 
 func TestProviderBaseURLSchemeEnforcementInAssistant(t *testing.T) {
-	if _, err := provider.ParseBaseURL("http://192.168.10.20:8000/v1"); err != nil {
-		t.Fatalf("expected RFC1918 http:// URL to succeed, got %v", err)
+	for _, okURL := range []string{
+		"http://192.168.10.20:8000/v1",
+		"http://vllm.internal:8000/v1",
+		"http://127.0.0.1:8000/v1",
+	} {
+		if _, err := provider.ParseBaseURL(okURL); err != nil {
+			t.Fatalf("expected http:// URL %q to succeed, got %v", okURL, err)
+		}
 	}
-	if _, err := provider.ParseBaseURL("http://8.8.8.8:8000/v1"); err == nil {
-		t.Fatal("expected public http:// URL to be rejected")
+	for _, badURL := range []string{"ftp://example.com/v1", "http://169.254.169.254/v1"} {
+		if _, err := provider.ParseBaseURL(badURL); err == nil {
+			t.Fatalf("expected forbidden URL %q to be rejected", badURL)
+		}
 	}
 }
 
@@ -756,7 +769,7 @@ func TestProviderSynthesizer_AdditionalSANBranches(t *testing.T) {
 		},
 	}
 	_, err := psBadCfg.synthesizeWithEndpoints(ctx, []provider.Endpoint{
-		{ProviderID: "p-bad-san", ProviderKind: "openai_compatible", BaseURL: "http://192.168.1.2:8000/v1", ModelName: "san"},
+		{ProviderID: "p-bad-san", ProviderKind: "openai_compatible", BaseURL: "http://192.168.1.2:8000/v1", ModelName: "san", Configuration: map[string]any{"system_prompt_profile": "san"}},
 	}, SynthesizeInput{
 		Capability:       domain.Capability("invalid_cap"),
 		AnonymizedPrompt: "test",
@@ -799,14 +812,14 @@ func TestProviderSynthesizer_AdditionalSANBranches(t *testing.T) {
 		t.Fatalf("expected plan_text, history, and summary in SAN payload: %+v", payload)
 	}
 
-	// Call with invalid public HTTP base URL inside callEndpoint.
+	// Call with cloud metadata base URL inside callEndpoint.
 	if _, err := psBadCfg.synthesizeWithEndpoints(ctx, []provider.Endpoint{
-		{ProviderID: "p-bad-url", ProviderKind: "openai_compatible", BaseURL: "http://8.8.8.8/v1", ModelName: "san", APIKey: "sk"},
+		{ProviderID: "p-bad-url", ProviderKind: "openai_compatible", BaseURL: "http://169.254.169.254/v1", ModelName: "san", APIKey: "sk"},
 	}, SynthesizeInput{
 		Capability: domain.CapabilityPlatformHelp,
 		RawPrompt:  "How do I submit an order?",
 	}); err == nil {
-		t.Fatal("expected public http:// ParseBaseURL rejection")
+		t.Fatal("expected cloud metadata ParseBaseURL rejection")
 	}
 
 	// Out-of-scope return flag path + nil HTTPClient fallback to Default behavior check.

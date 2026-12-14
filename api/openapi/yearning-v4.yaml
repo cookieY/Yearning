@@ -8964,7 +8964,7 @@ components:
           enum:
           - default
           - san
-          description: Explicit System Prompt and privacy profile override (`default` anonymized public/v3.1 track vs `san` local Raw-SQL Native track). Omitted when automatic model-name detection is active.
+          description: Prompt and privacy mode ('default' for standard SQL redaction, or 'san' for local Raw-SQL Native mode). Omitted means 'default'.
         structured_output_mode:
           type: string
           enum:
@@ -9017,7 +9017,7 @@ components:
           enum:
           - default
           - san
-          description: Omit to auto-detect from normalized model_name (`xmodel`/`san`/`sql-audit-nano` v1/v2/v3 names and tags such as `xmodel-v3.1`, `san-v3.1`, `SAN-4B-v3.1`, `san:v3.1` -> `default`; versionless `san`/`sql-audit-nano` -> `san`; all others -> `default`).
+          description: Prompt and privacy mode ('default' for standard SQL redaction, or 'san' for local Raw-SQL Native mode). Omit to use 'default'.
         allowed_heads:
           type: array
           items:

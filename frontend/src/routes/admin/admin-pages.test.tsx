@@ -1724,8 +1724,8 @@ describe("provider generation parameters & reference pricing (S008 FE, 2026-10-3
   });
 });
 
-describe("provider system_prompt_profile dual-track isolation (FE-F13-XMODEL-PROMPT-PROFILE)", () => {
-  it("shows RFC1918 Base URL hint and updates live profile inference as model_name changes", async () => {
+describe("provider system_prompt_profile dual-track isolation (explicit selection)", () => {
+  it("shows RFC1918 Base URL hint, defaults to Standard Redacted Mode, and does not auto-switch on model_name changes", async () => {
     renderPage(<AdminProvidersPage />);
     await screen.findByTestId(`provider-row-${ADMIN_FIXTURE_PROVIDER_PRIMARY_ID}`);
     await userEvent.click(screen.getByTestId("provider-create"));
@@ -1737,37 +1737,38 @@ describe("provider system_prompt_profile dual-track isolation (FE-F13-XMODEL-PRO
 
     const modelInput = within(dialog).getByTestId("provider-model");
     await userEvent.click(within(dialog).getByTestId("provider-tab-generation"));
-    expect(within(dialog).getByTestId("provider-gen-prompt-profile")).toHaveTextContent(/\u81ea\u52a8\u8bc6\u522b|Auto-detect/);
-    expect(within(dialog).getByTestId("provider-gen-prompt-profile-status").textContent).toContain("default");
+    expect(within(dialog).getByTestId("provider-gen-prompt-profile")).toHaveTextContent(
+      /标准脱敏模式（默认）|Standard Redacted Mode \(Default\)/,
+    );
+    expect(within(dialog).getByTestId("provider-gen-prompt-profile-status").textContent).toMatch(
+      /词法脱敏|lexical redaction/,
+    );
+    expect(within(dialog).getByTestId("provider-gen-reasoning")).toBeInTheDocument();
 
-    await userEvent.click(within(dialog).getByTestId("provider-tab-connection"));
-    fireEvent.change(modelInput, { target: { value: "SAN-4B" } });
-    await userEvent.click(within(dialog).getByTestId("provider-tab-generation"));
-    const sanStatus = within(dialog).getByTestId("provider-gen-prompt-profile-status").textContent;
-    expect(sanStatus).toContain("san");
-    expect(sanStatus).toContain("SAN-4B");
-    expect(sanStatus).toContain("Raw-SQL Native");
+    // Only two modes exist (no Auto-detect option), and changing model_name never implicitly disables redaction.
+    await userEvent.click(within(dialog).getByTestId("provider-gen-prompt-profile"));
+    const options = await screen.findAllByRole("option");
+    expect(options).toHaveLength(2);
+    expect(options.map((el) => el.textContent).join("\n")).not.toMatch(/自动识别|Auto \(by model ID\)/);
+    await userEvent.click(
+      await screen.findByRole("option", { name: /标准脱敏模式（默认）|Standard Redacted Mode \(Default\)/ }),
+    );
 
-    await userEvent.click(within(dialog).getByTestId("provider-tab-connection"));
-    fireEvent.change(modelInput, { target: { value: "san-v3.1" } });
-    await userEvent.click(within(dialog).getByTestId("provider-tab-generation"));
-    expect(within(dialog).getByTestId("provider-gen-prompt-profile-status").textContent).toContain("default");
-    expect(within(dialog).getByTestId("provider-gen-prompt-profile-status").textContent).toContain("san-v3.1");
-
-    await userEvent.click(within(dialog).getByTestId("provider-tab-connection"));
-    fireEvent.change(modelInput, { target: { value: "san:v3.1" } });
-    await userEvent.click(within(dialog).getByTestId("provider-tab-generation"));
-    expect(within(dialog).getByTestId("provider-gen-prompt-profile-status").textContent).toContain("default");
-    expect(within(dialog).getByTestId("provider-gen-prompt-profile-status").textContent).toContain("san:v3.1");
-
-    await userEvent.click(within(dialog).getByTestId("provider-tab-connection"));
-    fireEvent.change(modelInput, { target: { value: "deepseek-chat" } });
-    await userEvent.click(within(dialog).getByTestId("provider-tab-generation"));
-    expect(within(dialog).getByTestId("provider-gen-prompt-profile-status").textContent).toContain("default");
-    expect(within(dialog).getByTestId("provider-gen-prompt-profile-status").textContent).toContain("deepseek-chat");
+    for (const model of ["SAN-4B", "san-v3.1", "deepseek-chat"]) {
+      await userEvent.click(within(dialog).getByTestId("provider-tab-connection"));
+      fireEvent.change(modelInput, { target: { value: model } });
+      await userEvent.click(within(dialog).getByTestId("provider-tab-generation"));
+      expect(within(dialog).getByTestId("provider-gen-prompt-profile")).toHaveTextContent(
+        /标准脱敏模式（默认）|Standard Redacted Mode \(Default\)/,
+      );
+      expect(within(dialog).getByTestId("provider-gen-prompt-profile-status").textContent).toMatch(
+        /词法脱敏|lexical redaction/,
+      );
+      expect(within(dialog).getByTestId("provider-gen-reasoning")).toBeInTheDocument();
+    }
   });
 
-  it("supports selecting, reverting, saving, backfilling, and clearing system_prompt_profile while keeping S008 semantics", async () => {
+  it("supports selecting, reverting, saving, backfilling, and resetting system_prompt_profile while keeping S008 semantics", async () => {
     const captures: Array<Record<string, unknown>> = [];
     server.events.on("request:start", async ({ request }) => {
       if (request.method === "PUT" && /\/admin\/ai-providers\/[^/]+$/.test(new URL(request.url).pathname)) {
@@ -1785,18 +1786,15 @@ describe("provider system_prompt_profile dual-track isolation (FE-F13-XMODEL-PRO
 
       await userEvent.click(within(dialog).getByTestId("provider-tab-generation"));
       const trigger = within(dialog).getByTestId("provider-gen-prompt-profile");
-      expect(trigger).toHaveTextContent(/\u81ea\u52a8\u8bc6\u522b|Auto-detect/);
+      expect(trigger).toHaveTextContent(/标准脱敏模式（默认）|Standard Redacted Mode \(Default\)/);
       expect(within(dialog).queryByTestId("provider-gen-prompt-profile-revert")).not.toBeInTheDocument();
 
-      // Choose default explicitly first, confirm pinned override status, then choose san and revert back to auto.
+      // Switch to Local Native Mode: hides reasoning_effort, updates status, enables revert.
       await userEvent.click(trigger);
-      await userEvent.click(await screen.findByRole("option", { name: /default \u2014/i }));
-      expect(within(dialog).getByTestId("provider-gen-prompt-profile-status").textContent).toContain("default");
-      expect(within(dialog).getByTestId("provider-gen-reasoning")).toBeInTheDocument();
-
-      await userEvent.click(within(dialog).getByTestId("provider-gen-prompt-profile"));
-      await userEvent.click(await screen.findByRole("option", { name: /san \u2014/i }));
-      expect(within(dialog).getByTestId("provider-gen-prompt-profile-status").textContent).toContain("san");
+      await userEvent.click(await screen.findByRole("option", { name: /本地原生模式|Local Native Mode/ }));
+      expect(within(dialog).getByTestId("provider-gen-prompt-profile-status").textContent).toMatch(
+        /256/,
+      );
       expect(within(dialog).queryByTestId("provider-gen-reasoning")).not.toBeInTheDocument();
       expect(within(dialog).getByTestId<HTMLInputElement>("provider-gen-max-tokens").value).toBe("8192");
       expect(within(dialog).getByTestId<HTMLInputElement>("provider-gen-context-window").value).toBe("32768");
@@ -1804,14 +1802,16 @@ describe("provider system_prompt_profile dual-track isolation (FE-F13-XMODEL-PRO
       const revertBtn = within(dialog).getByTestId("provider-gen-prompt-profile-revert");
       await userEvent.click(revertBtn);
       expect(within(dialog).queryByTestId("provider-gen-prompt-profile-revert")).not.toBeInTheDocument();
-      expect(within(dialog).getByTestId("provider-gen-prompt-profile")).toHaveTextContent(/\u81ea\u52a8\u8bc6\u522b|Auto-detect/);
+      expect(within(dialog).getByTestId("provider-gen-prompt-profile")).toHaveTextContent(
+        /标准脱敏模式（默认）|Standard Redacted Mode \(Default\)/,
+      );
       expect(within(dialog).getByTestId("provider-gen-reasoning")).toBeInTheDocument();
       expect(within(dialog).getByTestId<HTMLInputElement>("provider-gen-max-tokens").value).toBe("8192");
       expect(within(dialog).getByTestId<HTMLInputElement>("provider-gen-context-window").value).toBe("32768");
 
-      // Re-select san and save; PUT must carry system_prompt_profile: "san" + unified defaults and omit reasoning_effort.
+      // Re-select Local Native Mode and save; PUT must carry system_prompt_profile: "san" + unified defaults and omit reasoning_effort.
       await userEvent.click(within(dialog).getByTestId("provider-gen-prompt-profile"));
-      await userEvent.click(await screen.findByRole("option", { name: /san \u2014/i }));
+      await userEvent.click(await screen.findByRole("option", { name: /本地原生模式|Local Native Mode/ }));
       expect(within(dialog).queryByTestId("provider-gen-reasoning")).not.toBeInTheDocument();
       await userEvent.click(within(dialog).getByTestId("provider-submit"));
       await waitFor(() => {
@@ -1830,15 +1830,19 @@ describe("provider system_prompt_profile dual-track isolation (FE-F13-XMODEL-PRO
       await userEvent.click(screen.getByTestId(`provider-edit-${ADMIN_FIXTURE_PROVIDER_PRIMARY_ID}`));
       dialog = await screen.findByRole("dialog");
       await userEvent.click(within(dialog).getByTestId("provider-tab-generation"));
-      expect(within(dialog).getByTestId("provider-gen-prompt-profile")).toHaveTextContent(/san \u2014/);
-      expect(within(dialog).getByTestId("provider-gen-prompt-profile-status").textContent).toContain("san");
+      expect(within(dialog).getByTestId("provider-gen-prompt-profile")).toHaveTextContent(
+        /本地原生模式|Local Native Mode/,
+      );
+      expect(within(dialog).getByTestId("provider-gen-prompt-profile-status").textContent).toMatch(/256/);
       expect(within(dialog).queryByTestId("provider-gen-reasoning")).not.toBeInTheDocument();
       expect(within(dialog).getByTestId<HTMLInputElement>("provider-gen-max-tokens").value).toBe("8192");
       expect(within(dialog).getByTestId<HTMLInputElement>("provider-gen-context-window").value).toBe("32768");
 
-      // Switch back to Auto-detect and save: configuration omits system_prompt_profile (and cleared reasoning_effort).
+      // Switch back to Standard Redacted Mode and save: configuration omits system_prompt_profile (and cleared reasoning_effort).
       await userEvent.click(within(dialog).getByTestId("provider-gen-prompt-profile"));
-      await userEvent.click(await screen.findByRole("option", { name: /\u81ea\u52a8\u8bc6\u522b|Auto-detect/ }));
+      await userEvent.click(
+        await screen.findByRole("option", { name: /标准脱敏模式（默认）|Standard Redacted Mode \(Default\)/ }),
+      );
       expect(within(dialog).getByTestId("provider-gen-reasoning")).toBeInTheDocument();
       await userEvent.click(within(dialog).getByTestId("provider-submit"));
       await waitFor(() => {
@@ -1891,7 +1895,7 @@ describe("provider system_prompt_profile dual-track isolation (FE-F13-XMODEL-PRO
 
     // Changing the selector clears the field error and aria-invalid; clicking revert also leaves error cleared.
     await userEvent.click(within(dialog).getByTestId("provider-gen-prompt-profile"));
-    await userEvent.click(await screen.findByRole("option", { name: /san \u2014/i }));
+    await userEvent.click(await screen.findByRole("option", { name: /本地原生模式|Local Native Mode/ }));
     expect(within(dialog).getByTestId("provider-gen-prompt-profile")).toHaveAttribute("aria-invalid", "false");
     expect(within(dialog).queryByTestId("provider-gen-prompt-profile-error")).not.toBeInTheDocument();
 
@@ -2002,7 +2006,7 @@ describe("provider context_window configuration", () => {
     );
   });
 
-  it("prefills create defaults and switches to SAN defaults while hiding reasoning_effort", async () => {
+  it("prefills create defaults and switches to Local Native Mode while hiding reasoning_effort", async () => {
     const postPayloads: Array<Record<string, unknown>> = [];
     server.events.on("request:start", async ({ request }) => {
       if (request.method === "POST" && request.url.endsWith("/admin/ai-providers")) {
@@ -2022,7 +2026,7 @@ describe("provider context_window configuration", () => {
       expect(within(dialog).getByTestId<HTMLInputElement>("provider-gen-context-window").value).toBe("32768");
       expect(within(dialog).getByTestId<HTMLInputElement>("provider-gen-temperature").value).toBe("0");
 
-      // Typing a SAN model on the connection tab preserves defaults (8192 / 32768 / 0) and hides reasoning_effort.
+      // Explicitly selecting Local Native Mode on generation tab hides reasoning_effort and preserves defaults.
       await userEvent.click(within(dialog).getByTestId("provider-tab-connection"));
       await userEvent.type(within(dialog).getByTestId("provider-name"), "san-local");
       await userEvent.type(within(dialog).getByTestId("provider-base-url"), "https://api.san.test/v1");
@@ -2030,18 +2034,22 @@ describe("provider context_window configuration", () => {
       await userEvent.type(within(dialog).getByTestId("provider-model"), "san-4b");
 
       await userEvent.click(within(dialog).getByTestId("provider-tab-generation"));
+      expect(within(dialog).getByTestId("provider-gen-reasoning")).toBeInTheDocument();
+      await userEvent.click(within(dialog).getByTestId("provider-gen-prompt-profile"));
+      await userEvent.click(await screen.findByRole("option", { name: /本地原生模式|Local Native Mode/ }));
       expect(within(dialog).queryByTestId("provider-gen-reasoning")).not.toBeInTheDocument();
       expect(within(dialog).getByTestId<HTMLInputElement>("provider-gen-max-tokens").value).toBe("8192");
       expect(within(dialog).getByTestId<HTMLInputElement>("provider-gen-context-window").value).toBe("32768");
       expect(within(dialog).getByTestId<HTMLInputElement>("provider-gen-temperature").value).toBe("0");
 
-      // Submitting creates the provider with unified defaults and without reasoning_effort.
+      // Submitting creates the provider with system_prompt_profile="san", unified defaults, and without reasoning_effort.
       await userEvent.click(within(dialog).getByTestId("provider-submit"));
       await waitFor(() => {
         expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
       });
       expect(postPayloads).toHaveLength(1);
       expect((postPayloads[0] as { configuration?: Record<string, unknown> }).configuration).toEqual({
+        system_prompt_profile: "san",
         max_tokens: 8192,
         context_window: 32768,
         temperature: 0,
@@ -2054,12 +2062,14 @@ describe("provider context_window configuration", () => {
       const ctxInput = within(dialog).getByTestId<HTMLInputElement>("provider-gen-context-window");
       fireEvent.change(ctxInput, { target: { value: "65536" } });
       await userEvent.click(within(dialog).getByTestId("provider-gen-prompt-profile"));
-      await userEvent.click(await screen.findByRole("option", { name: /san \u2014/i }));
+      await userEvent.click(await screen.findByRole("option", { name: /本地原生模式|Local Native Mode/ }));
       expect(within(dialog).queryByTestId("provider-gen-reasoning")).not.toBeInTheDocument();
       expect(within(dialog).getByTestId<HTMLInputElement>("provider-gen-context-window").value).toBe("65536");
 
       await userEvent.click(within(dialog).getByTestId("provider-gen-prompt-profile"));
-      await userEvent.click(await screen.findByRole("option", { name: /default \u2014/i }));
+      await userEvent.click(
+        await screen.findByRole("option", { name: /标准脱敏模式（默认）|Standard Redacted Mode \(Default\)/ }),
+      );
       expect(within(dialog).getByTestId("provider-gen-reasoning")).toBeInTheDocument();
       expect(within(dialog).getByTestId<HTMLInputElement>("provider-gen-context-window").value).toBe("65536");
     } finally {

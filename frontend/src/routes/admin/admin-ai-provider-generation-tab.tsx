@@ -2,13 +2,8 @@ import type { Dispatch, SetStateAction } from "react";
 import { useTranslation } from "react-i18next";
 import { Undo2 } from "lucide-react";
 import {
-  resolvePromptProfile,
-  type PromptProfileSetting,
-} from "@/features/admin/prompt-profile";
-import {
   AI_PROVIDER_TASK_HEADS,
   allowedHeadsEqual,
-  applyProfileTransition,
   isAllAllowedHeads,
   normalizeAllowedHeads,
   type ProviderFormState,
@@ -48,16 +43,10 @@ export function ProviderGenerationTabContent({
 }) {
   const { t } = useTranslation();
 
-  const resolvedProfile = resolvePromptProfile(form.modelName, form.systemPromptProfile);
-  const modelDisplay = form.modelName.trim() === "" ? "—" : form.modelName.trim();
   const resolvedProfileMessage =
-    resolvedProfile.source === "explicit"
-      ? resolvedProfile.profile === "san"
-        ? t("admin.providers.gen.promptProfileResolvedExplicitSan")
-        : t("admin.providers.gen.promptProfileResolvedExplicitDefault")
-      : resolvedProfile.profile === "san"
-        ? t("admin.providers.gen.promptProfileResolvedAutoSan", { model: modelDisplay })
-        : t("admin.providers.gen.promptProfileResolvedAutoDefault", { model: modelDisplay });
+    form.systemPromptProfile === "san"
+      ? t("admin.providers.gen.promptProfileStatusSan")
+      : t("admin.providers.gen.promptProfileStatusDefault");
 
   return (
     <div className="flex flex-col gap-4" data-testid="provider-generation-panel">
@@ -66,12 +55,11 @@ export function ProviderGenerationTabContent({
         <Label htmlFor="provider-gen-prompt-profile">{t("admin.providers.gen.promptProfile")}</Label>
         <div className="flex items-center gap-2">
           <Select
-            value={form.systemPromptProfile === "" ? "auto" : form.systemPromptProfile}
+            value={form.systemPromptProfile}
             onValueChange={(next) => {
               if (next === null) return;
-              const value: PromptProfileSetting = next === "auto" ? "" : (next as "default" | "san");
               setParamErrors((current) => ({ ...current, systemPromptProfile: null }));
-              setForm((prev) => applyProfileTransition(prev, prev.modelName, value));
+              setForm((prev) => ({ ...prev, systemPromptProfile: next }));
             }}
           >
             <SelectTrigger
@@ -83,7 +71,6 @@ export function ProviderGenerationTabContent({
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
-              <SelectItem value="auto">{t("admin.providers.gen.promptProfileAuto")}</SelectItem>
               <SelectItem value="default">{t("admin.providers.gen.promptProfileDefault")}</SelectItem>
               <SelectItem value="san">{t("admin.providers.gen.promptProfileSan")}</SelectItem>
             </SelectContent>
@@ -93,9 +80,10 @@ export function ProviderGenerationTabContent({
             testId="provider-gen-prompt-profile-revert"
             onRevert={() => {
               setParamErrors((current) => ({ ...current, systemPromptProfile: null }));
-              setForm((prev) =>
-                applyProfileTransition(prev, prev.modelName, prev.initialParams.systemPromptProfile),
-              );
+              setForm((prev) => ({
+                ...prev,
+                systemPromptProfile: prev.initialParams.systemPromptProfile,
+              }));
             }}
           />
         </div>
@@ -108,7 +96,7 @@ export function ProviderGenerationTabContent({
           </p>
         )}
       </div>
-      {resolvedProfile.profile !== "san" && (
+      {form.systemPromptProfile !== "san" && (
         <div className="flex flex-col gap-1">
           <Label htmlFor="provider-gen-reasoning">{t("admin.providers.gen.reasoningEffort")}</Label>
           <div className="flex items-center gap-2">

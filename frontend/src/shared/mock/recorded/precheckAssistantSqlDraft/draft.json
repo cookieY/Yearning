@@ -1,7 +1,7 @@
 {
   "contract_version": 1,
-  "openapi_sha": "a207017e3f3a0d66392e700cf322765cd3844f7bf1a47bf4806c990dcd4db90c",
-  "zod_runtime_sha256": "b340ccec2685a827252c073b9aa777cfe34bcbb75aeeedf2b5566ebf833881e3",
+  "openapi_sha": "55c7304ea908a70e5b07be9edf156310a51fe43b6072ef49bb21b3607010e09c",
+  "zod_runtime_sha256": "54dba6381b6ebb3eedf7ce35d1da2d57957d0f64b80adb5b55d83d98c4c49968",
   "operation_id": "precheckAssistantSqlDraft",
   "case_id": "draft",
   "http_status": 200,
@@ -23,17 +23,17 @@
         "sql_text": "UPDATE \"public\".\"f12_demo\" SET \"note\" = 'b6-draft' WHERE \"id\" = 9001 RETURNING \"id\"",
         "sql_hmac": "e40af07d3974db996c5e87251756cd5b331166820970054bf1b4ffc9f37c49ca",
         "assumptions": [
-          "\u5047\u8bbe f12_demo_pkey \u5728\u76ee\u6807\u5e93\u4e2d\u771f\u5b9e\u5b58\u5728\u4e14\u6709\u6548\uff0cWHERE \u6761\u4ef6\u53ef\u547d\u4e2d\u8be5\u7d22\u5f15",
-          "\u5047\u8bbe 9001 \u5bf9\u5e94\u7684\u662f\u552f\u4e00\u7d22\u5f15\u7684\u7b49\u503c\u67e5\u8be2\uff0c\u9884\u671f\u53ea\u5f71\u54cd 1 \u884c"
+          "假设 f12_demo_pkey 在目标库中真实存在且有效，WHERE 条件可命中该索引",
+          "假设 9001 对应的是唯一索引的等值查询，预期只影响 1 行"
         ],
         "next_steps": [
-          "\u5728\u6d4b\u8bd5\u5e93\u5bf9\u8be5\u8bed\u53e5\u6267\u884c EXPLAIN (ANALYZE, BUFFERS) \u786e\u8ba4\u8d70 Index Scan \u4e14\u5b9e\u9645\u884c\u6570\u4e3a 1",
-          "\u82e5\u4e3a\u6279\u91cf\u66f4\u65b0\u573a\u666f\uff0c\u5148\u68c0\u67e5\u76ee\u6807\u8868\u7684 autovacuum \u914d\u7f6e\u4e0e\u8fd1\u671f dead tuple \u6bd4\u4f8b",
-          "\u6267\u884c\u524d\u51c6\u5907\u597d\u56de\u6eda\u7528\u7684\u524d\u955c\u50cf\uff0c\u5fc5\u8981\u65f6\u5f00\u542f\u56de\u6eda\u4fdd\u62a4\u4ee5\u4fdd\u7559\u81ea\u52a8\u56de\u6eda SQL"
+          "在测试库对该语句执行 EXPLAIN (ANALYZE, BUFFERS) 确认走 Index Scan 且实际行数为 1",
+          "若为批量更新场景，先检查目标表的 autovacuum 配置与近期 dead tuple 比例",
+          "执行前准备好回滚用的前镜像，必要时开启回滚保护以保留自动回滚 SQL"
         ],
         "semantic_warnings": [
-          "\u8ffd\u52a0 RETURNING \u4e0d\u6539\u53d8\u5199\u5165\u8bed\u4e49\uff0c\u4f46\u4f1a\u591a\u8fd4\u56de\u7ed3\u679c\u96c6\uff0c\u5ba2\u6237\u7aef\u9700\u80fd\u5904\u7406",
-          "\u5982\u679c\u6539\u7528 IS DISTINCT FROM \u505a\u7a7a\u66f4\u65b0\u8fc7\u6ee4\uff0c\u5f71\u54cd\u884c\u6570\u4f1a\u7531 1 \u53d8\u4e3a 0\uff0c\u4f1a\u6539\u53d8\u5de5\u5355\u4fa7\u7684\u884c\u6570\u6821\u9a8c\u7ed3\u679c"
+          "追加 RETURNING 不改变写入语义，但会多返回结果集，客户端需能处理",
+          "如果改用 IS DISTINCT FROM 做空更新过滤，影响行数会由 1 变为 0，会改变工单侧的行数校验结果"
         ],
         "referenced_tables": [
           "f12_demo"

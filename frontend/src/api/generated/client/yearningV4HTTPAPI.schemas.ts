@@ -1185,7 +1185,7 @@ export const AiProviderConfigurationWriteReasoningEffort = {
 } as const;
 
 /**
- * Omit to auto-detect from normalized model_name (`xmodel`/`san`/`sql-audit-nano` v1/v2/v3 names and tags such as `xmodel-v3.1`, `san-v3.1`, `SAN-4B-v3.1`, `san:v3.1` -> `default`; versionless `san`/`sql-audit-nano` -> `san`; all others -> `default`).
+ * Prompt and privacy mode ('default' for standard SQL redaction, or 'san' for local Raw-SQL Native mode). Omit to use 'default'.
  */
 export type AiProviderConfigurationWriteSystemPromptProfile = typeof AiProviderConfigurationWriteSystemPromptProfile[keyof typeof AiProviderConfigurationWriteSystemPromptProfile];
 
@@ -1228,7 +1228,7 @@ export interface AiProviderConfigurationWrite {
      * @maximum 2
      */
   temperature?: number;
-  /** Omit to auto-detect from normalized model_name (`xmodel`/`san`/`sql-audit-nano` v1/v2/v3 names and tags such as `xmodel-v3.1`, `san-v3.1`, `SAN-4B-v3.1`, `san:v3.1` -> `default`; versionless `san`/`sql-audit-nano` -> `san`; all others -> `default`). */
+  /** Prompt and privacy mode ('default' for standard SQL redaction, or 'san' for local Raw-SQL Native mode). Omit to use 'default'. */
   system_prompt_profile?: AiProviderConfigurationWriteSystemPromptProfile;
   /** Optional list of canonical AI task heads permitted to dispatch to this provider. Omitted or empty clears restrictions so all heads are served. */
   allowed_heads?: AiProviderConfigurationWriteAllowedHeadsItem[];
@@ -1269,7 +1269,7 @@ export const AiProviderConfigurationReasoningEffort = {
 } as const;
 
 /**
- * Explicit System Prompt and privacy profile override (`default` anonymized public/v3.1 track vs `san` local Raw-SQL Native track). Omitted when automatic model-name detection is active.
+ * Prompt and privacy mode ('default' for standard SQL redaction, or 'san' for local Raw-SQL Native mode). Omitted means 'default'.
  */
 export type AiProviderConfigurationSystemPromptProfile = typeof AiProviderConfigurationSystemPromptProfile[keyof typeof AiProviderConfigurationSystemPromptProfile];
 
@@ -1321,7 +1321,7 @@ export interface AiProviderConfiguration {
      * @maximum 2
      */
   temperature?: number;
-  /** Explicit System Prompt and privacy profile override (`default` anonymized public/v3.1 track vs `san` local Raw-SQL Native track). Omitted when automatic model-name detection is active. */
+  /** Prompt and privacy mode ('default' for standard SQL redaction, or 'san' for local Raw-SQL Native mode). Omitted means 'default'. */
   system_prompt_profile?: AiProviderConfigurationSystemPromptProfile;
   /** Server-managed system key negotiated by the enable probe; never accepted on write. */
   structured_output_mode?: AiProviderConfigurationStructuredOutputMode;

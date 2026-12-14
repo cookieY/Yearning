@@ -15,14 +15,14 @@ func TestAllowLoopbackDatasourceStrictPurposeIsolation(t *testing.T) {
 	t.Cleanup(ResetSelfGuardForTest())
 	t.Cleanup(SetAllowLoopbackDatasourceForTest(true))
 
-	allowedPurposes := []Purpose{PurposeDatasource, PurposeOSC}
+	allowedPurposes := []Purpose{PurposeDatasource, PurposeOSC, PurposeAIProvider}
 	for _, p := range allowedPurposes {
 		for _, ip := range []string{"127.0.0.1", "::1"} {
 			if err := ValidateIPFor(p, mustIP(t, ip)); err != nil {
-				t.Errorf("allow_loopback_datasource: %s ValidateIPFor(%s) = %v; want nil", p, ip, err)
+				t.Errorf("%s ValidateIPFor(%s) = %v; want nil", p, ip, err)
 			}
 			if err := ValidateHostFor(context.Background(), p, ip, nil); err != nil {
-				t.Errorf("allow_loopback_datasource: %s ValidateHostFor(%s) = %v; want nil", p, ip, err)
+				t.Errorf("%s ValidateHostFor(%s) = %v; want nil", p, ip, err)
 			}
 		}
 		if err := ValidateIPFor(p, mustIP(t, "169.254.169.254")); !errors.Is(err, ErrCloudMetadataForbidden) {
@@ -33,9 +33,25 @@ func TestAllowLoopbackDatasourceStrictPurposeIsolation(t *testing.T) {
 		}
 	}
 
+	// AI providers also allow loopback and transparent-proxy 198.18.0.0/15 even when datasource toggle is off,
+	// while still rejecting hardcoded reserved non-unicast ranges and Unix sockets.
+	t.Cleanup(SetAllowLoopbackDatasourceForTest(false))
+	for _, ip := range []string{"127.0.0.1", "::1", "198.18.0.1"} {
+		if err := ValidateIPFor(PurposeAIProvider, mustIP(t, ip)); err != nil {
+			t.Errorf("PurposeAIProvider ValidateIPFor(%s) = %v; want nil", ip, err)
+		}
+	}
+	for _, ip := range []string{"0.1.2.3", "240.0.0.1"} {
+		if err := ValidateIPFor(PurposeAIProvider, mustIP(t, ip)); !errors.Is(err, ErrReservedAddressForbidden) {
+			t.Errorf("PurposeAIProvider ValidateIPFor(%s) = %v; want ErrReservedAddressForbidden", ip, err)
+		}
+	}
+	if err := ValidateHostFormFor(PurposeAIProvider, "/var/run/docker.sock"); !errors.Is(err, ErrUnixSocket) {
+		t.Errorf("PurposeAIProvider unix socket = %v; want ErrUnixSocket", err)
+	}
+
 	deniedPurposes := []Purpose{
 		PurposeGeneric,
-		PurposeAIProvider,
 		PurposeOIDC,
 		PurposeLDAP,
 		PurposeWebhook,
@@ -53,7 +69,6 @@ func TestAllowLoopbackDatasourceStrictPurposeIsolation(t *testing.T) {
 	}
 
 	// Default off rejects datasource loopback as well.
-	t.Cleanup(SetAllowLoopbackDatasourceForTest(false))
 	if err := ValidateIPFor(PurposeDatasource, mustIP(t, "127.0.0.1")); !errors.Is(err, ErrLoopbackForbidden) {
 		t.Fatalf("datasource loopback with toggle off = %v; want ErrLoopbackForbidden", err)
 	}

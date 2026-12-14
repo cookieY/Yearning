@@ -188,8 +188,9 @@ func TestOpenAIAdapterDynamicBudgetNeverSilentlyTruncatesAndHealsToExactRemainin
 		})
 	})
 	ep := budgetEndpoint(srv.URL, map[string]any{
-		"max_tokens":     float64(4096),
-		"context_window": float64(8192),
+		"max_tokens":            float64(4096),
+		"context_window":        float64(8192),
+		"system_prompt_profile": "san",
 	})
 	adapter, err := NewOpenAIAdapter(ep, &HTTPClient{Inner: srv.Client()})
 	if err != nil {

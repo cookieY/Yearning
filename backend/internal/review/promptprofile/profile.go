@@ -14,15 +14,10 @@ import (
 )
 
 const (
-	// ProfileDefault is the anonymized, schema-verbose prompt profile for general LLMs and transitional v1/v2/v3 adapters.
+	// ProfileDefault is the anonymized prompt profile for standard models.
 	ProfileDefault = "default"
-	// ProfileSAN is the compact Raw-SQL Native prompt profile for unified SAN adapters.
+	// ProfileSAN is the compact Raw-SQL Native prompt profile for explicit local fine-tuned SAN models.
 	ProfileSAN = "san"
-
-	// SourceExplicit indicates system_prompt_profile was explicitly configured on the provider.
-	SourceExplicit = "explicit"
-	// SourceAuto indicates system_prompt_profile was inferred from model_name.
-	SourceAuto = "auto"
 
 	// MaxInlineLiteralChars bounds single-quoted SQL string literals in Raw-SQL Native requests.
 	MaxInlineLiteralChars = 256
@@ -38,11 +33,7 @@ var (
 	ErrInvalidMaxLiteralChars = errors.New("promptprofile: max_chars must be >= 1")
 )
 
-var (
-	legacyAnonymizedModelRe = regexp.MustCompile(`^(?:xmodel|san|sql-audit-nano)(?:[-_.](?:2b|4b))?[-_.](?:v1|v2|v3)(?:$|[^a-z0-9])`)
-	legacyAnonymizedTagRe   = regexp.MustCompile(`^(?:(?:2b|4b)[-_.])?(?:v1|v2|v3)(?:$|[^a-z0-9])`)
-	paramPlaceholderRe      = regexp.MustCompile(`\{\{[a-z][a-z0-9_]{0,31}\}\}`)
-)
+var paramPlaceholderRe = regexp.MustCompile(`\{\{[a-z][a-z0-9_]{0,31}\}\}`)
 
 var escapeRuleTags = []string{"</rules", "<rules", "</skill", "<skill", "</exp", "<exp"}
 
@@ -69,37 +60,15 @@ func ValidateExplicit(explicit string) error {
 	return nil
 }
 
-// Resolve determines the effective System Prompt Profile ("default" or "san") and its resolution source ("explicit" or "auto").
-func Resolve(modelName string, explicit *string) (string, string, error) {
-	if explicit != nil {
-		if err := ValidateExplicit(*explicit); err != nil {
-			return "", "", err
-		}
-		return *explicit, SourceExplicit, nil
+// Resolve determines the effective System Prompt Profile ("default" or "san"), defaulting to "default" when omitted.
+func Resolve(explicit *string) (string, error) {
+	if explicit == nil {
+		return ProfileDefault, nil
 	}
-
-	tail := strings.ToLower(strings.TrimSpace(modelName))
-	if idx := strings.LastIndex(tail, "/"); idx >= 0 {
-		tail = tail[idx+1:]
+	if err := ValidateExplicit(*explicit); err != nil {
+		return "", err
 	}
-	base, tag, _ := strings.Cut(tail, ":")
-	if legacyAnonymizedModelRe.MatchString(base) {
-		return ProfileDefault, SourceAuto, nil
-	}
-
-	isSanFamily := base == "san" || base == "sql-audit-nano" ||
-		strings.HasPrefix(base, "san-") || strings.HasPrefix(base, "san_") || strings.HasPrefix(base, "san.") ||
-		strings.HasPrefix(base, "sql-audit-nano-") || strings.HasPrefix(base, "sql-audit-nano_") || strings.HasPrefix(base, "sql-audit-nano.")
-	isLegacyXmodelFamily := base == "xmodel" ||
-		strings.HasPrefix(base, "xmodel-") || strings.HasPrefix(base, "xmodel_") || strings.HasPrefix(base, "xmodel.")
-
-	if (isSanFamily || isLegacyXmodelFamily) && tag != "" && legacyAnonymizedTagRe.MatchString(tag) {
-		return ProfileDefault, SourceAuto, nil
-	}
-	if isSanFamily {
-		return ProfileSAN, SourceAuto, nil
-	}
-	return ProfileDefault, SourceAuto, nil
+	return *explicit, nil
 }
 
 // ExtractExplicitProfile extracts an optional string system_prompt_profile from provider configuration maps.
@@ -132,18 +101,18 @@ func ExtractExplicitProfile(cfg map[string]any) (*string, error) {
 	}
 }
 
-// ResolveFromConfiguration resolves the effective profile from model_name and configuration map.
-func ResolveFromConfiguration(modelName string, cfg map[string]any) (string, string, error) {
+// ResolveFromConfiguration resolves the effective profile from a provider configuration map.
+func ResolveFromConfiguration(cfg map[string]any) (string, error) {
 	explicit, err := ExtractExplicitProfile(cfg)
 	if err != nil {
-		return "", "", err
+		return "", err
 	}
-	return Resolve(modelName, explicit)
+	return Resolve(explicit)
 }
 
 // IsSAN reports whether the effective resolved profile is ProfileSAN. Invalid explicit configs fail closed as false.
-func IsSAN(modelName string, cfg map[string]any) bool {
-	profile, _, err := ResolveFromConfiguration(modelName, cfg)
+func IsSAN(cfg map[string]any) bool {
+	profile, err := ResolveFromConfiguration(cfg)
 	return err == nil && profile == ProfileSAN
 }
 

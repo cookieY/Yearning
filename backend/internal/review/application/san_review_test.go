@@ -449,7 +449,7 @@ func TestSANReviewHelpers_UnitEdgeCases(t *testing.T) {
 	}
 
 	eps := []provider.Endpoint{
-		{ModelName: "san-4b"},
+		{ModelName: "san-4b", Configuration: map[string]any{"system_prompt_profile": "san"}},
 		{ModelName: "xmodel-v3.1"},
 	}
 	chain := &provider.Chain{Endpoints: eps}

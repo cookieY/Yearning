@@ -1,7 +1,7 @@
 {
   "contract_version": 1,
-  "openapi_sha": "a207017e3f3a0d66392e700cf322765cd3844f7bf1a47bf4806c990dcd4db90c",
-  "zod_runtime_sha256": "b340ccec2685a827252c073b9aa777cfe34bcbb75aeeedf2b5566ebf833881e3",
+  "openapi_sha": "55c7304ea908a70e5b07be9edf156310a51fe43b6072ef49bb21b3607010e09c",
+  "zod_runtime_sha256": "54dba6381b6ebb3eedf7ce35d1da2d57957d0f64b80adb5b55d83d98c4c49968",
   "operation_id": "getReviewRun",
   "case_id": "b6-cancel-schedule",
   "http_status": 200,
@@ -24,7 +24,7 @@
           "finding_count": 4,
           "evidence_count": 1,
           "snapshot_hash": "d7bfd30080075e2fb42f246557f44ebd125a5ae8db1952948d701fa82530f84b",
-          "summary": "\u672c\u6b21\u8bc4\u5ba1\u4ec5\u5305\u542b\u4e00\u4e2a\u5efa\u8868\u8bed\u53e5\u7ec4\uff1a\u5728 `public` \u4e2d\u521b\u5efa `f12_contract_b6_58f96bcf`\uff0c\u5171\u4e24\u5217\u2014\u2014\u4e00\u4e2a `bigint` \u4e3b\u952e\u5217\u548c\u4e00\u4e2a `text` \u5217\uff0c\u672a\u5b9a\u4e49\u4e8c\u7ea7\u7d22\u5f15\u3001\u5916\u952e\u6216\u5206\u533a\u3002\u5e93\u5185\u5143\u6570\u636e\u786e\u8ba4 `f12_contract_b6_58f96bcf` \u5f53\u524d\u4e0d\u5b58\u5728\uff0c\u56e0\u6b64\u672c\u6b21\u5efa\u8868\u4e0d\u4f1a\u4e0e\u5df2\u6709\u5bf9\u8c61\u51b2\u7a81\uff0c\u8bed\u53e5\u5927\u5c0f\u7ea6 86 \u5b57\u8282\uff0c\u5c5e\u4e8e\u8f7b\u91cf DDL\u3002\u4e3b\u8981\u5173\u6ce8\u70b9\u96c6\u4e2d\u5728\u5bf9\u8c61\u53ef\u7ef4\u62a4\u6027\u4e0e\u6570\u636e\u7ea6\u675f\u4e0a\uff1a\u4e3b\u952e\u5217\u6ca1\u6709\u81ea\u589e\u6216\u9ed8\u8ba4\u503c\uff0c\u9700\u8981\u7531\u5e94\u7528\u4fa7\u751f\u6210\u952e\u503c\uff1b`text` \u5217\u53ef\u7a7a\u4e14\u65e0\u9ed8\u8ba4\u503c\uff1b\u8868\u4e0e\u5217\u5747\u7f3a\u5c11\u6ce8\u91ca\uff1b\u6b64\u5916\u82e5\u8bed\u53e5\u5e26\u6709 `IF NOT EXISTS`\uff0c\u5728\u5df2\u5b58\u5728\u540c\u540d\u8868\u7684\u73af\u5883\u4e2d\u4f1a\u9759\u9ed8\u8df3\u8fc7\u5efa\u8868\u3002",
+          "summary": "本次评审仅包含一个建表语句组：在 `public` 中创建 `f12_contract_b6_58f96bcf`，共两列——一个 `bigint` 主键列和一个 `text` 列，未定义二级索引、外键或分区。库内元数据确认 `f12_contract_b6_58f96bcf` 当前不存在，因此本次建表不会与已有对象冲突，语句大小约 86 字节，属于轻量 DDL。主要关注点集中在对象可维护性与数据约束上：主键列没有自增或默认值，需要由应用侧生成键值；`text` 列可空且无默认值；表与列均缺少注释；此外若语句带有 `IF NOT EXISTS`，在已存在同名表的环境中会静默跳过建表。",
           "summary_locale": "zh-CN"
         }
       ],

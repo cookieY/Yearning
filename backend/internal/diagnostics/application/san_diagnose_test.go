@@ -96,7 +96,7 @@ func TestDiagnoseDualTrack_DesensitizeMessagesAndPostValidation(t *testing.T) {
 
 	// 1. SAN endpoint produces exact 225B diagnose_normal prompt + raw sql_template/schema_metadata payload.
 	sanSys, sanUser, err := buildDiagnoseMessagesForEndpoint(
-		provider.Endpoint{BaseURL: "http://192.168.10.20:8000/v1", ModelName: "san-4b"},
+		provider.Endpoint{BaseURL: "http://192.168.10.20:8000/v1", ModelName: "san-4b", Configuration: map[string]any{"system_prompt_profile": "san"}},
 		priv, ds, desensitized, "last_1h", "exact", 120, 4500.5, 37.5, 50000, 12, 0.25, false,
 	)
 	if err != nil {
@@ -227,7 +227,7 @@ func TestDiagnoseSAN_AdditionalEdgeBranches(t *testing.T) {
 	emptyRaw := *desensitized
 	emptyRaw.RawTemplate = ""
 	sanSysEn, sanUserEn, err := buildDiagnoseMessagesForEndpoint(
-		provider.Endpoint{BaseURL: "http://192.168.10.20:8000/v1", ModelName: "san-4b"},
+		provider.Endpoint{BaseURL: "http://192.168.10.20:8000/v1", ModelName: "san-4b", Configuration: map[string]any{"system_prompt_profile": "san"}},
 		priv, ds, &emptyRaw, "last_24h", "approx", 5, 12.5, 2.5, 100, 1, 0, true,
 	)
 	if err != nil {

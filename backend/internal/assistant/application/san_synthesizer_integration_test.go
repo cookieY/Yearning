@@ -54,7 +54,7 @@ func insertTestProviderEndpoint(t *testing.T, fx *assistantTestFixture, name, ba
 func TestServices_SendMessageSANEndToEndAndFailClosed(t *testing.T) {
 	ctx := context.Background()
 	fx := newAssistantFixture(t)
-	insertTestProviderEndpoint(t, fx, "local-san-e2e", "http://192.168.10.20:8000/v1", "san-4b", 1, `{}`)
+	insertTestProviderEndpoint(t, fx, "local-san-e2e", "http://192.168.10.20:8000/v1", "san-4b", 1, `{"system_prompt_profile":"san"}`)
 
 	schemaName := "core_db"
 	tableName := "warehouses"

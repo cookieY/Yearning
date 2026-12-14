@@ -63,7 +63,7 @@ func (s *Services) LoadProviderChainForHead(ctx context.Context, db *gorm.DB, he
 			return nil, err
 		}
 		cfgMap := decodeConfiguration(r.Configuration)
-		effProf, _, profErr := promptprofile.ResolveFromConfiguration(r.ModelName, cfgMap)
+		effProf, profErr := promptprofile.ResolveFromConfiguration(cfgMap)
 		if profErr != nil {
 			effProf = promptprofile.ProfileDefault
 		}
@@ -131,7 +131,7 @@ func (s *Services) TestAIProviderConnection(ctx context.Context, id string) erro
 		return err
 	}
 	cfgMap := decodeConfiguration(row.Configuration)
-	effProf, _, profErr := promptprofile.ResolveFromConfiguration(row.ModelName, cfgMap)
+	effProf, profErr := promptprofile.ResolveFromConfiguration(cfgMap)
 	if profErr != nil {
 		effProf = promptprofile.ProfileDefault
 	}

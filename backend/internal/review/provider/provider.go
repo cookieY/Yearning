@@ -139,86 +139,51 @@ type Endpoint struct {
 	Configuration       map[string]any
 }
 
-var rfc1918Networks = func() []*net.IPNet {
-	cidrs := []string{"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"}
-	out := make([]*net.IPNet, 0, len(cidrs))
-	for _, raw := range cidrs {
-		_, network, err := net.ParseCIDR(raw)
-		if err != nil {
-			panic("provider: invalid builtin cidr " + raw)
-		}
-		out = append(out, network)
-	}
-	return out
-}()
-
-func isRFC1918IP(ip net.IP) bool {
-	ip4 := ip.To4()
-	if ip4 == nil {
-		return false
-	}
-	for _, n := range rfc1918Networks {
-		if n.Contains(ip4) {
-			return true
-		}
-	}
-	return false
-}
-
-// ParseBaseURL validates an AI Provider base URL under the tiered transport rule:
-// https is allowed generally (dial-time IP checks remain enforced by addrguard), while plain http
-// is permitted only for RFC1918 private IPs or loopback targets authorized by addrguard.
+// ParseBaseURL validates an AI Provider base URL: http:// and https:// are both permitted across
+// cloud APIs, internal domains/IPs, loopback, and proxy space, while addrguard still rejects
+// non-HTTP schemes, cloud metadata endpoints, reserved non-unicast targets, and SelfGuard ports.
 func ParseBaseURL(raw string) (*url.URL, error) {
 	u, err := url.Parse(strings.TrimSpace(raw))
 	if err != nil || u.Host == "" {
-		return nil, errors.New("https URL required")
+		return nil, errors.New("http or https URL required")
 	}
 	host := u.Hostname()
 	if host == "" {
-		return nil, errors.New("https URL required")
+		return nil, errors.New("http or https URL required")
 	}
+	var defaultPort int
 	switch strings.ToLower(u.Scheme) {
 	case "https":
-		return u, nil
+		defaultPort = 443
 	case "http":
-		port := 80
-		if p := u.Port(); p != "" {
-			parsed, perr := strconv.Atoi(p)
-			if perr != nil || parsed < 1 || parsed > 65535 {
-				return nil, errors.New("https URL required (invalid port)")
-			}
-			port = parsed
-		}
-		if ip := net.ParseIP(host); ip != nil {
-			if isRFC1918IP(ip) || ip.IsLoopback() {
-				if verr := addrguard.ValidateIPFor(addrguard.PurposeAIProvider, ip); verr == nil {
-					if serr := addrguard.CheckSelfTargetFor(addrguard.PurposeAIProvider, ip, port, ""); serr == nil {
-						return u, nil
-					}
-				}
-			}
-		} else if strings.EqualFold(host, "localhost") {
-			loop := net.IPv4(127, 0, 0, 1)
-			if verr := addrguard.ValidateIPFor(addrguard.PurposeAIProvider, loop); verr == nil {
-				if serr := addrguard.CheckSelfTargetFor(addrguard.PurposeAIProvider, loop, port, ""); serr == nil {
-					return u, nil
-				}
-			}
-		}
-		return nil, errors.New("https URL required (plain http permitted only for RFC1918 private IPs or authorized loopback)")
+		defaultPort = 80
 	default:
-		return nil, errors.New("https URL required")
+		return nil, errors.New("http or https URL required")
 	}
-}
-
-// EffectivePromptProfileWithSource resolves this endpoint's System Prompt Profile and resolution source.
-func (e Endpoint) EffectivePromptProfileWithSource() (string, string, error) {
-	return promptprofile.ResolveFromConfiguration(e.ModelName, e.Configuration)
+	port := defaultPort
+	if p := u.Port(); p != "" {
+		parsed, perr := strconv.Atoi(p)
+		if perr != nil || parsed < 1 || parsed > 65535 {
+			return nil, errors.New("http or https URL required (invalid port)")
+		}
+		port = parsed
+	}
+	if err := addrguard.CheckEndpointFor(addrguard.PurposeAIProvider, host, port); err != nil {
+		return nil, err
+	}
+	if strings.EqualFold(strings.TrimSuffix(host, "."), "localhost") {
+		for _, loopIP := range []net.IP{net.IPv4(127, 0, 0, 1), net.IPv6loopback} {
+			if err := addrguard.CheckSelfTargetFor(addrguard.PurposeAIProvider, loopIP, port, ""); err != nil {
+				return nil, err
+			}
+		}
+	}
+	return u, nil
 }
 
 // EffectivePromptProfile returns the effective System Prompt Profile ("default" or "san"), failing closed to "default".
 func (e Endpoint) EffectivePromptProfile() string {
-	profile, _, err := e.EffectivePromptProfileWithSource()
+	profile, err := promptprofile.ResolveFromConfiguration(e.Configuration)
 	if err != nil {
 		return promptprofile.ProfileDefault
 	}
@@ -230,11 +195,11 @@ func PlanHash(chain []Endpoint) string {
 	h := sha256.New()
 	for _, e := range chain {
 		fmt.Fprintf(h, "%s\x00%s\x00%s\x00%s\x00%s\n", e.ProviderID, e.ModelName, e.PrivacyContractHash, e.OutputSchemaHash, e.ProviderKind)
-		profile, src, err := e.EffectivePromptProfileWithSource()
+		profile, err := promptprofile.ResolveFromConfiguration(e.Configuration)
 		if err != nil {
 			fmt.Fprintf(h, "prof:invalid\n")
 		} else {
-			fmt.Fprintf(h, "prof:%s;src:%s\n", profile, src)
+			fmt.Fprintf(h, "prof:%s\n", profile)
 		}
 		if gp := GenerationParamsCanonical(e.Configuration); gp != "" {
 			fmt.Fprintf(h, "gen:%s\n", gp)

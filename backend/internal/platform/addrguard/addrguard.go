@@ -159,7 +159,7 @@ func validateIPFor(purpose Purpose, ip net.IP, hostAllowed bool) error {
 		return forbiddenIP{ErrReservedAddressForbidden, "broadcast address rejected"}
 	}
 	if v4 != nil {
-		return validateIPv4Reserved(v4, hostAllowed)
+		return validateIPv4Reserved(purpose, v4, hostAllowed)
 	}
 	for _, r := range []*net.IPNet{
 		v6CompatRange, v6DiscardRange, v6SiteLocalRange,
@@ -176,6 +176,9 @@ func validateLoopbackFor(purpose Purpose) error {
 	if loopbackBypassEnabled() {
 		return nil
 	}
+	if purpose == PurposeAIProvider {
+		return nil
+	}
 	if (purpose == PurposeDatasource || purpose == PurposeOSC) && allowLoopbackDatasourceEnabled() {
 		return nil
 	}
@@ -185,11 +188,12 @@ func validateLoopbackFor(purpose Purpose) error {
 	return forbiddenIP{ErrLoopbackForbidden, "loopback address rejected"}
 }
 
-func validateIPv4Reserved(v4 net.IP, hostAllowed bool) error {
+func validateIPv4Reserved(purpose Purpose, v4 net.IP, hostAllowed bool) error {
 	for _, r := range []*net.IPNet{v4ThisNetRange, v4IETFProtoRange, v4BenchmarkRange, v4ReservedRange} {
-		if hostAllowed && r == v4BenchmarkRange {
-			// Explicitly allowlisted hostnames may resolve to 198.18.0.0/15 (ZTNA/gateway proxy IPs),
-			// while all other reserved ranges, cloud metadata, loopback, and SelfGuard stay enforced.
+		if (hostAllowed || purpose == PurposeAIProvider) && r == v4BenchmarkRange {
+			// Explicitly allowlisted hostnames and AI providers may resolve to 198.18.0.0/15
+			// (ZTNA/gateway proxy or transparent proxy IPs), while all other reserved ranges,
+			// cloud metadata, loopback isolation on non-AI purposes, and SelfGuard stay enforced.
 			continue
 		}
 		if r.Contains(v4) {

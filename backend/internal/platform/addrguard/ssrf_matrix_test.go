@@ -151,48 +151,48 @@ func TestAllowedHostsPermitsBenchmarkRangeOnly(t *testing.T) {
 		}
 	}
 
-	// Non-allowlisted hostnames resolving to 198.18.0.0/15 stay denied.
-	if err := ValidateHostFor(context.Background(), PurposeAIProvider, "other.internal.example", resolver); !errors.Is(err, ErrReservedAddressForbidden) {
+	// Non-allowlisted hostnames resolving to 198.18.0.0/15 stay denied on non-AI purposes.
+	if err := ValidateHostFor(context.Background(), PurposeWebhook, "other.internal.example", resolver); !errors.Is(err, ErrReservedAddressForbidden) {
 		t.Fatalf("non-allowlisted host = %v; want ErrReservedAddressForbidden", err)
 	}
 
 	// Allowlisted hostname (case-insensitive, trailing-dot tolerant) passes ValidateHostFor, ValidateEndpointFor, ResolvePinned.
-	if err := ValidateHostFor(context.Background(), PurposeAIProvider, "gateway.internal.example", resolver); err != nil {
+	if err := ValidateHostFor(context.Background(), PurposeWebhook, "gateway.internal.example", resolver); err != nil {
 		t.Fatalf("allowlisted ValidateHostFor = %v; want nil", err)
 	}
-	if err := ValidateEndpointFor(context.Background(), PurposeAIProvider, "gateway.internal.example", 443, "", resolver); err != nil {
+	if err := ValidateEndpointFor(context.Background(), PurposeWebhook, "gateway.internal.example", 443, "", resolver); err != nil {
 		t.Fatalf("allowlisted ValidateEndpointFor = %v; want nil", err)
 	}
-	ip, err := ResolvePinned(context.Background(), PurposeAIProvider, "gateway.internal.example", 443, "", resolver)
+	ip, err := ResolvePinned(context.Background(), PurposeWebhook, "gateway.internal.example", 443, "", resolver)
 	if err != nil || !ip.Equal(mustIP(t, "198.18.2.218")) {
 		t.Fatalf("ResolvePinned = (%v, %v); want 198.18.2.218", ip, err)
 	}
-	if err := controlGuardForHost(PurposeAIProvider, "", true)("tcp", "198.18.2.218:443", nil); err != nil {
+	if err := controlGuardForHost(PurposeWebhook, "", true)("tcp", "198.18.2.218:443", nil); err != nil {
 		t.Fatalf("controlGuardForHost(allowed=true, 198.18.2.218:443) = %v; want nil", err)
 	}
 
 	// NAT64-wrapped 198.18.0.0/15 stays denied unless the queried hostname itself is allowlisted.
 	t.Cleanup(SetAllowedHostsForTest([]string{"gateway.internal.example", "nat64-gateway.internal.example"}))
-	if err := ValidateHostFor(context.Background(), PurposeAIProvider, "nat64-gateway.internal.example", resolver); err != nil {
+	if err := ValidateHostFor(context.Background(), PurposeWebhook, "nat64-gateway.internal.example", resolver); err != nil {
 		t.Fatalf("allowlisted NAT64 gateway = %v; want nil", err)
 	}
 
 	// Hard invariants (metadata, loopback, other reserved ranges, SelfGuard) stay enforced even when allowlisted.
-	if err := controlGuardForHost(PurposeAIProvider, "", true)("tcp", "169.254.169.254:443", nil); !errors.Is(err, ErrCloudMetadataForbidden) {
+	if err := controlGuardForHost(PurposeWebhook, "", true)("tcp", "169.254.169.254:443", nil); !errors.Is(err, ErrCloudMetadataForbidden) {
 		t.Fatalf("metadata under allowed host = %v; want ErrCloudMetadataForbidden", err)
 	}
-	if err := controlGuardForHost(PurposeAIProvider, "", true)("tcp", "100.100.100.200:443", nil); !errors.Is(err, ErrCloudMetadataForbidden) {
+	if err := controlGuardForHost(PurposeWebhook, "", true)("tcp", "100.100.100.200:443", nil); !errors.Is(err, ErrCloudMetadataForbidden) {
 		t.Fatalf("aliyun metadata under allowed host = %v; want ErrCloudMetadataForbidden", err)
 	}
-	if err := controlGuardForHost(PurposeAIProvider, "", true)("tcp", "127.0.0.1:443", nil); !errors.Is(err, ErrLoopbackForbidden) {
+	if err := controlGuardForHost(PurposeWebhook, "", true)("tcp", "127.0.0.1:443", nil); !errors.Is(err, ErrLoopbackForbidden) {
 		t.Fatalf("loopback under allowed host = %v; want ErrLoopbackForbidden", err)
 	}
 	for _, forbiddenAddr := range []string{"0.1.2.3:443", "240.0.0.1:443"} {
-		if err := controlGuardForHost(PurposeAIProvider, "", true)("tcp", forbiddenAddr, nil); !errors.Is(err, ErrReservedAddressForbidden) {
+		if err := controlGuardForHost(PurposeWebhook, "", true)("tcp", forbiddenAddr, nil); !errors.Is(err, ErrReservedAddressForbidden) {
 			t.Fatalf("%s under allowed host = %v; want ErrReservedAddressForbidden", forbiddenAddr, err)
 		}
 	}
-	if err := controlGuardForHost(PurposeAIProvider, "", true)("tcp", "198.18.2.218:8443", nil); !errors.Is(err, ErrSelfTargetForbidden) {
+	if err := controlGuardForHost(PurposeWebhook, "", true)("tcp", "198.18.2.218:8443", nil); !errors.Is(err, ErrSelfTargetForbidden) {
 		t.Fatalf("self target under allowed host = %v; want ErrSelfTargetForbidden", err)
 	}
 }

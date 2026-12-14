@@ -7,6 +7,7 @@ package httpapi
 
 import (
 	"encoding/json"
+	"fmt"
 	"testing"
 )
 
@@ -142,7 +143,7 @@ func TestAiUsageReadSurfacesHttp(t *testing.T) {
 
 // TestHTTPSystemPromptProfileValidationAndRoundTrip verifies BE-B13 HTTP API semantics for
 // optional system_prompt_profile (1001 rejection with meta.fields, public vs RFC1918 http://,
-// auto-detect omission, explicit default/san round-trip, M2 keep, and empty-object clear).
+// default-when-omitted, explicit default/san round-trip, M2 keep, and empty-object clear).
 func TestHTTPSystemPromptProfileValidationAndRoundTrip(t *testing.T) {
 	fx := newB3Fixture(t)
 	fx.seedAdmin(t)
@@ -169,18 +170,31 @@ func TestHTTPSystemPromptProfileValidationAndRoundTrip(t *testing.T) {
 		}
 	}
 
-	// 2. Public IP over plaintext http:// is rejected with 1001.
+	// 2. Cloud metadata IP over http:// is rejected with 1001.
 	code, body, _ := fx.admin.do("POST", "/api/v4/admin/ai-providers", map[string]any{
-		"name": "public-http", "provider_kind": "openai_compatible",
-		"base_url": "http://93.184.216.34/v1", "model_name": "san", "enabled": false,
+		"name": "metadata-http", "provider_kind": "openai_compatible",
+		"base_url": "http://169.254.169.254/v1", "model_name": "san", "enabled": false,
 		"selection_priority": 51,
 		"api_key":            map[string]any{"value": "sk-pub"},
 	}, true)
 	if code != 200 || errCode(body) != 1001 {
-		t.Fatalf("public http:// base_url must 1001, got %d %v", code, body)
+		t.Fatalf("metadata http:// base_url must 1001, got %d %v", code, body)
 	}
 
-	// 3. Private RFC1918 LAN http:// endpoint creates cleanly with omitted system_prompt_profile (auto-detect).
+	// 2b. Internal domain and loopback http:// endpoints create cleanly with omitted system_prompt_profile.
+	for idx, localURL := range []string{"http://vllm.internal:8000/v1", "http://127.0.0.1:8000/v1"} {
+		code, body, _ = fx.admin.do("POST", "/api/v4/admin/ai-providers", map[string]any{
+			"name": fmt.Sprintf("local-http-%d", idx), "provider_kind": "openai_compatible",
+			"base_url": localURL, "model_name": "san-local", "enabled": false,
+			"selection_priority": 52 + idx,
+			"api_key":            map[string]any{"value": "sk-local"},
+		}, true)
+		if code != 200 || errCode(body) != 0 {
+			t.Fatalf("create local/domain http:// provider (%s): %d %v", localURL, code, body)
+		}
+	}
+
+	// 3. Private RFC1918 LAN http:// endpoint creates cleanly with omitted system_prompt_profile (defaults to "default").
 	code, body, _ = fx.admin.do("POST", "/api/v4/admin/ai-providers", map[string]any{
 		"name": "lan-vllm", "provider_kind": "openai_compatible",
 		"base_url": "http://10.0.0.12:8000/v1", "model_name": "san-v3.1", "enabled": false,
@@ -194,7 +208,7 @@ func TestHTTPSystemPromptProfileValidationAndRoundTrip(t *testing.T) {
 	version := int64(dataField(body, "version").(float64))
 	if cfg, ok := dataField(body, "configuration").(map[string]any); ok {
 		if _, has := cfg["system_prompt_profile"]; has {
-			t.Fatalf("auto-detect create must not fabricate explicit system_prompt_profile: %v", cfg)
+			t.Fatalf("omitted profile create must not fabricate explicit system_prompt_profile: %v", cfg)
 		}
 	}
 
@@ -233,7 +247,7 @@ func TestHTTPSystemPromptProfileValidationAndRoundTrip(t *testing.T) {
 		t.Fatalf("keep semantics must retain system_prompt_profile=san, got %v", body)
 	}
 
-	// 6. PUT explicit "default" overrides model_name="san", then PUT configuration:{} clears to auto-detect.
+	// 6. PUT explicit "default" persists, then PUT configuration:{} clears override back to omitted default.
 	code, body, _ = fx.admin.doWithVersion("PUT", "/api/v4/admin/ai-providers/"+id, map[string]any{
 		"name": "lan-vllm", "provider_kind": "openai_compatible",
 		"base_url": "http://10.0.0.12:8000/v1", "model_name": "san", "enabled": false,
@@ -265,20 +279,20 @@ func TestHTTPSystemPromptProfileValidationAndRoundTrip(t *testing.T) {
 	}
 	version = int64(dataField(body, "version").(float64))
 
-	// 7. ReplaceAIProvider (enabled=true) and ListProviderModels must reject public http:// with 1001 (not 2011).
+	// 7. ReplaceAIProvider (enabled=true) and ListProviderModels must reject cloud metadata http:// with 1001 (not 2011).
 	code, body, _ = fx.admin.doWithVersion("PUT", "/api/v4/admin/ai-providers/"+id, map[string]any{
 		"name": "lan-vllm", "provider_kind": "openai_compatible",
-		"base_url": "http://93.184.216.34/v1", "model_name": "san", "enabled": true,
+		"base_url": "http://169.254.169.254/v1", "model_name": "san", "enabled": true,
 		"selection_priority": 10,
 	}, version)
 	if code != 200 || errCode(body) != 1001 {
-		t.Fatalf("PUT enabled=true with public http:// must 1001, got %d %v", code, body)
+		t.Fatalf("PUT enabled=true with cloud metadata http:// must 1001, got %d %v", code, body)
 	}
 	code, body, _ = fx.admin.do("POST", "/api/v4/admin/ai-providers/models", map[string]any{
-		"base_url": "http://93.184.216.34/v1",
+		"base_url": "http://169.254.169.254/v1",
 		"api_key":  "sk-pub",
 	}, true)
 	if code != 200 || errCode(body) != 1001 {
-		t.Fatalf("POST /models with public http:// must 1001, got %d %v", code, body)
+		t.Fatalf("POST /models with cloud metadata http:// must 1001, got %d %v", code, body)
 	}
 }

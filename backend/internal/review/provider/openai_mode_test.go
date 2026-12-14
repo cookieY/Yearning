@@ -207,8 +207,11 @@ func TestListModelsUpstreamFailures(t *testing.T) {
 }
 
 func TestListModelsHTTPSEnforced(t *testing.T) {
-	if _, err := ListModels(context.Background(), "http://api.example.com", "k"); err == nil {
-		t.Fatal("plain http base_url must be rejected")
+	if _, err := ListModels(context.Background(), "ftp://api.example.com", "k"); err == nil {
+		t.Fatal("non-http scheme must be rejected")
+	}
+	if _, err := ListModels(context.Background(), "http://169.254.169.254/latest/meta-data", "k"); err == nil {
+		t.Fatal("cloud metadata base_url must be rejected")
 	}
 }
 

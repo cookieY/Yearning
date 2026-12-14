@@ -318,10 +318,10 @@ func TestAIProviderValidationGuards(t *testing.T) {
 		assertValidation1001Field(t, err, "system_prompt_profile")
 	}
 	if _, err := svc.CreateAIProvider(ctx, "u1", CreateAIProviderInput{
-		Name: "p1", ProviderKind: "openai_compatible", BaseURL: "http://8.8.8.8/v1",
+		Name: "p1", ProviderKind: "openai_compatible", BaseURL: "http://169.254.169.254/v1",
 		ModelName: "san", APIKey: "sk",
 	}); err == nil {
-		t.Fatal("expected 1001 on public http:// BaseURL in CreateAIProvider")
+		t.Fatal("expected 1001 on cloud metadata BaseURL in CreateAIProvider")
 	} else {
 		assertValidation1001Field(t, err, "base_url")
 	}
@@ -361,9 +361,9 @@ func TestAIProviderValidationGuards(t *testing.T) {
 		assertValidation1001Field(t, err, "system_prompt_profile")
 	}
 	if _, err := svc.ReplaceAIProvider(ctx, "id-1", ReplaceAIProviderInput{
-		BaseURL: "http://93.184.216.34/v1", ModelName: "san",
+		BaseURL: "http://169.254.169.254/v1", ModelName: "san",
 	}); err == nil {
-		t.Fatal("expected 1001 on public http:// BaseURL in ReplaceAIProvider")
+		t.Fatal("expected 1001 on cloud metadata BaseURL in ReplaceAIProvider")
 	} else {
 		assertValidation1001Field(t, err, "base_url")
 	}
@@ -379,8 +379,8 @@ func TestAIProviderValidationGuards(t *testing.T) {
 	if _, err := svc.ListProviderModels(ctx, "", "sk", ""); err == nil {
 		t.Fatal("expected 1001 on empty baseURL in ListProviderModels")
 	}
-	if _, err := svc.ListProviderModels(ctx, "http://93.184.216.34/v1", "sk", ""); err == nil {
-		t.Fatal("expected 1001 on public http:// BaseURL in ListProviderModels")
+	if _, err := svc.ListProviderModels(ctx, "http://169.254.169.254/v1", "sk", ""); err == nil {
+		t.Fatal("expected 1001 on cloud metadata BaseURL in ListProviderModels")
 	} else {
 		assertValidation1001Field(t, err, "base_url")
 	}
