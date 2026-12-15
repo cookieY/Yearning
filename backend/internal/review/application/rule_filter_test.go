@@ -168,6 +168,66 @@ func TestClassifySkillOps_WordBoundariesAndConservativeFailOpen(t *testing.T) {
 		}
 	})
 
+	t.Run("create-or-add-column rules keep the alter bucket", func(t *testing.T) {
+		skills := []agent.SkillInjection{
+			// "create table or add column/index/constraint must ..." (S2-MY-04 / S2-PG-02 regression).
+			{Name: "custom.zh-add-column", FindingKey: "skill.zh", KnowledgeText: "\u5efa\u8868\u6216\u65b0\u589e\u5217\u65f6\u5fc5\u987b\u6dfb\u52a0\u6ce8\u91ca"},
+			{Name: "custom.zh-add-field", FindingKey: "skill.zh2", KnowledgeText: "\u521b\u5efa\u8868\u6216\u589e\u52a0\u5b57\u6bb5\u7981\u6b62\u4f7f\u7528 BIGSERIAL"},
+			{Name: "custom.zh-add-index", FindingKey: "skill.zh3", KnowledgeText: "\u5efa\u8868\u6216\u65b0\u589e\u7d22\u5f15\u65f6\u5fc5\u987b\u4ee5 idx_ \u5f00\u5934"},
+			{Name: "custom.zh-add-constraint", FindingKey: "skill.zh4", KnowledgeText: "\u5efa\u8868\u6216\u6dfb\u52a0\u7ea6\u675f\u65f6\u5fc5\u987b\u663e\u5f0f\u547d\u540d"},
+			{Name: "custom.en-add-column", FindingKey: "skill.en", KnowledgeText: "CREATE TABLE or ADD COLUMN must declare NOT NULL."},
+			{Name: "custom.en-add-index", FindingKey: "skill.en2", KnowledgeText: "CREATE TABLE or ADD INDEX must name indexes explicitly."},
+			{Name: "custom.en-add-constraint", FindingKey: "skill.en3", KnowledgeText: "CREATE TABLE or ADD CONSTRAINT must specify explicit names."},
+		}
+		for _, sk := range skills {
+			ops, isAll := classifySkillOps(sk)
+			if isAll || !ops["create"] || !ops["alter"] {
+				t.Fatalf("expected {create, alter} for %q, got ops=%+v isAll=%v", sk.Name, ops, isAll)
+			}
+			groups := []provider.AnonymizedGroup{{GroupID: "g1", RepresentativeShape: "kind=ddl op=alter"}}
+			if got := filterStageSkills([]agent.SkillInjection{sk}, groups); len(got) != 1 {
+				t.Fatalf("expected %q to survive an op=alter batch, got %+v", sk.Name, got)
+			}
+		}
+
+		alterOnlyRules := []agent.SkillInjection{
+			{Name: "custom.zh-short-alter", FindingKey: "skill.a1", KnowledgeText: "\u6539\u8868\u65f6\u9700\u8bc4\u4f30\u9501\u8868\u98ce\u9669"},
+			{Name: "custom.zh-mod-col", FindingKey: "skill.a2", KnowledgeText: "\u7981\u6b62\u4fee\u6539\u5217\u7c7b\u578b"},
+			{Name: "custom.zh-drop-col", FindingKey: "skill.a3", KnowledgeText: "\u7981\u6b62\u5220\u9664\u5217"},
+			{Name: "custom.zh-inc-col", FindingKey: "skill.a4", KnowledgeText: "\u589e\u52a0\u5217\u9700\u8bbe\u7f6e\u9ed8\u8ba4\u503c"},
+			{Name: "custom.en-mod-col", FindingKey: "skill.a5", KnowledgeText: "Forbid MODIFY COLUMN or CHANGE COLUMN in production."},
+			{Name: "custom.en-ren-col", FindingKey: "skill.a6", KnowledgeText: "Forbid RENAME COLUMN in online schema changes."},
+			{Name: "custom.en-drop-col", FindingKey: "skill.a7", KnowledgeText: "Forbid DROP COLUMN in production."},
+		}
+		for _, sk := range alterOnlyRules {
+			ops, isAll := classifySkillOps(sk)
+			if isAll || !ops["alter"] {
+				t.Fatalf("expected alter bucket for %q, got ops=%+v isAll=%v", sk.Name, ops, isAll)
+			}
+			groups := []provider.AnonymizedGroup{{GroupID: "g1", RepresentativeShape: "kind=ddl op=alter"}}
+			if got := filterStageSkills([]agent.SkillInjection{sk}, groups); len(got) != 1 {
+				t.Fatalf("expected %q to survive an op=alter batch, got %+v", sk.Name, got)
+			}
+		}
+
+		dropIndexRules := []agent.SkillInjection{
+			{Name: "custom.en-drop-idx", FindingKey: "skill.di1", KnowledgeText: "Forbid DROP INDEX in peak hours."},
+			{Name: "custom.zh-drop-idx", FindingKey: "skill.di2", KnowledgeText: "\u9ad8\u5cf0\u671f\u7981\u6b62\u5220\u9664\u7d22\u5f15"},
+		}
+		for _, sk := range dropIndexRules {
+			ops, isAll := classifySkillOps(sk)
+			if isAll || !ops["alter"] || !ops["drop"] {
+				t.Fatalf("expected {alter, drop} for %q, got ops=%+v isAll=%v", sk.Name, ops, isAll)
+			}
+			for _, op := range []string{"alter", "drop"} {
+				groups := []provider.AnonymizedGroup{{GroupID: "g1", RepresentativeShape: "kind=ddl op=" + op}}
+				if got := filterStageSkills([]agent.SkillInjection{sk}, groups); len(got) != 1 {
+					t.Fatalf("expected %q to survive an op=%s batch, got %+v", sk.Name, op, got)
+				}
+			}
+		}
+	})
+
 	t.Run("word boundaries do not false-match column identifiers like updated_at", func(t *testing.T) {
 		skills := []agent.SkillInjection{
 			{

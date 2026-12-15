@@ -58,8 +58,10 @@ var (
 	// treats ASCII letters, digits, and '_' as word characters, identifiers such as
 	// updated_at, created_at, deleted_at, or ddl_is_create_view never match.
 	statementBucketPatterns = map[string]*regexp.Regexp{
-		"create":   regexp.MustCompile(`(?i)\bcreate\b`),
-		"alter":    regexp.MustCompile(`(?i)\balter\b`),
+		"create": regexp.MustCompile(`(?i)\bcreate\b`),
+		// Column/index/constraint sub-clauses are ALTER TABLE operations even
+		// when the rule text omits the ALTER keyword (e.g. "create table or add column").
+		"alter":    regexp.MustCompile(`(?i)\balter\b|\b(?:add|drop|modify|rename|change)\s+(?:column|index|constraint)\b`),
 		"drop":     regexp.MustCompile(`(?i)\bdrop\b`),
 		"truncate": regexp.MustCompile(`(?i)\btruncate\b`),
 		"insert":   regexp.MustCompile(`(?i)\binsert\b`),
@@ -81,12 +83,34 @@ var (
 		"alter": {
 			"\u4fee\u6539\u8868\u7ed3\u6784", // alter table schema
 			"\u53d8\u66f4\u8868\u7ed3\u6784", // change table schema
+			"\u6539\u8868",                   // alter table (short)
+			"\u65b0\u589e\u5217",             // add column
+			"\u65b0\u589e\u5b57\u6bb5",       // add field
+			"\u52a0\u5217",                   // add column (also covers add/increase column variants)
+			"\u52a0\u5b57\u6bb5",             // add field (also covers add/increase field variants)
+			"\u4fee\u6539\u5217",             // modify column
+			"\u4fee\u6539\u5b57\u6bb5",       // modify field
+			"\u91cd\u547d\u540d\u5217",       // rename column
+			"\u91cd\u547d\u540d\u5b57\u6bb5", // rename field
+			"\u5220\u9664\u5217",             // drop column
+			"\u5220\u9664\u5b57\u6bb5",       // drop field
+			"\u65b0\u589e\u7d22\u5f15",       // add index
+			"\u52a0\u7d22\u5f15",             // add index (also covers add/increase index variants)
+			"\u4fee\u6539\u7d22\u5f15",       // modify index
+			"\u91cd\u547d\u540d\u7d22\u5f15", // rename index
+			"\u5220\u9664\u7d22\u5f15",       // drop index
+			"\u65b0\u589e\u7ea6\u675f",       // add constraint
+			"\u52a0\u7ea6\u675f",             // add constraint (also covers add/increase constraint variants)
+			"\u4fee\u6539\u7ea6\u675f",       // modify constraint
+			"\u91cd\u547d\u540d\u7ea6\u675f", // rename constraint
+			"\u5220\u9664\u7ea6\u675f",       // drop constraint
 		},
 		"drop": {
-			"\u5220\u8868",       // drop table (short)
-			"\u5220\u5e93",       // drop database (short)
-			"\u5220\u9664\u8868", // drop table
-			"\u5220\u9664\u5e93", // drop database
+			"\u5220\u8868",             // drop table (short)
+			"\u5220\u5e93",             // drop database (short)
+			"\u5220\u9664\u8868",       // drop table
+			"\u5220\u9664\u5e93",       // drop database
+			"\u5220\u9664\u7d22\u5f15", // drop index (survives both ALTER TABLE DROP INDEX and DROP INDEX)
 		},
 		"truncate": {
 			"\u6e05\u7a7a\u8868", // truncate table
