@@ -198,6 +198,22 @@ func TestB7PromptToolEngineAndParameters(t *testing.T) {
 	if replaced["engine"] != "postgresql" || replaced["parameters"].(map[string]any)["max_rows"] != float64(2500) {
 		t.Fatalf("replace did not preserve engine/parameters: %s", raw)
 	}
+
+	// Non-blocking severities (info/low/medium) must be rejected on prompt-tool writes (high/critical only).
+	for _, badSev := range []string{"info", "low", "medium"} {
+		badDef := map[string]any{"knowledge_text": "Must use index", "max_severity": badSev, "version": 1}
+		if c, b, r := fx.admin.do("POST", "/api/v4/admin/prompt-tools", map[string]any{
+			"name": "http-bad-" + badSev, "state": "draft", "engine": "all", "definition": badDef,
+		}, true); c != http.StatusOK || errCode(b) != 1001 {
+			t.Fatalf("POST prompt-tool with %q want 1001, got %d %s", badSev, c, r)
+		}
+		if c, b, r := fx.admin.doWithVersion("PUT", "/api/v4/admin/prompt-tools/"+id, map[string]any{
+			"name": "http-max-rows", "state": "draft", "engine": "postgresql",
+			"parameters": map[string]any{"max_rows": 2500}, "definition": badDef,
+		}, 2); c != http.StatusOK || errCode(b) != 1001 {
+			t.Fatalf("PUT prompt-tool with %q want 1001, got %d %s", badSev, c, r)
+		}
+	}
 }
 
 // TestB6FullApiFlow full workflow: draft CRUD -> SQL -> precheck -> Run/findings/evidence -> revision invalidation.

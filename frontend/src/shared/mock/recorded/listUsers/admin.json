@@ -1,7 +1,7 @@
 {
   "contract_version": 1,
-  "openapi_sha": "55c7304ea908a70e5b07be9edf156310a51fe43b6072ef49bb21b3607010e09c",
-  "zod_runtime_sha256": "54dba6381b6ebb3eedf7ce35d1da2d57957d0f64b80adb5b55d83d98c4c49968",
+  "openapi_sha": "c9727204dca47b19d2a17f122cde1b52ae2b9d801637773fc8bdb6995b477f3a",
+  "zod_runtime_sha256": "338ce5a1e6fcdc381858c0fb772a943eab2cc7c6a1a9bf4757640180b8492a36",
   "operation_id": "listUsers",
   "case_id": "admin",
   "http_status": 200,
@@ -10,7 +10,7 @@
     "data": {
       "items": [
         {
-          "id": "00000000-0000-4000-8000-000000000174",
+          "id": "00000000-0000-4000-8000-000000000168",
           "username": "admin",
           "display_name": "Administrator",
           "email": null,
@@ -18,8 +18,8 @@
           "role": "admin",
           "auth_provider": "local",
           "version": 1,
-          "created_at": "2026-11-25T03:17:00.000Z",
-          "updated_at": "2026-11-25T03:17:00.000Z"
+          "created_at": "2026-11-25T03:12:00.000Z",
+          "updated_at": "2026-11-25T03:12:00.000Z"
         },
         {
           "id": "00000000-0000-4000-8000-000000000002",
@@ -30,13 +30,73 @@
           "role": "user",
           "auth_provider": "local",
           "version": 1,
+          "created_at": "2026-11-25T03:13:00.000Z",
+          "updated_at": "2026-11-25T03:13:00.000Z"
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000018",
+          "username": "f12-approver",
+          "display_name": "F12 approver",
+          "email": null,
+          "is_builtin_admin": false,
+          "role": "user",
+          "auth_provider": "local",
+          "version": 1,
+          "created_at": "2026-11-25T03:14:00.000Z",
+          "updated_at": "2026-11-25T03:14:00.000Z"
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000019",
+          "username": "f12-executor",
+          "display_name": "F12 executor",
+          "email": null,
+          "is_builtin_admin": false,
+          "role": "user",
+          "auth_provider": "local",
+          "version": 1,
+          "created_at": "2026-11-25T03:15:00.000Z",
+          "updated_at": "2026-11-25T03:15:00.000Z"
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000174",
+          "username": "f12-quser",
+          "display_name": "F12 quser",
+          "email": null,
+          "is_builtin_admin": false,
+          "role": "user",
+          "auth_provider": "local",
+          "version": 1,
+          "created_at": "2026-11-25T03:16:00.000Z",
+          "updated_at": "2026-11-25T03:16:00.000Z"
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000197",
+          "username": "owner",
+          "display_name": "Owner Full-Role Acceptance",
+          "email": null,
+          "is_builtin_admin": false,
+          "role": "admin",
+          "auth_provider": "local",
+          "version": 1,
+          "created_at": "2026-11-25T03:17:00.000Z",
+          "updated_at": "2026-11-25T03:17:00.000Z"
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000200",
+          "username": "f12-dual-role",
+          "display_name": "Dual Role Submitter+Approver",
+          "email": null,
+          "is_builtin_admin": false,
+          "role": "user",
+          "auth_provider": "local",
+          "version": 1,
           "created_at": "2026-11-25T03:18:00.000Z",
           "updated_at": "2026-11-25T03:18:00.000Z"
         },
         {
-          "id": "00000000-0000-4000-8000-000000000017",
-          "username": "f12-approver",
-          "display_name": "F12 approver",
+          "id": "00000000-0000-4000-8000-000000000261",
+          "username": "f12-noperm",
+          "display_name": "Zero Permission User",
           "email": null,
           "is_builtin_admin": false,
           "role": "user",
@@ -46,9 +106,9 @@
           "updated_at": "2026-11-25T03:19:00.000Z"
         },
         {
-          "id": "00000000-0000-4000-8000-000000000018",
-          "username": "f12-executor",
-          "display_name": "F12 executor",
+          "id": "00000000-0000-4000-8000-000000000262",
+          "username": "f12-emoji-user",
+          "display_name": "🚀 测试长显示名_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
           "email": null,
           "is_builtin_admin": false,
           "role": "user",
@@ -58,9 +118,9 @@
           "updated_at": "2026-11-25T03:20:00.000Z"
         },
         {
-          "id": "00000000-0000-4000-8000-000000000180",
-          "username": "f12-quser",
-          "display_name": "F12 quser",
+          "id": "00000000-0000-4000-8000-000000000263",
+          "username": "f12-adv-user-01",
+          "display_name": "Adversarial User 01",
           "email": null,
           "is_builtin_admin": false,
           "role": "user",
@@ -70,21 +130,21 @@
           "updated_at": "2026-11-25T03:21:00.000Z"
         },
         {
-          "id": "00000000-0000-4000-8000-000000000203",
-          "username": "owner",
-          "display_name": "Owner Full-Role Acceptance",
+          "id": "00000000-0000-4000-8000-000000000264",
+          "username": "f12-adv-user-02",
+          "display_name": "Adversarial User 02",
           "email": null,
           "is_builtin_admin": false,
-          "role": "admin",
+          "role": "user",
           "auth_provider": "local",
           "version": 1,
           "created_at": "2026-11-25T03:22:00.000Z",
           "updated_at": "2026-11-25T03:22:00.000Z"
         },
         {
-          "id": "00000000-0000-4000-8000-000000000206",
-          "username": "f12-dual-role",
-          "display_name": "Dual Role Submitter+Approver",
+          "id": "00000000-0000-4000-8000-000000000265",
+          "username": "f12-adv-user-03",
+          "display_name": "Adversarial User 03",
           "email": null,
           "is_builtin_admin": false,
           "role": "user",
@@ -94,9 +154,9 @@
           "updated_at": "2026-11-25T03:23:00.000Z"
         },
         {
-          "id": "00000000-0000-4000-8000-000000000269",
-          "username": "f12-noperm",
-          "display_name": "Zero Permission User",
+          "id": "00000000-0000-4000-8000-000000000266",
+          "username": "f12-adv-user-04",
+          "display_name": "Adversarial User 04",
           "email": null,
           "is_builtin_admin": false,
           "role": "user",
@@ -106,9 +166,9 @@
           "updated_at": "2026-11-25T03:24:00.000Z"
         },
         {
-          "id": "00000000-0000-4000-8000-000000000270",
-          "username": "f12-emoji-user",
-          "display_name": "🚀 测试长显示名_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "id": "00000000-0000-4000-8000-000000000267",
+          "username": "f12-adv-user-05",
+          "display_name": "Adversarial User 05",
           "email": null,
           "is_builtin_admin": false,
           "role": "user",
@@ -118,9 +178,9 @@
           "updated_at": "2026-11-25T03:25:00.000Z"
         },
         {
-          "id": "00000000-0000-4000-8000-000000000271",
-          "username": "f12-adv-user-01",
-          "display_name": "Adversarial User 01",
+          "id": "00000000-0000-4000-8000-000000000268",
+          "username": "f12-adv-user-06",
+          "display_name": "Adversarial User 06",
           "email": null,
           "is_builtin_admin": false,
           "role": "user",
@@ -130,9 +190,9 @@
           "updated_at": "2026-11-25T03:26:00.000Z"
         },
         {
-          "id": "00000000-0000-4000-8000-000000000272",
-          "username": "f12-adv-user-02",
-          "display_name": "Adversarial User 02",
+          "id": "00000000-0000-4000-8000-000000000269",
+          "username": "f12-adv-user-07",
+          "display_name": "Adversarial User 07",
           "email": null,
           "is_builtin_admin": false,
           "role": "user",
@@ -142,9 +202,9 @@
           "updated_at": "2026-11-25T03:27:00.000Z"
         },
         {
-          "id": "00000000-0000-4000-8000-000000000273",
-          "username": "f12-adv-user-03",
-          "display_name": "Adversarial User 03",
+          "id": "00000000-0000-4000-8000-000000000270",
+          "username": "f12-adv-user-08",
+          "display_name": "Adversarial User 08",
           "email": null,
           "is_builtin_admin": false,
           "role": "user",
@@ -154,9 +214,9 @@
           "updated_at": "2026-11-25T03:28:00.000Z"
         },
         {
-          "id": "00000000-0000-4000-8000-000000000274",
-          "username": "f12-adv-user-04",
-          "display_name": "Adversarial User 04",
+          "id": "00000000-0000-4000-8000-000000000271",
+          "username": "f12-adv-user-09",
+          "display_name": "Adversarial User 09",
           "email": null,
           "is_builtin_admin": false,
           "role": "user",
@@ -166,9 +226,9 @@
           "updated_at": "2026-11-25T03:29:00.000Z"
         },
         {
-          "id": "00000000-0000-4000-8000-000000000275",
-          "username": "f12-adv-user-05",
-          "display_name": "Adversarial User 05",
+          "id": "00000000-0000-4000-8000-000000000272",
+          "username": "f12-adv-user-10",
+          "display_name": "Adversarial User 10",
           "email": null,
           "is_builtin_admin": false,
           "role": "user",
@@ -178,9 +238,9 @@
           "updated_at": "2026-11-25T03:30:00.000Z"
         },
         {
-          "id": "00000000-0000-4000-8000-000000000276",
-          "username": "f12-adv-user-06",
-          "display_name": "Adversarial User 06",
+          "id": "00000000-0000-4000-8000-000000000273",
+          "username": "f12-adv-user-11",
+          "display_name": "Adversarial User 11",
           "email": null,
           "is_builtin_admin": false,
           "role": "user",
@@ -190,9 +250,9 @@
           "updated_at": "2026-11-25T03:31:00.000Z"
         },
         {
-          "id": "00000000-0000-4000-8000-000000000277",
-          "username": "f12-adv-user-07",
-          "display_name": "Adversarial User 07",
+          "id": "00000000-0000-4000-8000-000000000274",
+          "username": "f12-adv-user-12",
+          "display_name": "Adversarial User 12",
           "email": null,
           "is_builtin_admin": false,
           "role": "user",
@@ -202,9 +262,9 @@
           "updated_at": "2026-11-25T03:32:00.000Z"
         },
         {
-          "id": "00000000-0000-4000-8000-000000000278",
-          "username": "f12-adv-user-08",
-          "display_name": "Adversarial User 08",
+          "id": "00000000-0000-4000-8000-000000000275",
+          "username": "f12-adv-user-13",
+          "display_name": "Adversarial User 13",
           "email": null,
           "is_builtin_admin": false,
           "role": "user",
@@ -214,9 +274,9 @@
           "updated_at": "2026-11-25T03:33:00.000Z"
         },
         {
-          "id": "00000000-0000-4000-8000-000000000279",
-          "username": "f12-adv-user-09",
-          "display_name": "Adversarial User 09",
+          "id": "00000000-0000-4000-8000-000000000276",
+          "username": "f12-adv-user-14",
+          "display_name": "Adversarial User 14",
           "email": null,
           "is_builtin_admin": false,
           "role": "user",
@@ -226,9 +286,9 @@
           "updated_at": "2026-11-25T03:34:00.000Z"
         },
         {
-          "id": "00000000-0000-4000-8000-000000000280",
-          "username": "f12-adv-user-10",
-          "display_name": "Adversarial User 10",
+          "id": "00000000-0000-4000-8000-000000000277",
+          "username": "f12-adv-user-15",
+          "display_name": "Adversarial User 15",
           "email": null,
           "is_builtin_admin": false,
           "role": "user",
@@ -238,9 +298,9 @@
           "updated_at": "2026-11-25T03:35:00.000Z"
         },
         {
-          "id": "00000000-0000-4000-8000-000000000281",
-          "username": "f12-adv-user-11",
-          "display_name": "Adversarial User 11",
+          "id": "00000000-0000-4000-8000-000000000278",
+          "username": "f12-adv-user-16",
+          "display_name": "Adversarial User 16",
           "email": null,
           "is_builtin_admin": false,
           "role": "user",
@@ -250,9 +310,9 @@
           "updated_at": "2026-11-25T03:36:00.000Z"
         },
         {
-          "id": "00000000-0000-4000-8000-000000000282",
-          "username": "f12-adv-user-12",
-          "display_name": "Adversarial User 12",
+          "id": "00000000-0000-4000-8000-000000000279",
+          "username": "f12-adv-user-17",
+          "display_name": "Adversarial User 17",
           "email": null,
           "is_builtin_admin": false,
           "role": "user",
@@ -262,9 +322,9 @@
           "updated_at": "2026-11-25T03:37:00.000Z"
         },
         {
-          "id": "00000000-0000-4000-8000-000000000283",
-          "username": "f12-adv-user-13",
-          "display_name": "Adversarial User 13",
+          "id": "00000000-0000-4000-8000-000000000280",
+          "username": "f12-adv-user-18",
+          "display_name": "Adversarial User 18",
           "email": null,
           "is_builtin_admin": false,
           "role": "user",
@@ -274,9 +334,9 @@
           "updated_at": "2026-11-25T03:38:00.000Z"
         },
         {
-          "id": "00000000-0000-4000-8000-000000000284",
-          "username": "f12-adv-user-14",
-          "display_name": "Adversarial User 14",
+          "id": "00000000-0000-4000-8000-000000000281",
+          "username": "f12-adv-user-19",
+          "display_name": "Adversarial User 19",
           "email": null,
           "is_builtin_admin": false,
           "role": "user",
@@ -286,9 +346,9 @@
           "updated_at": "2026-11-25T03:39:00.000Z"
         },
         {
-          "id": "00000000-0000-4000-8000-000000000285",
-          "username": "f12-adv-user-15",
-          "display_name": "Adversarial User 15",
+          "id": "00000000-0000-4000-8000-000000000282",
+          "username": "f12-adv-user-20",
+          "display_name": "Adversarial User 20",
           "email": null,
           "is_builtin_admin": false,
           "role": "user",
@@ -298,9 +358,9 @@
           "updated_at": "2026-11-25T03:40:00.000Z"
         },
         {
-          "id": "00000000-0000-4000-8000-000000000286",
-          "username": "f12-adv-user-16",
-          "display_name": "Adversarial User 16",
+          "id": "00000000-0000-4000-8000-000000000283",
+          "username": "f12-adv-user-21",
+          "display_name": "Adversarial User 21",
           "email": null,
           "is_builtin_admin": false,
           "role": "user",
@@ -310,9 +370,9 @@
           "updated_at": "2026-11-25T03:41:00.000Z"
         },
         {
-          "id": "00000000-0000-4000-8000-000000000287",
-          "username": "f12-adv-user-17",
-          "display_name": "Adversarial User 17",
+          "id": "00000000-0000-4000-8000-000000000284",
+          "username": "f12-adv-user-22",
+          "display_name": "Adversarial User 22",
           "email": null,
           "is_builtin_admin": false,
           "role": "user",
@@ -322,9 +382,9 @@
           "updated_at": "2026-11-25T03:42:00.000Z"
         },
         {
-          "id": "00000000-0000-4000-8000-000000000288",
-          "username": "f12-adv-user-18",
-          "display_name": "Adversarial User 18",
+          "id": "00000000-0000-4000-8000-000000000285",
+          "username": "f12-adv-user-23",
+          "display_name": "Adversarial User 23",
           "email": null,
           "is_builtin_admin": false,
           "role": "user",
@@ -334,9 +394,9 @@
           "updated_at": "2026-11-25T03:43:00.000Z"
         },
         {
-          "id": "00000000-0000-4000-8000-000000000289",
-          "username": "f12-adv-user-19",
-          "display_name": "Adversarial User 19",
+          "id": "00000000-0000-4000-8000-000000000286",
+          "username": "f12-adv-user-24",
+          "display_name": "Adversarial User 24",
           "email": null,
           "is_builtin_admin": false,
           "role": "user",
@@ -346,9 +406,9 @@
           "updated_at": "2026-11-25T03:44:00.000Z"
         },
         {
-          "id": "00000000-0000-4000-8000-000000000290",
-          "username": "f12-adv-user-20",
-          "display_name": "Adversarial User 20",
+          "id": "00000000-0000-4000-8000-000000000287",
+          "username": "f12-adv-user-25",
+          "display_name": "Adversarial User 25",
           "email": null,
           "is_builtin_admin": false,
           "role": "user",
@@ -358,9 +418,9 @@
           "updated_at": "2026-11-25T03:45:00.000Z"
         },
         {
-          "id": "00000000-0000-4000-8000-000000000291",
-          "username": "f12-adv-user-21",
-          "display_name": "Adversarial User 21",
+          "id": "00000000-0000-4000-8000-000000000288",
+          "username": "f12-adv-user-26",
+          "display_name": "Adversarial User 26",
           "email": null,
           "is_builtin_admin": false,
           "role": "user",
@@ -370,9 +430,9 @@
           "updated_at": "2026-11-25T03:46:00.000Z"
         },
         {
-          "id": "00000000-0000-4000-8000-000000000292",
-          "username": "f12-adv-user-22",
-          "display_name": "Adversarial User 22",
+          "id": "00000000-0000-4000-8000-000000000289",
+          "username": "f12-adv-user-27",
+          "display_name": "Adversarial User 27",
           "email": null,
           "is_builtin_admin": false,
           "role": "user",
@@ -382,9 +442,9 @@
           "updated_at": "2026-11-25T03:47:00.000Z"
         },
         {
-          "id": "00000000-0000-4000-8000-000000000293",
-          "username": "f12-adv-user-23",
-          "display_name": "Adversarial User 23",
+          "id": "00000000-0000-4000-8000-000000000290",
+          "username": "f12-adv-user-28",
+          "display_name": "Adversarial User 28",
           "email": null,
           "is_builtin_admin": false,
           "role": "user",
@@ -394,9 +454,9 @@
           "updated_at": "2026-11-25T03:48:00.000Z"
         },
         {
-          "id": "00000000-0000-4000-8000-000000000294",
-          "username": "f12-adv-user-24",
-          "display_name": "Adversarial User 24",
+          "id": "00000000-0000-4000-8000-000000000291",
+          "username": "f12-adv-user-29",
+          "display_name": "Adversarial User 29",
           "email": null,
           "is_builtin_admin": false,
           "role": "user",
@@ -406,9 +466,9 @@
           "updated_at": "2026-11-25T03:49:00.000Z"
         },
         {
-          "id": "00000000-0000-4000-8000-000000000295",
-          "username": "f12-adv-user-25",
-          "display_name": "Adversarial User 25",
+          "id": "00000000-0000-4000-8000-000000000292",
+          "username": "f12-adv-user-30",
+          "display_name": "Adversarial User 30",
           "email": null,
           "is_builtin_admin": false,
           "role": "user",
@@ -418,9 +478,9 @@
           "updated_at": "2026-11-25T03:50:00.000Z"
         },
         {
-          "id": "00000000-0000-4000-8000-000000000296",
-          "username": "f12-adv-user-26",
-          "display_name": "Adversarial User 26",
+          "id": "00000000-0000-4000-8000-000000000293",
+          "username": "f12-adv-user-31",
+          "display_name": "Adversarial User 31",
           "email": null,
           "is_builtin_admin": false,
           "role": "user",
@@ -430,9 +490,9 @@
           "updated_at": "2026-11-25T03:51:00.000Z"
         },
         {
-          "id": "00000000-0000-4000-8000-000000000297",
-          "username": "f12-adv-user-27",
-          "display_name": "Adversarial User 27",
+          "id": "00000000-0000-4000-8000-000000000294",
+          "username": "f12-adv-user-32",
+          "display_name": "Adversarial User 32",
           "email": null,
           "is_builtin_admin": false,
           "role": "user",
@@ -442,9 +502,9 @@
           "updated_at": "2026-11-25T03:52:00.000Z"
         },
         {
-          "id": "00000000-0000-4000-8000-000000000298",
-          "username": "f12-adv-user-28",
-          "display_name": "Adversarial User 28",
+          "id": "00000000-0000-4000-8000-000000000295",
+          "username": "f12-adv-user-33",
+          "display_name": "Adversarial User 33",
           "email": null,
           "is_builtin_admin": false,
           "role": "user",
@@ -454,9 +514,9 @@
           "updated_at": "2026-11-25T03:53:00.000Z"
         },
         {
-          "id": "00000000-0000-4000-8000-000000000299",
-          "username": "f12-adv-user-29",
-          "display_name": "Adversarial User 29",
+          "id": "00000000-0000-4000-8000-000000000296",
+          "username": "f12-adv-user-34",
+          "display_name": "Adversarial User 34",
           "email": null,
           "is_builtin_admin": false,
           "role": "user",
@@ -466,9 +526,9 @@
           "updated_at": "2026-11-25T03:54:00.000Z"
         },
         {
-          "id": "00000000-0000-4000-8000-000000000300",
-          "username": "f12-adv-user-30",
-          "display_name": "Adversarial User 30",
+          "id": "00000000-0000-4000-8000-000000000297",
+          "username": "f12-adv-user-35",
+          "display_name": "Adversarial User 35",
           "email": null,
           "is_builtin_admin": false,
           "role": "user",
@@ -478,9 +538,9 @@
           "updated_at": "2026-11-25T03:55:00.000Z"
         },
         {
-          "id": "00000000-0000-4000-8000-000000000301",
-          "username": "f12-adv-user-31",
-          "display_name": "Adversarial User 31",
+          "id": "00000000-0000-4000-8000-000000000298",
+          "username": "f12-adv-user-36",
+          "display_name": "Adversarial User 36",
           "email": null,
           "is_builtin_admin": false,
           "role": "user",
@@ -490,9 +550,9 @@
           "updated_at": "2026-11-25T03:56:00.000Z"
         },
         {
-          "id": "00000000-0000-4000-8000-000000000302",
-          "username": "f12-adv-user-32",
-          "display_name": "Adversarial User 32",
+          "id": "00000000-0000-4000-8000-000000000299",
+          "username": "f12-adv-user-37",
+          "display_name": "Adversarial User 37",
           "email": null,
           "is_builtin_admin": false,
           "role": "user",
@@ -502,9 +562,9 @@
           "updated_at": "2026-11-25T03:57:00.000Z"
         },
         {
-          "id": "00000000-0000-4000-8000-000000000303",
-          "username": "f12-adv-user-33",
-          "display_name": "Adversarial User 33",
+          "id": "00000000-0000-4000-8000-000000000300",
+          "username": "f12-adv-user-38",
+          "display_name": "Adversarial User 38",
           "email": null,
           "is_builtin_admin": false,
           "role": "user",
@@ -514,9 +574,9 @@
           "updated_at": "2026-11-25T03:58:00.000Z"
         },
         {
-          "id": "00000000-0000-4000-8000-000000000304",
-          "username": "f12-adv-user-34",
-          "display_name": "Adversarial User 34",
+          "id": "00000000-0000-4000-8000-000000000301",
+          "username": "f12-adv-user-39",
+          "display_name": "Adversarial User 39",
           "email": null,
           "is_builtin_admin": false,
           "role": "user",
@@ -526,9 +586,9 @@
           "updated_at": "2026-11-25T03:59:00.000Z"
         },
         {
-          "id": "00000000-0000-4000-8000-000000000305",
-          "username": "f12-adv-user-35",
-          "display_name": "Adversarial User 35",
+          "id": "00000000-0000-4000-8000-000000000302",
+          "username": "f12-adv-user-40",
+          "display_name": "Adversarial User 40",
           "email": null,
           "is_builtin_admin": false,
           "role": "user",
@@ -538,67 +598,7 @@
           "updated_at": "2026-11-25T04:00:00.000Z"
         },
         {
-          "id": "00000000-0000-4000-8000-000000000306",
-          "username": "f12-adv-user-36",
-          "display_name": "Adversarial User 36",
-          "email": null,
-          "is_builtin_admin": false,
-          "role": "user",
-          "auth_provider": "local",
-          "version": 1,
-          "created_at": "2026-11-25T04:01:00.000Z",
-          "updated_at": "2026-11-25T04:01:00.000Z"
-        },
-        {
-          "id": "00000000-0000-4000-8000-000000000307",
-          "username": "f12-adv-user-37",
-          "display_name": "Adversarial User 37",
-          "email": null,
-          "is_builtin_admin": false,
-          "role": "user",
-          "auth_provider": "local",
-          "version": 1,
-          "created_at": "2026-11-25T04:02:00.000Z",
-          "updated_at": "2026-11-25T04:02:00.000Z"
-        },
-        {
-          "id": "00000000-0000-4000-8000-000000000308",
-          "username": "f12-adv-user-38",
-          "display_name": "Adversarial User 38",
-          "email": null,
-          "is_builtin_admin": false,
-          "role": "user",
-          "auth_provider": "local",
-          "version": 1,
-          "created_at": "2026-11-25T04:03:00.000Z",
-          "updated_at": "2026-11-25T04:03:00.000Z"
-        },
-        {
-          "id": "00000000-0000-4000-8000-000000000309",
-          "username": "f12-adv-user-39",
-          "display_name": "Adversarial User 39",
-          "email": null,
-          "is_builtin_admin": false,
-          "role": "user",
-          "auth_provider": "local",
-          "version": 1,
-          "created_at": "2026-11-25T04:04:00.000Z",
-          "updated_at": "2026-11-25T04:04:00.000Z"
-        },
-        {
-          "id": "00000000-0000-4000-8000-000000000310",
-          "username": "f12-adv-user-40",
-          "display_name": "Adversarial User 40",
-          "email": null,
-          "is_builtin_admin": false,
-          "role": "user",
-          "auth_provider": "local",
-          "version": 1,
-          "created_at": "2026-11-25T04:05:00.000Z",
-          "updated_at": "2026-11-25T04:05:00.000Z"
-        },
-        {
-          "id": "00000000-0000-4000-8000-000000000311",
+          "id": "00000000-0000-4000-8000-000000000303",
           "username": "f12-adv-user-41",
           "display_name": "Adversarial User 41",
           "email": null,
@@ -606,13 +606,13 @@
           "role": "user",
           "auth_provider": "local",
           "version": 1,
-          "created_at": "2026-11-25T04:06:00.000Z",
-          "updated_at": "2026-11-25T04:06:00.000Z"
+          "created_at": "2026-11-25T04:01:00.000Z",
+          "updated_at": "2026-11-25T04:01:00.000Z"
         }
       ],
       "page": {
         "has_more": true,
-        "next_cursor": "00000000-0000-4000-8000-000000000311"
+        "next_cursor": "00000000-0000-4000-8000-000000000303"
       }
     },
     "err_code": 0,

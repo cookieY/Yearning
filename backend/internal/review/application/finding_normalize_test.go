@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/cookieY/YearningX/backend/internal/review/agent"
+	"github.com/cookieY/YearningX/backend/internal/review/domain"
 	"github.com/cookieY/YearningX/backend/internal/review/provider"
 )
 
@@ -19,7 +20,7 @@ func TestNormalizeFindingKey(t *testing.T) {
 		{Name: "custom.ddl-forbid-timestamp-type", FindingKey: k1},
 		{Name: "custom.dml-require-indexed-where", FindingKey: k2},
 	}
-	mandatory := map[string]bool{k1: true, k2: true}
+	mandatory := map[string]string{k1: "critical", k2: "high"}
 	advisory := map[string]string{e1: "medium"}
 
 	t.Run("exact key preserved", func(t *testing.T) {
@@ -143,4 +144,103 @@ func TestClassifyStageModelTurnErrorCapsTruncatedRetries(t *testing.T) {
 	if !errors.Is(truncErr, provider.ErrSchemaInvalid) {
 		t.Fatal("ErrOutputTruncated must wrap ErrSchemaInvalid")
 	}
+}
+
+func TestClassifyStageModelTurnErrorLocaleRetriesNeverMasqueradeAsSchema(t *testing.T) {
+	localeErr := fmt.Errorf("%w: output language mismatch at summary", provider.ErrSchemaInvalid)
+	schemaErr := fmt.Errorf("%w: bad json", provider.ErrSchemaInvalid)
+
+	t.Run("4 consecutive locale failures stay modelTurnRetryLocale then fail closed 2009", func(t *testing.T) {
+		localeFailures := 0
+		schemaRetries := 0
+		for attempt := 1; attempt <= 4; attempt++ {
+			localeFailures++
+			out := classifyStageModelTurnError(context.Background(), stageModelTurnInput{
+				runID:          "run-locale-seq",
+				canRetry:       true,
+				localeFailures: &localeFailures,
+				schemaRetries:  &schemaRetries,
+			}, localeErr, localeErr)
+			if attempt <= 3 {
+				if out.retry != modelTurnRetryLocale || out.err != nil {
+					t.Fatalf("attempt %d: got retry=%v err=%v, want modelTurnRetryLocale", attempt, out.retry, out.err)
+				}
+			} else {
+				var derr *domain.Error
+				if out.retry != modelTurnNoRetry || !errors.As(out.err, &derr) || derr.Code != 2009 || derr.Name != "REVIEW_SCHEMA_INVALID" {
+					t.Fatalf("attempt %d: got retry=%v err=%v, want 2009 REVIEW_SCHEMA_INVALID", attempt, out.retry, out.err)
+				}
+			}
+		}
+		if schemaRetries != 2 {
+			t.Fatalf("schemaRetries = %d, want 2 shared retry slots consumed", schemaRetries)
+		}
+	})
+
+	t.Run("alternating schema then locale then schema preserves exact retry kind", func(t *testing.T) {
+		localeFailures := 0
+		schemaRetries := 0
+
+		// 1) Schema failure -> modelTurnRetrySchema (consumes 1/2 schemaRetries).
+		out1 := classifyStageModelTurnError(context.Background(), stageModelTurnInput{
+			runID:          "run-alt",
+			canRetry:       true,
+			localeFailures: &localeFailures,
+			schemaRetries:  &schemaRetries,
+		}, schemaErr, nil)
+		if out1.retry != modelTurnRetrySchema {
+			t.Fatalf("step 1: got %v, want modelTurnRetrySchema", out1.retry)
+		}
+
+		// 2) First locale failure -> modelTurnRetryLocale (consumes corrective locale turn).
+		localeFailures++
+		out2 := classifyStageModelTurnError(context.Background(), stageModelTurnInput{
+			runID:          "run-alt",
+			canRetry:       true,
+			localeFailures: &localeFailures,
+			schemaRetries:  &schemaRetries,
+		}, localeErr, localeErr)
+		if out2.retry != modelTurnRetryLocale {
+			t.Fatalf("step 2: got %v, want modelTurnRetryLocale", out2.retry)
+		}
+
+		// 3) Schema failure -> modelTurnRetrySchema (consumes 2/2 schemaRetries).
+		out3 := classifyStageModelTurnError(context.Background(), stageModelTurnInput{
+			runID:          "run-alt",
+			canRetry:       true,
+			localeFailures: &localeFailures,
+			schemaRetries:  &schemaRetries,
+		}, schemaErr, nil)
+		if out3.retry != modelTurnRetrySchema {
+			t.Fatalf("step 3: got %v, want modelTurnRetrySchema", out3.retry)
+		}
+
+		// 4) Budget exhausted -> 2009 fail-closed.
+		localeFailures++
+		out4 := classifyStageModelTurnError(context.Background(), stageModelTurnInput{
+			runID:          "run-alt",
+			canRetry:       true,
+			localeFailures: &localeFailures,
+			schemaRetries:  &schemaRetries,
+		}, localeErr, localeErr)
+		var derr *domain.Error
+		if out4.retry != modelTurnNoRetry || !errors.As(out4.err, &derr) || derr.Code != 2009 {
+			t.Fatalf("step 4: got retry=%v err=%v, want 2009", out4.retry, out4.err)
+		}
+	})
+
+	t.Run("canRetry false fails closed immediately on locale failure", func(t *testing.T) {
+		localeFailures := 1
+		schemaRetries := 0
+		out := classifyStageModelTurnError(context.Background(), stageModelTurnInput{
+			runID:          "run-no-retry",
+			canRetry:       false,
+			localeFailures: &localeFailures,
+			schemaRetries:  &schemaRetries,
+		}, localeErr, localeErr)
+		var derr *domain.Error
+		if out.retry != modelTurnNoRetry || !errors.As(out.err, &derr) || derr.Code != 2009 {
+			t.Fatalf("got retry=%v err=%v, want 2009", out.retry, out.err)
+		}
+	})
 }

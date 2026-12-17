@@ -629,10 +629,12 @@ func (r *AgentRunner) executeSingleWorkItem(
 		}
 		if turnOut.retry == modelTurnRetryLocale {
 			st.localePending = true
+			st.schemaPending = false
 			continue
 		}
 		if turnOut.retry == modelTurnRetrySchema {
 			st.schemaPending = true
+			st.localePending = false
 			continue
 		}
 		st.res.lastResp = turnOut.result.Response

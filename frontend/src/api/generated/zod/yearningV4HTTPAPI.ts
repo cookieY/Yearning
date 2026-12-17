@@ -3134,22 +3134,21 @@ export const ListPromptToolsQueryParams = zod.object({
   "after": zod.string().optional()
 })
 
-export const listPromptToolsResponseOneDataTwoItemsItemOneNameMax = 128;
+export const listPromptToolsResponseOneDataTwoItemsItemNameMax = 128;
 
-export const listPromptToolsResponseOneDataTwoItemsItemOneDescriptionMax = 100;
+export const listPromptToolsResponseOneDataTwoItemsItemDescriptionMax = 100;
 
-export const listPromptToolsResponseOneDataTwoItemsItemOneEngineDefault = `all`;
-export const listPromptToolsResponseOneDataTwoItemsItemOneParametersOneMax = 1000000000000000;
+export const listPromptToolsResponseOneDataTwoItemsItemParametersOneMax = 1000000000000000;
 
-export const listPromptToolsResponseOneDataTwoItemsItemOneParametersTwoMax = 128;
+export const listPromptToolsResponseOneDataTwoItemsItemParametersTwoMax = 128;
 
-export const listPromptToolsResponseOneDataTwoItemsItemOneParametersFourItemMax = 64;
+export const listPromptToolsResponseOneDataTwoItemsItemParametersFourItemMax = 64;
 
-export const listPromptToolsResponseOneDataTwoItemsItemOneParametersFourMax = 16;
+export const listPromptToolsResponseOneDataTwoItemsItemParametersFourMax = 16;
 
-export const listPromptToolsResponseOneDataTwoItemsItemOneDefinitionKnowledgeTextMax = 65536;
+export const listPromptToolsResponseOneDataTwoItemsItemDefinitionKnowledgeTextMax = 65536;
 
-export const listPromptToolsResponseOneDataTwoItemsItemOneDefinitionMaxSeverityDefault = `medium`;
+export const listPromptToolsResponseOneDataTwoItemsItemDefinitionMaxSeverityDefault = `critical`;
 
 
 
@@ -3164,26 +3163,23 @@ export const ListPromptToolsResponse = zod.union([zod.object({
 })
 }).and(zod.object({
   "items": zod.array(zod.object({
-  "name": zod.string().min(1).max(listPromptToolsResponseOneDataTwoItemsItemOneNameMax),
-  "description": zod.string().max(listPromptToolsResponseOneDataTwoItemsItemOneDescriptionMax).describe('Skill description shown under the name in the admin table and the rule-set composer (§18.80). Display metadata only — never part of config_hash or the definition hash, so editing it does not invalidate unsubmitted reviews. Full-replacement semantics like every other field — omitting it clears the description. Built-in rows keep their system-seeded description; the payload value is ignored for them.'),
+  "name": zod.string().min(1).max(listPromptToolsResponseOneDataTwoItemsItemNameMax),
+  "description": zod.string().max(listPromptToolsResponseOneDataTwoItemsItemDescriptionMax).describe('System-seeded for built-in rows; empty string when the skill carries no description.'),
   "state": zod.enum(['draft', 'enabled', 'disabled']),
-  "engine": zod.enum(['all', 'mysql', 'postgresql']).default(listPromptToolsResponseOneDataTwoItemsItemOneEngineDefault),
-  "parameters": zod.record(zod.string(), zod.union([zod.int().min(1).max(listPromptToolsResponseOneDataTwoItemsItemOneParametersOneMax),zod.string().max(listPromptToolsResponseOneDataTwoItemsItemOneParametersTwoMax),zod.boolean(),zod.array(zod.string().max(listPromptToolsResponseOneDataTwoItemsItemOneParametersFourItemMax)).max(listPromptToolsResponseOneDataTwoItemsItemOneParametersFourMax)])).optional().describe('可调参数（阈值类；键命名^[a-z][a-z0-9_]{0,31}$， 值为正整数\/短字符串\/布尔\/短字符串数组；内置技能键集与 类型以行内为准，值可调）。知识文本以{{参数名}}引用， 注入时按行内当前值渲染；engine和parameters均由管理API 持久化并参与config_hash，变化使引用旧配置的未提交Review失效。'),
-  "definition": zod.object({
-  "knowledge_text": zod.string().min(1).max(listPromptToolsResponseOneDataTwoItemsItemOneDefinitionKnowledgeTextMax),
-  "max_severity": zod.enum(['info', 'low', 'medium', 'high', 'critical']).default(listPromptToolsResponseOneDataTwoItemsItemOneDefinitionMaxSeverityDefault).describe('Retained for v1 definition, API and stored-configuration compatibility. This field is not a submission ceiling for enabled mandatory rules and cannot authorize a lower-risk result: every actual hit from an enabled, frozen and scope-matched Prompt Tool rule becomes effective Critical and blocks submission regardless of the model-provided severity. Unbound model observations remain visible but are capped at Medium. The finding key is system-derived and is injected alongside the rule text.'),
-  "version": zod.int().min(1)
-})
-}).and(zod.object({
-  "id": zod.uuid(),
-  "description": zod.string().describe('System-seeded for built-in rows; empty string when the skill carries no description.'),
   "engine": zod.enum(['all', 'mysql', 'postgresql']),
+  "parameters": zod.record(zod.string(), zod.union([zod.int().min(1).max(listPromptToolsResponseOneDataTwoItemsItemParametersOneMax),zod.string().max(listPromptToolsResponseOneDataTwoItemsItemParametersTwoMax),zod.boolean(),zod.array(zod.string().max(listPromptToolsResponseOneDataTwoItemsItemParametersFourItemMax)).max(listPromptToolsResponseOneDataTwoItemsItemParametersFourMax)])).optional().describe('可调参数（阈值类；键命名^[a-z][a-z0-9_]{0,31}$， 值为正整数\/短字符串\/布尔\/短字符串数组；内置技能键集与 类型以行内为准，值可调）。知识文本以{{参数名}}引用， 注入时按行内当前值渲染；engine和parameters均由管理API 持久化并参与config_hash，变化使引用旧配置的未提交Review失效。'),
+  "definition": zod.object({
+  "knowledge_text": zod.string().min(1).max(listPromptToolsResponseOneDataTwoItemsItemDefinitionKnowledgeTextMax),
+  "max_severity": zod.enum(['info', 'low', 'medium', 'high', 'critical']).default(listPromptToolsResponseOneDataTwoItemsItemDefinitionMaxSeverityDefault).describe('Stored blocking severity for Review Skill (Prompt Tool) definitions. Review Skill writes restrict max_severity to blocking high or critical (both block submission) and every actual hit enforces its configured blocking severity regardless of model-provided severity. Legacy info, low, or medium values remain readable for historical rows and fail closed to effective Critical at runtime. Unbound model observations remain visible but are capped at Medium.'),
+  "version": zod.int().min(1)
+}),
+  "id": zod.uuid(),
   "config_hash": zod.string(),
   "version": zod.int().min(1),
   "is_builtin": zod.boolean().describe('Built-in skills are system-owned: only the state may be toggled; the definition cannot be edited and the skill cannot be deleted (PRD 9.3.1). Read-only, emitted by the backend view.'),
   "created_at": zod.iso.datetime({"offset":true}),
   "updated_at": zod.iso.datetime({"offset":true})
-})))
+}))
 })),
   "request_id": zod.uuid()
 }),zod.object({
@@ -3214,7 +3210,7 @@ export const createPromptToolBodyParametersFourMax = 16;
 
 export const createPromptToolBodyDefinitionKnowledgeTextMax = 65536;
 
-export const createPromptToolBodyDefinitionMaxSeverityDefault = `medium`;
+export const createPromptToolBodyDefinitionMaxSeverityDefault = `critical`;
 
 
 export const CreatePromptToolBody = zod.object({
@@ -3225,27 +3221,26 @@ export const CreatePromptToolBody = zod.object({
   "parameters": zod.record(zod.string(), zod.union([zod.int().min(1).max(createPromptToolBodyParametersOneMax),zod.string().max(createPromptToolBodyParametersTwoMax),zod.boolean(),zod.array(zod.string().max(createPromptToolBodyParametersFourItemMax)).max(createPromptToolBodyParametersFourMax)])).optional().describe('可调参数（阈值类；键命名^[a-z][a-z0-9_]{0,31}$， 值为正整数\/短字符串\/布尔\/短字符串数组；内置技能键集与 类型以行内为准，值可调）。知识文本以{{参数名}}引用， 注入时按行内当前值渲染；engine和parameters均由管理API 持久化并参与config_hash，变化使引用旧配置的未提交Review失效。'),
   "definition": zod.object({
   "knowledge_text": zod.string().min(1).max(createPromptToolBodyDefinitionKnowledgeTextMax),
-  "max_severity": zod.enum(['info', 'low', 'medium', 'high', 'critical']).default(createPromptToolBodyDefinitionMaxSeverityDefault).describe('Retained for v1 definition, API and stored-configuration compatibility. This field is not a submission ceiling for enabled mandatory rules and cannot authorize a lower-risk result: every actual hit from an enabled, frozen and scope-matched Prompt Tool rule becomes effective Critical and blocks submission regardless of the model-provided severity. Unbound model observations remain visible but are capped at Medium. The finding key is system-derived and is injected alongside the rule text.'),
+  "max_severity": zod.enum(['high', 'critical']).default(createPromptToolBodyDefinitionMaxSeverityDefault).describe('Blocking severity enforced for Review Skill (Prompt Tool) violations (high or critical; both block submission). Every actual hit from an enabled, frozen and scope-matched Prompt Tool rule enforces its configured blocking severity regardless of the model-provided severity; unbound model observations remain visible but are capped at Medium. The finding key is system-derived and is injected alongside the rule text.'),
   "version": zod.int().min(1)
 })
 })
 
-export const createPromptToolResponseOneDataOneNameMax = 128;
+export const createPromptToolResponseOneDataNameMax = 128;
 
-export const createPromptToolResponseOneDataOneDescriptionMax = 100;
+export const createPromptToolResponseOneDataDescriptionMax = 100;
 
-export const createPromptToolResponseOneDataOneEngineDefault = `all`;
-export const createPromptToolResponseOneDataOneParametersOneMax = 1000000000000000;
+export const createPromptToolResponseOneDataParametersOneMax = 1000000000000000;
 
-export const createPromptToolResponseOneDataOneParametersTwoMax = 128;
+export const createPromptToolResponseOneDataParametersTwoMax = 128;
 
-export const createPromptToolResponseOneDataOneParametersFourItemMax = 64;
+export const createPromptToolResponseOneDataParametersFourItemMax = 64;
 
-export const createPromptToolResponseOneDataOneParametersFourMax = 16;
+export const createPromptToolResponseOneDataParametersFourMax = 16;
 
-export const createPromptToolResponseOneDataOneDefinitionKnowledgeTextMax = 65536;
+export const createPromptToolResponseOneDataDefinitionKnowledgeTextMax = 65536;
 
-export const createPromptToolResponseOneDataOneDefinitionMaxSeverityDefault = `medium`;
+export const createPromptToolResponseOneDataDefinitionMaxSeverityDefault = `critical`;
 
 
 
@@ -3253,26 +3248,23 @@ export const CreatePromptToolResponse = zod.union([zod.object({
   "err_code": zod.literal(0),
   "message": zod.literal("ok"),
   "data": zod.object({
-  "name": zod.string().min(1).max(createPromptToolResponseOneDataOneNameMax),
-  "description": zod.string().max(createPromptToolResponseOneDataOneDescriptionMax).describe('Skill description shown under the name in the admin table and the rule-set composer (§18.80). Display metadata only — never part of config_hash or the definition hash, so editing it does not invalidate unsubmitted reviews. Full-replacement semantics like every other field — omitting it clears the description. Built-in rows keep their system-seeded description; the payload value is ignored for them.'),
+  "name": zod.string().min(1).max(createPromptToolResponseOneDataNameMax),
+  "description": zod.string().max(createPromptToolResponseOneDataDescriptionMax).describe('System-seeded for built-in rows; empty string when the skill carries no description.'),
   "state": zod.enum(['draft', 'enabled', 'disabled']),
-  "engine": zod.enum(['all', 'mysql', 'postgresql']).default(createPromptToolResponseOneDataOneEngineDefault),
-  "parameters": zod.record(zod.string(), zod.union([zod.int().min(1).max(createPromptToolResponseOneDataOneParametersOneMax),zod.string().max(createPromptToolResponseOneDataOneParametersTwoMax),zod.boolean(),zod.array(zod.string().max(createPromptToolResponseOneDataOneParametersFourItemMax)).max(createPromptToolResponseOneDataOneParametersFourMax)])).optional().describe('可调参数（阈值类；键命名^[a-z][a-z0-9_]{0,31}$， 值为正整数\/短字符串\/布尔\/短字符串数组；内置技能键集与 类型以行内为准，值可调）。知识文本以{{参数名}}引用， 注入时按行内当前值渲染；engine和parameters均由管理API 持久化并参与config_hash，变化使引用旧配置的未提交Review失效。'),
-  "definition": zod.object({
-  "knowledge_text": zod.string().min(1).max(createPromptToolResponseOneDataOneDefinitionKnowledgeTextMax),
-  "max_severity": zod.enum(['info', 'low', 'medium', 'high', 'critical']).default(createPromptToolResponseOneDataOneDefinitionMaxSeverityDefault).describe('Retained for v1 definition, API and stored-configuration compatibility. This field is not a submission ceiling for enabled mandatory rules and cannot authorize a lower-risk result: every actual hit from an enabled, frozen and scope-matched Prompt Tool rule becomes effective Critical and blocks submission regardless of the model-provided severity. Unbound model observations remain visible but are capped at Medium. The finding key is system-derived and is injected alongside the rule text.'),
-  "version": zod.int().min(1)
-})
-}).and(zod.object({
-  "id": zod.uuid(),
-  "description": zod.string().describe('System-seeded for built-in rows; empty string when the skill carries no description.'),
   "engine": zod.enum(['all', 'mysql', 'postgresql']),
+  "parameters": zod.record(zod.string(), zod.union([zod.int().min(1).max(createPromptToolResponseOneDataParametersOneMax),zod.string().max(createPromptToolResponseOneDataParametersTwoMax),zod.boolean(),zod.array(zod.string().max(createPromptToolResponseOneDataParametersFourItemMax)).max(createPromptToolResponseOneDataParametersFourMax)])).optional().describe('可调参数（阈值类；键命名^[a-z][a-z0-9_]{0,31}$， 值为正整数\/短字符串\/布尔\/短字符串数组；内置技能键集与 类型以行内为准，值可调）。知识文本以{{参数名}}引用， 注入时按行内当前值渲染；engine和parameters均由管理API 持久化并参与config_hash，变化使引用旧配置的未提交Review失效。'),
+  "definition": zod.object({
+  "knowledge_text": zod.string().min(1).max(createPromptToolResponseOneDataDefinitionKnowledgeTextMax),
+  "max_severity": zod.enum(['info', 'low', 'medium', 'high', 'critical']).default(createPromptToolResponseOneDataDefinitionMaxSeverityDefault).describe('Stored blocking severity for Review Skill (Prompt Tool) definitions. Review Skill writes restrict max_severity to blocking high or critical (both block submission) and every actual hit enforces its configured blocking severity regardless of model-provided severity. Legacy info, low, or medium values remain readable for historical rows and fail closed to effective Critical at runtime. Unbound model observations remain visible but are capped at Medium.'),
+  "version": zod.int().min(1)
+}),
+  "id": zod.uuid(),
   "config_hash": zod.string(),
   "version": zod.int().min(1),
   "is_builtin": zod.boolean().describe('Built-in skills are system-owned: only the state may be toggled; the definition cannot be edited and the skill cannot be deleted (PRD 9.3.1). Read-only, emitted by the backend view.'),
   "created_at": zod.iso.datetime({"offset":true}),
   "updated_at": zod.iso.datetime({"offset":true})
-})),
+}),
   "request_id": zod.uuid()
 }),zod.object({
   "err_code": zod.union([zod.literal(1001),zod.literal(1002),zod.literal(1003),zod.literal(1004),zod.literal(1005),zod.literal(1006),zod.literal(1007),zod.literal(1008),zod.literal(1009),zod.literal(1010),zod.literal(1011),zod.literal(1012),zod.literal(1101),zod.literal(1102),zod.literal(1103),zod.literal(1104),zod.literal(1105),zod.literal(1106),zod.literal(1107),zod.literal(1108),zod.literal(1109),zod.literal(2001),zod.literal(2002),zod.literal(2003),zod.literal(2004),zod.literal(2005),zod.literal(2006),zod.literal(2007),zod.literal(2008),zod.literal(2009),zod.literal(2010),zod.literal(2011),zod.literal(2012),zod.literal(2013),zod.literal(2014),zod.literal(3001),zod.literal(3002),zod.literal(3003),zod.literal(3004),zod.literal(3005),zod.literal(3006),zod.literal(3007),zod.literal(3008),zod.literal(3009),zod.literal(3010),zod.literal(3011),zod.literal(3012),zod.literal(4001),zod.literal(4002),zod.literal(4003),zod.literal(4004),zod.literal(4005),zod.literal(4006),zod.literal(4007),zod.literal(4008),zod.literal(4009),zod.literal(4010),zod.literal(4011),zod.literal(5001),zod.literal(5002),zod.literal(5003),zod.literal(5004),zod.literal(5005),zod.literal(6001),zod.literal(6002),zod.literal(6003),zod.literal(6004),zod.literal(6005),zod.literal(6006),zod.literal(6007),zod.literal(7001),zod.literal(7002),zod.literal(7003),zod.literal(7004),zod.literal(7005),zod.literal(7006),zod.literal(7007),zod.literal(7008)]),
@@ -3482,22 +3474,21 @@ export const GetPromptToolParams = zod.object({
   "prompt_tool_id": zod.uuid()
 })
 
-export const getPromptToolResponseOneDataOneNameMax = 128;
+export const getPromptToolResponseOneDataNameMax = 128;
 
-export const getPromptToolResponseOneDataOneDescriptionMax = 100;
+export const getPromptToolResponseOneDataDescriptionMax = 100;
 
-export const getPromptToolResponseOneDataOneEngineDefault = `all`;
-export const getPromptToolResponseOneDataOneParametersOneMax = 1000000000000000;
+export const getPromptToolResponseOneDataParametersOneMax = 1000000000000000;
 
-export const getPromptToolResponseOneDataOneParametersTwoMax = 128;
+export const getPromptToolResponseOneDataParametersTwoMax = 128;
 
-export const getPromptToolResponseOneDataOneParametersFourItemMax = 64;
+export const getPromptToolResponseOneDataParametersFourItemMax = 64;
 
-export const getPromptToolResponseOneDataOneParametersFourMax = 16;
+export const getPromptToolResponseOneDataParametersFourMax = 16;
 
-export const getPromptToolResponseOneDataOneDefinitionKnowledgeTextMax = 65536;
+export const getPromptToolResponseOneDataDefinitionKnowledgeTextMax = 65536;
 
-export const getPromptToolResponseOneDataOneDefinitionMaxSeverityDefault = `medium`;
+export const getPromptToolResponseOneDataDefinitionMaxSeverityDefault = `critical`;
 
 
 
@@ -3505,26 +3496,23 @@ export const GetPromptToolResponse = zod.union([zod.object({
   "err_code": zod.literal(0),
   "message": zod.literal("ok"),
   "data": zod.object({
-  "name": zod.string().min(1).max(getPromptToolResponseOneDataOneNameMax),
-  "description": zod.string().max(getPromptToolResponseOneDataOneDescriptionMax).describe('Skill description shown under the name in the admin table and the rule-set composer (§18.80). Display metadata only — never part of config_hash or the definition hash, so editing it does not invalidate unsubmitted reviews. Full-replacement semantics like every other field — omitting it clears the description. Built-in rows keep their system-seeded description; the payload value is ignored for them.'),
+  "name": zod.string().min(1).max(getPromptToolResponseOneDataNameMax),
+  "description": zod.string().max(getPromptToolResponseOneDataDescriptionMax).describe('System-seeded for built-in rows; empty string when the skill carries no description.'),
   "state": zod.enum(['draft', 'enabled', 'disabled']),
-  "engine": zod.enum(['all', 'mysql', 'postgresql']).default(getPromptToolResponseOneDataOneEngineDefault),
-  "parameters": zod.record(zod.string(), zod.union([zod.int().min(1).max(getPromptToolResponseOneDataOneParametersOneMax),zod.string().max(getPromptToolResponseOneDataOneParametersTwoMax),zod.boolean(),zod.array(zod.string().max(getPromptToolResponseOneDataOneParametersFourItemMax)).max(getPromptToolResponseOneDataOneParametersFourMax)])).optional().describe('可调参数（阈值类；键命名^[a-z][a-z0-9_]{0,31}$， 值为正整数\/短字符串\/布尔\/短字符串数组；内置技能键集与 类型以行内为准，值可调）。知识文本以{{参数名}}引用， 注入时按行内当前值渲染；engine和parameters均由管理API 持久化并参与config_hash，变化使引用旧配置的未提交Review失效。'),
-  "definition": zod.object({
-  "knowledge_text": zod.string().min(1).max(getPromptToolResponseOneDataOneDefinitionKnowledgeTextMax),
-  "max_severity": zod.enum(['info', 'low', 'medium', 'high', 'critical']).default(getPromptToolResponseOneDataOneDefinitionMaxSeverityDefault).describe('Retained for v1 definition, API and stored-configuration compatibility. This field is not a submission ceiling for enabled mandatory rules and cannot authorize a lower-risk result: every actual hit from an enabled, frozen and scope-matched Prompt Tool rule becomes effective Critical and blocks submission regardless of the model-provided severity. Unbound model observations remain visible but are capped at Medium. The finding key is system-derived and is injected alongside the rule text.'),
-  "version": zod.int().min(1)
-})
-}).and(zod.object({
-  "id": zod.uuid(),
-  "description": zod.string().describe('System-seeded for built-in rows; empty string when the skill carries no description.'),
   "engine": zod.enum(['all', 'mysql', 'postgresql']),
+  "parameters": zod.record(zod.string(), zod.union([zod.int().min(1).max(getPromptToolResponseOneDataParametersOneMax),zod.string().max(getPromptToolResponseOneDataParametersTwoMax),zod.boolean(),zod.array(zod.string().max(getPromptToolResponseOneDataParametersFourItemMax)).max(getPromptToolResponseOneDataParametersFourMax)])).optional().describe('可调参数（阈值类；键命名^[a-z][a-z0-9_]{0,31}$， 值为正整数\/短字符串\/布尔\/短字符串数组；内置技能键集与 类型以行内为准，值可调）。知识文本以{{参数名}}引用， 注入时按行内当前值渲染；engine和parameters均由管理API 持久化并参与config_hash，变化使引用旧配置的未提交Review失效。'),
+  "definition": zod.object({
+  "knowledge_text": zod.string().min(1).max(getPromptToolResponseOneDataDefinitionKnowledgeTextMax),
+  "max_severity": zod.enum(['info', 'low', 'medium', 'high', 'critical']).default(getPromptToolResponseOneDataDefinitionMaxSeverityDefault).describe('Stored blocking severity for Review Skill (Prompt Tool) definitions. Review Skill writes restrict max_severity to blocking high or critical (both block submission) and every actual hit enforces its configured blocking severity regardless of model-provided severity. Legacy info, low, or medium values remain readable for historical rows and fail closed to effective Critical at runtime. Unbound model observations remain visible but are capped at Medium.'),
+  "version": zod.int().min(1)
+}),
+  "id": zod.uuid(),
   "config_hash": zod.string(),
   "version": zod.int().min(1),
   "is_builtin": zod.boolean().describe('Built-in skills are system-owned: only the state may be toggled; the definition cannot be edited and the skill cannot be deleted (PRD 9.3.1). Read-only, emitted by the backend view.'),
   "created_at": zod.iso.datetime({"offset":true}),
   "updated_at": zod.iso.datetime({"offset":true})
-})),
+}),
   "request_id": zod.uuid()
 }),zod.object({
   "err_code": zod.union([zod.literal(1001),zod.literal(1002),zod.literal(1003),zod.literal(1004),zod.literal(1005),zod.literal(1006),zod.literal(1007),zod.literal(1008),zod.literal(1009),zod.literal(1010),zod.literal(1011),zod.literal(1012),zod.literal(1101),zod.literal(1102),zod.literal(1103),zod.literal(1104),zod.literal(1105),zod.literal(1106),zod.literal(1107),zod.literal(1108),zod.literal(1109),zod.literal(2001),zod.literal(2002),zod.literal(2003),zod.literal(2004),zod.literal(2005),zod.literal(2006),zod.literal(2007),zod.literal(2008),zod.literal(2009),zod.literal(2010),zod.literal(2011),zod.literal(2012),zod.literal(2013),zod.literal(2014),zod.literal(3001),zod.literal(3002),zod.literal(3003),zod.literal(3004),zod.literal(3005),zod.literal(3006),zod.literal(3007),zod.literal(3008),zod.literal(3009),zod.literal(3010),zod.literal(3011),zod.literal(3012),zod.literal(4001),zod.literal(4002),zod.literal(4003),zod.literal(4004),zod.literal(4005),zod.literal(4006),zod.literal(4007),zod.literal(4008),zod.literal(4009),zod.literal(4010),zod.literal(4011),zod.literal(5001),zod.literal(5002),zod.literal(5003),zod.literal(5004),zod.literal(5005),zod.literal(6001),zod.literal(6002),zod.literal(6003),zod.literal(6004),zod.literal(6005),zod.literal(6006),zod.literal(6007),zod.literal(7001),zod.literal(7002),zod.literal(7003),zod.literal(7004),zod.literal(7005),zod.literal(7006),zod.literal(7007),zod.literal(7008)]),
@@ -3565,7 +3553,7 @@ export const replacePromptToolBodyParametersFourMax = 16;
 
 export const replacePromptToolBodyDefinitionKnowledgeTextMax = 65536;
 
-export const replacePromptToolBodyDefinitionMaxSeverityDefault = `medium`;
+export const replacePromptToolBodyDefinitionMaxSeverityDefault = `critical`;
 
 
 export const ReplacePromptToolBody = zod.object({
@@ -3576,27 +3564,26 @@ export const ReplacePromptToolBody = zod.object({
   "parameters": zod.record(zod.string(), zod.union([zod.int().min(1).max(replacePromptToolBodyParametersOneMax),zod.string().max(replacePromptToolBodyParametersTwoMax),zod.boolean(),zod.array(zod.string().max(replacePromptToolBodyParametersFourItemMax)).max(replacePromptToolBodyParametersFourMax)])).optional().describe('可调参数（阈值类；键命名^[a-z][a-z0-9_]{0,31}$， 值为正整数\/短字符串\/布尔\/短字符串数组；内置技能键集与 类型以行内为准，值可调）。知识文本以{{参数名}}引用， 注入时按行内当前值渲染；engine和parameters均由管理API 持久化并参与config_hash，变化使引用旧配置的未提交Review失效。'),
   "definition": zod.object({
   "knowledge_text": zod.string().min(1).max(replacePromptToolBodyDefinitionKnowledgeTextMax),
-  "max_severity": zod.enum(['info', 'low', 'medium', 'high', 'critical']).default(replacePromptToolBodyDefinitionMaxSeverityDefault).describe('Retained for v1 definition, API and stored-configuration compatibility. This field is not a submission ceiling for enabled mandatory rules and cannot authorize a lower-risk result: every actual hit from an enabled, frozen and scope-matched Prompt Tool rule becomes effective Critical and blocks submission regardless of the model-provided severity. Unbound model observations remain visible but are capped at Medium. The finding key is system-derived and is injected alongside the rule text.'),
+  "max_severity": zod.enum(['high', 'critical']).default(replacePromptToolBodyDefinitionMaxSeverityDefault).describe('Blocking severity enforced for Review Skill (Prompt Tool) violations (high or critical; both block submission). Every actual hit from an enabled, frozen and scope-matched Prompt Tool rule enforces its configured blocking severity regardless of the model-provided severity; unbound model observations remain visible but are capped at Medium. The finding key is system-derived and is injected alongside the rule text.'),
   "version": zod.int().min(1)
 })
 })
 
-export const replacePromptToolResponseOneDataOneNameMax = 128;
+export const replacePromptToolResponseOneDataNameMax = 128;
 
-export const replacePromptToolResponseOneDataOneDescriptionMax = 100;
+export const replacePromptToolResponseOneDataDescriptionMax = 100;
 
-export const replacePromptToolResponseOneDataOneEngineDefault = `all`;
-export const replacePromptToolResponseOneDataOneParametersOneMax = 1000000000000000;
+export const replacePromptToolResponseOneDataParametersOneMax = 1000000000000000;
 
-export const replacePromptToolResponseOneDataOneParametersTwoMax = 128;
+export const replacePromptToolResponseOneDataParametersTwoMax = 128;
 
-export const replacePromptToolResponseOneDataOneParametersFourItemMax = 64;
+export const replacePromptToolResponseOneDataParametersFourItemMax = 64;
 
-export const replacePromptToolResponseOneDataOneParametersFourMax = 16;
+export const replacePromptToolResponseOneDataParametersFourMax = 16;
 
-export const replacePromptToolResponseOneDataOneDefinitionKnowledgeTextMax = 65536;
+export const replacePromptToolResponseOneDataDefinitionKnowledgeTextMax = 65536;
 
-export const replacePromptToolResponseOneDataOneDefinitionMaxSeverityDefault = `medium`;
+export const replacePromptToolResponseOneDataDefinitionMaxSeverityDefault = `critical`;
 
 
 
@@ -3604,26 +3591,23 @@ export const ReplacePromptToolResponse = zod.union([zod.object({
   "err_code": zod.literal(0),
   "message": zod.literal("ok"),
   "data": zod.object({
-  "name": zod.string().min(1).max(replacePromptToolResponseOneDataOneNameMax),
-  "description": zod.string().max(replacePromptToolResponseOneDataOneDescriptionMax).describe('Skill description shown under the name in the admin table and the rule-set composer (§18.80). Display metadata only — never part of config_hash or the definition hash, so editing it does not invalidate unsubmitted reviews. Full-replacement semantics like every other field — omitting it clears the description. Built-in rows keep their system-seeded description; the payload value is ignored for them.'),
+  "name": zod.string().min(1).max(replacePromptToolResponseOneDataNameMax),
+  "description": zod.string().max(replacePromptToolResponseOneDataDescriptionMax).describe('System-seeded for built-in rows; empty string when the skill carries no description.'),
   "state": zod.enum(['draft', 'enabled', 'disabled']),
-  "engine": zod.enum(['all', 'mysql', 'postgresql']).default(replacePromptToolResponseOneDataOneEngineDefault),
-  "parameters": zod.record(zod.string(), zod.union([zod.int().min(1).max(replacePromptToolResponseOneDataOneParametersOneMax),zod.string().max(replacePromptToolResponseOneDataOneParametersTwoMax),zod.boolean(),zod.array(zod.string().max(replacePromptToolResponseOneDataOneParametersFourItemMax)).max(replacePromptToolResponseOneDataOneParametersFourMax)])).optional().describe('可调参数（阈值类；键命名^[a-z][a-z0-9_]{0,31}$， 值为正整数\/短字符串\/布尔\/短字符串数组；内置技能键集与 类型以行内为准，值可调）。知识文本以{{参数名}}引用， 注入时按行内当前值渲染；engine和parameters均由管理API 持久化并参与config_hash，变化使引用旧配置的未提交Review失效。'),
-  "definition": zod.object({
-  "knowledge_text": zod.string().min(1).max(replacePromptToolResponseOneDataOneDefinitionKnowledgeTextMax),
-  "max_severity": zod.enum(['info', 'low', 'medium', 'high', 'critical']).default(replacePromptToolResponseOneDataOneDefinitionMaxSeverityDefault).describe('Retained for v1 definition, API and stored-configuration compatibility. This field is not a submission ceiling for enabled mandatory rules and cannot authorize a lower-risk result: every actual hit from an enabled, frozen and scope-matched Prompt Tool rule becomes effective Critical and blocks submission regardless of the model-provided severity. Unbound model observations remain visible but are capped at Medium. The finding key is system-derived and is injected alongside the rule text.'),
-  "version": zod.int().min(1)
-})
-}).and(zod.object({
-  "id": zod.uuid(),
-  "description": zod.string().describe('System-seeded for built-in rows; empty string when the skill carries no description.'),
   "engine": zod.enum(['all', 'mysql', 'postgresql']),
+  "parameters": zod.record(zod.string(), zod.union([zod.int().min(1).max(replacePromptToolResponseOneDataParametersOneMax),zod.string().max(replacePromptToolResponseOneDataParametersTwoMax),zod.boolean(),zod.array(zod.string().max(replacePromptToolResponseOneDataParametersFourItemMax)).max(replacePromptToolResponseOneDataParametersFourMax)])).optional().describe('可调参数（阈值类；键命名^[a-z][a-z0-9_]{0,31}$， 值为正整数\/短字符串\/布尔\/短字符串数组；内置技能键集与 类型以行内为准，值可调）。知识文本以{{参数名}}引用， 注入时按行内当前值渲染；engine和parameters均由管理API 持久化并参与config_hash，变化使引用旧配置的未提交Review失效。'),
+  "definition": zod.object({
+  "knowledge_text": zod.string().min(1).max(replacePromptToolResponseOneDataDefinitionKnowledgeTextMax),
+  "max_severity": zod.enum(['info', 'low', 'medium', 'high', 'critical']).default(replacePromptToolResponseOneDataDefinitionMaxSeverityDefault).describe('Stored blocking severity for Review Skill (Prompt Tool) definitions. Review Skill writes restrict max_severity to blocking high or critical (both block submission) and every actual hit enforces its configured blocking severity regardless of model-provided severity. Legacy info, low, or medium values remain readable for historical rows and fail closed to effective Critical at runtime. Unbound model observations remain visible but are capped at Medium.'),
+  "version": zod.int().min(1)
+}),
+  "id": zod.uuid(),
   "config_hash": zod.string(),
   "version": zod.int().min(1),
   "is_builtin": zod.boolean().describe('Built-in skills are system-owned: only the state may be toggled; the definition cannot be edited and the skill cannot be deleted (PRD 9.3.1). Read-only, emitted by the backend view.'),
   "created_at": zod.iso.datetime({"offset":true}),
   "updated_at": zod.iso.datetime({"offset":true})
-})),
+}),
   "request_id": zod.uuid()
 }),zod.object({
   "err_code": zod.union([zod.literal(1001),zod.literal(1002),zod.literal(1003),zod.literal(1004),zod.literal(1005),zod.literal(1006),zod.literal(1007),zod.literal(1008),zod.literal(1009),zod.literal(1010),zod.literal(1011),zod.literal(1012),zod.literal(1101),zod.literal(1102),zod.literal(1103),zod.literal(1104),zod.literal(1105),zod.literal(1106),zod.literal(1107),zod.literal(1108),zod.literal(1109),zod.literal(2001),zod.literal(2002),zod.literal(2003),zod.literal(2004),zod.literal(2005),zod.literal(2006),zod.literal(2007),zod.literal(2008),zod.literal(2009),zod.literal(2010),zod.literal(2011),zod.literal(2012),zod.literal(2013),zod.literal(2014),zod.literal(3001),zod.literal(3002),zod.literal(3003),zod.literal(3004),zod.literal(3005),zod.literal(3006),zod.literal(3007),zod.literal(3008),zod.literal(3009),zod.literal(3010),zod.literal(3011),zod.literal(3012),zod.literal(4001),zod.literal(4002),zod.literal(4003),zod.literal(4004),zod.literal(4005),zod.literal(4006),zod.literal(4007),zod.literal(4008),zod.literal(4009),zod.literal(4010),zod.literal(4011),zod.literal(5001),zod.literal(5002),zod.literal(5003),zod.literal(5004),zod.literal(5005),zod.literal(6001),zod.literal(6002),zod.literal(6003),zod.literal(6004),zod.literal(6005),zod.literal(6006),zod.literal(6007),zod.literal(7001),zod.literal(7002),zod.literal(7003),zod.literal(7004),zod.literal(7005),zod.literal(7006),zod.literal(7007),zod.literal(7008)]),

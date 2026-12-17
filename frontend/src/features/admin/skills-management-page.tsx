@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Lock, Pencil, Plus, Puzzle, Trash2 } from "lucide-react";
 import type { PromptTool } from "@/api/generated/client/yearningV4HTTPAPI.schemas";
+import { isBlockingSeverity } from "@/features/admin/review-input-editor";
 import {
   DeleteReviewInputDialog,
   StateBadge,
@@ -123,7 +124,17 @@ export function SkillsManagementPage() {
                       </span>
                     </TableCell>
                     <TableCell>
-                      <StateBadge state={row.state} />
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <StateBadge state={row.state} />
+                        <Badge
+                          variant={row.definition.max_severity === "high" ? "secondary" : "destructive"}
+                          data-testid={`review-input-severity-${row.id}`}
+                        >
+                          {t(
+                            `admin.reviewInput.severity_${isBlockingSeverity(row.definition.max_severity) ? row.definition.max_severity : "critical"}`,
+                          )}
+                        </Badge>
+                      </div>
                     </TableCell>
                     <TableCell className="text-right">
                       <TableRowActions testId={`review-input-actions-${row.id}`}>

@@ -97,9 +97,9 @@ type injections struct {
 	Skills           []agent.SkillInjection
 	SkillsByStage    map[string][]agent.SkillInjection
 	KnowledgeByStage map[string][]*knowledge.Entry
-	// mandatoryKeysByStage maps stage snapshot id to frozen mandatory skill
-	// finding keys. Any actual hit is effective Critical.
-	mandatoryKeysByStage map[string]map[string]bool
+	// mandatorySeveritiesByStage maps stage snapshot id to frozen mandatory skill
+	// finding keys -> effective blocking severity ("high" or "critical").
+	mandatorySeveritiesByStage map[string]map[string]string
 	// advisoryKnowledgeCapsByStage maps stage snapshot id -> exp.<id> -> non-blocking
 	// advisory ceiling (info/low/medium). Knowledge hits never block submission.
 	advisoryKnowledgeCapsByStage map[string]map[string]string
@@ -154,19 +154,20 @@ type mappedFinding struct {
 
 // governFindingSeverity separates mandatory frozen skill findings from
 // non-blocking internal experience guidance and model-native observations.
-// Every actual violation of a mandatory skill key is Critical regardless of
-// the severity proposed by the model or its legacy max_severity metadata.
+// Every actual violation of a mandatory skill key enforces that skill's
+// configured blocking severity ("high" or "critical"; legacy non-blocking
+// values fail closed to "critical") regardless of model-proposed severity.
 // Matched internal experience keys (exp.<id>) are capped at their advisory
 // ceiling (never exceeding medium) and never create a High/Critical block.
 // An unknown key remains visible as an observation capped at medium.
-func governFindingSeverity(key, severity string, mandatoryKeys map[string]bool, advisoryCaps map[string]string) (string, bool) {
+func governFindingSeverity(key, severity string, mandatorySeverities map[string]string, advisoryCaps map[string]string) (string, bool) {
 	switch severity {
 	case "info", "low", "medium", "high", "critical":
 	default:
 		return "", false
 	}
-	if mandatoryKeys[key] {
-		return "critical", true
+	if configuredSev, ok := mandatorySeverities[key]; ok {
+		return agent.EffectiveSkillSeverity(configuredSev), true
 	}
 	if capSev, ok := advisoryCaps[key]; ok {
 		effectiveCap := (knowledge.Definition{MaxSeverity: capSev}).EffectiveAdvisorySeverity()
@@ -663,8 +664,15 @@ func classifyStageModelTurnError(ctx context.Context, in stageModelTurnInput, ce
 		return stageModelTurnOutcome{err: ctx.Err()}
 	}
 	if errors.Is(cerr, provider.ErrSchemaInvalid) {
-		if localeErr != nil && *in.localeFailures == 1 && in.canRetry {
-			return stageModelTurnOutcome{retry: modelTurnRetryLocale}
+		if localeErr != nil {
+			if *in.localeFailures == 1 && in.canRetry {
+				return stageModelTurnOutcome{retry: modelTurnRetryLocale}
+			}
+			if *in.schemaRetries < 2 && in.canRetry {
+				*in.schemaRetries++
+				return stageModelTurnOutcome{retry: modelTurnRetryLocale}
+			}
+			return stageModelTurnOutcome{err: &domain.Error{Code: 2009, Name: "REVIEW_SCHEMA_INVALID"}}
 		}
 		maxRetries := 2
 		if errors.Is(cerr, provider.ErrOutputTruncated) {

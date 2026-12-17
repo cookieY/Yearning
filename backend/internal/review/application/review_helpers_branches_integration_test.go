@@ -162,10 +162,13 @@ func TestFakeRunnerPureHelpers_CoverageBoost(t *testing.T) {
 
 func TestAgentRunnerPureHelpers_CoverageBoost(t *testing.T) {
 	// governFindingSeverity
-	mandatory := map[string]bool{"skill.1": true}
+	mandatory := map[string]string{"skill.1": "critical", "skill.2": "high"}
 	advisory := map[string]string{"exp.1": "low"}
 	if sev, ok := governFindingSeverity("skill.1", "low", mandatory, advisory); !ok || sev != "critical" {
 		t.Fatalf("expected mandatory key to be critical, got %q/%v", sev, ok)
+	}
+	if sev, ok := governFindingSeverity("skill.2", "critical", mandatory, advisory); !ok || sev != "high" {
+		t.Fatalf("expected high mandatory key to stay high, got %q/%v", sev, ok)
 	}
 	if sev, ok := governFindingSeverity("exp.1", "critical", mandatory, advisory); !ok || sev != "low" {
 		t.Fatalf("expected advisory key to cap at low, got %q/%v", sev, ok)

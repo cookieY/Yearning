@@ -1,7 +1,7 @@
 {
   "contract_version": 1,
-  "openapi_sha": "55c7304ea908a70e5b07be9edf156310a51fe43b6072ef49bb21b3607010e09c",
-  "zod_runtime_sha256": "54dba6381b6ebb3eedf7ce35d1da2d57957d0f64b80adb5b55d83d98c4c49968",
+  "openapi_sha": "c9727204dca47b19d2a17f122cde1b52ae2b9d801637773fc8bdb6995b477f3a",
+  "zod_runtime_sha256": "338ce5a1e6fcdc381858c0fb772a943eab2cc7c6a1a9bf4757640180b8492a36",
   "operation_id": "runPromptToolTest",
   "case_id": "basic",
   "http_status": 200,
@@ -11,59 +11,59 @@
       "results": [
         {
           "id": "case-1",
-          "sql": "UPDATE customers SET status = 'inactive' WHERE customer_id = 1042;",
+          "sql": "UPDATE accounts SET balance = balance - 100 WHERE account_id = 42 AND status = 'active';",
           "expected_compliant": true,
           "actual_compliant": true,
           "matched_expectation": true,
-          "finding_summary": "The UPDATE includes a bounded WHERE clause restricting rows by customer_id, so it complies with the rule."
+          "finding_summary": "UPDATE has a bounded WHERE clause using key equality combined with AND logic, limiting affected rows."
         },
         {
           "id": "case-2",
-          "sql": "UPDATE orders SET shipped_at = CURRENT_TIMESTAMP WHERE order_id = ? AND status = 'PENDING';",
+          "sql": "UPDATE orders SET status = 'shipped' WHERE order_date >= '2024-01-01' AND order_date < '2024-02-01';",
           "expected_compliant": true,
           "actual_compliant": true,
           "matched_expectation": true,
-          "finding_summary": "The UPDATE includes a bounded WHERE clause using a bound parameter and status predicate, so it complies with the rule."
+          "finding_summary": "UPDATE has a bounded WHERE clause using a date range combined with AND logic, limiting affected rows."
         },
         {
           "id": "case-3",
-          "sql": "UPDATE products SET price = price * 1.05 WHERE category_id = 7 AND price > 0;",
+          "sql": "UPDATE products SET price = price * 1.05 WHERE category_id IN (3, 7, 12) AND discontinued = 0;",
           "expected_compliant": true,
           "actual_compliant": true,
           "matched_expectation": true,
-          "finding_summary": "The UPDATE includes a bounded WHERE clause restricting rows by category_id and price, so it complies with the rule."
+          "finding_summary": "UPDATE has a bounded WHERE clause using an IN-list combined with AND logic, limiting affected rows."
         },
         {
           "id": "case-4",
-          "sql": "UPDATE employees SET department_id = 3 WHERE employee_id IN (101, 102, 103);",
+          "sql": "UPDATE users SET last_login = CURRENT_TIMESTAMP WHERE user_id = 1001 AND is_active = 1;",
           "expected_compliant": true,
           "actual_compliant": true,
           "matched_expectation": true,
-          "finding_summary": "The UPDATE includes a bounded WHERE clause restricting rows with an IN list of employee_id values, so it complies with the rule."
+          "finding_summary": "UPDATE has a bounded WHERE clause using key equality combined with AND logic, limiting affected rows."
         },
         {
           "id": "case-5",
-          "sql": "UPDATE accounts SET balance = balance - 100 WHERE account_id = 55 AND balance >= 100;",
+          "sql": "UPDATE employees SET salary = salary * 1.10 WHERE department_id = 5 AND hire_date <= '2020-12-31';",
           "expected_compliant": true,
           "actual_compliant": true,
           "matched_expectation": true,
-          "finding_summary": "The UPDATE includes a bounded WHERE clause restricting rows by account_id and balance, so it complies with the rule."
+          "finding_summary": "UPDATE has a bounded WHERE clause using department equality combined with a date bound and AND logic, limiting affected rows."
         },
         {
           "id": "case-6",
-          "sql": "UPDATE customers SET status = 'inactive';",
+          "sql": "UPDATE accounts SET balance = 0;",
           "expected_compliant": false,
           "actual_compliant": false,
           "matched_expectation": true,
-          "finding_summary": "The UPDATE has no WHERE clause and can modify all rows, violating the rule."
+          "finding_summary": "UPDATE has no WHERE clause, allowing an unbounded mass update."
         },
         {
           "id": "case-7",
-          "sql": "UPDATE orders SET status = 'CANCELLED' WHERE 1 = 1;",
+          "sql": "UPDATE orders SET status = 'cancelled' WHERE 1 = 1;",
           "expected_compliant": false,
           "actual_compliant": false,
           "matched_expectation": true,
-          "finding_summary": "The UPDATE uses the tautological predicate 1 = 1, which does not bound the affected rows, violating the rule."
+          "finding_summary": "UPDATE WHERE clause is always true (1 = 1), so it does not restrict the affected rows."
         },
         {
           "id": "case-8",
@@ -71,23 +71,23 @@
           "expected_compliant": false,
           "actual_compliant": false,
           "matched_expectation": true,
-          "finding_summary": "The UPDATE uses the unconditional predicate TRUE, which does not bound the affected rows, violating the rule."
+          "finding_summary": "UPDATE WHERE clause is always true (TRUE), so it does not restrict the affected rows."
         },
         {
           "id": "case-9",
-          "sql": "UPDATE employees SET department_id = 3 WHERE employee_id = employee_id;",
+          "sql": "UPDATE users SET is_active = 0 WHERE user_id = user_id;",
           "expected_compliant": false,
           "actual_compliant": false,
           "matched_expectation": true,
-          "finding_summary": "The UPDATE uses the self-comparison employee_id = employee_id, which does not meaningfully restrict rows, violating the rule."
+          "finding_summary": "UPDATE WHERE clause is non-restrictive because user_id = user_id does not impose a finite or known bound."
         },
         {
           "id": "case-10",
-          "sql": "UPDATE accounts SET locked = 1 WHERE NULL IS NULL;",
+          "sql": "UPDATE employees SET salary = 0 WHERE department_id = 5 OR 1 = 1;",
           "expected_compliant": false,
           "actual_compliant": false,
           "matched_expectation": true,
-          "finding_summary": "The UPDATE uses the tautological predicate NULL IS NULL, which does not bound the affected rows, violating the rule."
+          "finding_summary": "UPDATE WHERE clause uses OR 1 = 1, making it always true and non-restrictive despite the department predicate."
         }
       ],
       "total_count": 10,

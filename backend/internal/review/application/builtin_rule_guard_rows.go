@@ -485,7 +485,7 @@ func appendDeterministicBuiltinFindingsWithExplain(
 				sourceKey: key,
 				groupID:   g.GroupID,
 				category:  spec.category,
-				severity:  domain.SeverityCritical,
+				severity:  domain.Severity(agent.EffectiveSkillSeverity(sk.MaxSeverity)),
 				title:     title,
 				message:   msg,
 				suggest:   sug,

@@ -9,8 +9,10 @@ import (
 )
 
 func TestGovernFindingSeverity(t *testing.T) {
-	policy := map[string]bool{
-		"builtin.drop-table": true,
+	policy := map[string]string{
+		"builtin.drop-table":    "critical",
+		"builtin.where-guard":   "high",
+		"skill.legacy-nonblock": "medium",
 	}
 	advisory := map[string]string{
 		"exp.info":   "info",
@@ -22,11 +24,17 @@ func TestGovernFindingSeverity(t *testing.T) {
 		name, key, severity, want string
 		accept                    bool
 	}{
-		{name: "mandatory info", key: "builtin.drop-table", severity: "info", want: "critical", accept: true},
-		{name: "mandatory low", key: "builtin.drop-table", severity: "low", want: "critical", accept: true},
-		{name: "mandatory medium", key: "builtin.drop-table", severity: "medium", want: "critical", accept: true},
-		{name: "mandatory high", key: "builtin.drop-table", severity: "high", want: "critical", accept: true},
-		{name: "mandatory critical", key: "builtin.drop-table", severity: "critical", want: "critical", accept: true},
+		{name: "mandatory critical from info", key: "builtin.drop-table", severity: "info", want: "critical", accept: true},
+		{name: "mandatory critical from low", key: "builtin.drop-table", severity: "low", want: "critical", accept: true},
+		{name: "mandatory critical from medium", key: "builtin.drop-table", severity: "medium", want: "critical", accept: true},
+		{name: "mandatory critical from high", key: "builtin.drop-table", severity: "high", want: "critical", accept: true},
+		{name: "mandatory critical from critical", key: "builtin.drop-table", severity: "critical", want: "critical", accept: true},
+		{name: "mandatory high from info", key: "builtin.where-guard", severity: "info", want: "high", accept: true},
+		{name: "mandatory high from low", key: "builtin.where-guard", severity: "low", want: "high", accept: true},
+		{name: "mandatory high from medium", key: "builtin.where-guard", severity: "medium", want: "high", accept: true},
+		{name: "mandatory high from high", key: "builtin.where-guard", severity: "high", want: "high", accept: true},
+		{name: "mandatory high from critical", key: "builtin.where-guard", severity: "critical", want: "high", accept: true},
+		{name: "legacy non-blocking mandatory fails closed to critical", key: "skill.legacy-nonblock", severity: "low", want: "critical", accept: true},
 		{name: "knowledge info caps critical", key: "exp.info", severity: "critical", want: "info", accept: true},
 		{name: "knowledge low caps high", key: "exp.low", severity: "high", want: "low", accept: true},
 		{name: "knowledge low preserves info", key: "exp.low", severity: "info", want: "info", accept: true},

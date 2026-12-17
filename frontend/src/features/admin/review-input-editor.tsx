@@ -17,9 +17,11 @@ import type {
   KnowledgeEntryDefinition,
   KnowledgeEntryDefinitionWriteMaxSeverity,
   ReviewInputDefinition,
+  ReviewInputDefinitionWriteMaxSeverity,
 } from "@/api/generated/client/yearningV4HTTPAPI.schemas";
 
 export const KNOWLEDGE_ADVISORY_SEVERITIES = ["info", "low", "medium"] as const;
+export const SKILL_BLOCKING_SEVERITIES = ["high", "critical"] as const;
 
 export function isAdvisorySeverity(
   value: string,
@@ -27,9 +29,15 @@ export function isAdvisorySeverity(
   return value === "info" || value === "low" || value === "medium";
 }
 
+export function isBlockingSeverity(
+  value: string,
+): value is ReviewInputDefinitionWriteMaxSeverity {
+  return value === "high" || value === "critical";
+}
+
 /**
  * Shared editor for review-input definitions:
- * - mode="skill": Prompt Tool / Review Skill (mandatory Critical blocking policy, non-downgradeable).
+ * - mode="skill": Prompt Tool / Review Skill (blocking severity: high | critical).
  * - mode="knowledge": Internal Experience (scoped non-blocking advisory severity: info | low | medium).
  */
 
@@ -45,6 +53,7 @@ export function ReviewInputDefinitionEditor({
   headerAction,
   mode = "skill",
   knowledgeTextError = null,
+  severityError = null,
 }: {
   value: ReviewInputEditorValue;
   onChange: (next: ReviewInputEditorValue) => void;
@@ -54,6 +63,7 @@ export function ReviewInputDefinitionEditor({
   headerAction?: ReactNode;
   mode?: "skill" | "knowledge";
   knowledgeTextError?: string | null;
+  severityError?: string | null;
 }) {
   const { t } = useTranslation();
   const { definition } = value;
@@ -66,7 +76,9 @@ export function ReviewInputDefinitionEditor({
     });
   };
 
-  const updateKnowledgeSeverity = (maxSeverity: KnowledgeEntryDefinitionWriteMaxSeverity) => {
+  const updateSeverity = (
+    maxSeverity: KnowledgeEntryDefinitionWriteMaxSeverity | ReviewInputDefinitionWriteMaxSeverity,
+  ) => {
     if (disabled) return;
     onChange({
       ...value,
@@ -75,6 +87,10 @@ export function ReviewInputDefinitionEditor({
   };
 
   const legacyBlockingSeverity = mode === "knowledge" && !isAdvisorySeverity(definition.max_severity);
+  const legacySkillSeverity = mode === "skill" && !isBlockingSeverity(definition.max_severity);
+  const effectiveSkillSeverity: ReviewInputDefinitionWriteMaxSeverity = isBlockingSeverity(definition.max_severity)
+    ? definition.max_severity
+    : "critical";
 
   return (
     <div className="flex flex-col gap-3" data-testid="review-input-editor">
@@ -108,7 +124,7 @@ export function ReviewInputDefinitionEditor({
               value={isAdvisorySeverity(definition.max_severity) ? definition.max_severity : undefined}
               onValueChange={(next) => {
                 if (next !== null && isAdvisorySeverity(next)) {
-                  updateKnowledgeSeverity(next);
+                  updateSeverity(next);
                 }
               }}
               items={Object.fromEntries(
@@ -157,18 +173,63 @@ export function ReviewInputDefinitionEditor({
           </Alert>
         </div>
       ) : (
-        /* max_severity is accepted only for wire compatibility. The effective
-         * severity of an enabled skill's actual violation is fixed at Critical. */
-        <Alert data-testid="review-input-severity-policy">
-          <CircleAlert aria-hidden="true" />
-          <AlertTitle className="flex flex-wrap items-center gap-2">
-            {t("admin.reviewInput.severityPolicyTitle")}
-            <Badge variant="destructive" data-testid="review-input-critical-severity">
-              {t("admin.reviewInput.severity_critical")}
-            </Badge>
-          </AlertTitle>
-          <AlertDescription>{t("admin.reviewInput.severityPolicyHint")}</AlertDescription>
-        </Alert>
+        <div className="flex flex-col gap-2">
+          <div className="flex flex-col gap-1">
+            <Label>{t("admin.reviewInput.skillSeverityLabel")}</Label>
+            <Select
+              value={isBlockingSeverity(definition.max_severity) ? definition.max_severity : undefined}
+              onValueChange={(next) => {
+                if (next !== null && isBlockingSeverity(next)) {
+                  updateSeverity(next);
+                }
+              }}
+              items={Object.fromEntries(
+                SKILL_BLOCKING_SEVERITIES.map((sev) => [sev, t(`admin.reviewInput.severity_${sev}`)]),
+              )}
+              disabled={disabled}
+            >
+              <SelectTrigger data-testid="review-input-max-severity">
+                <SelectValue>
+                  {isBlockingSeverity(definition.max_severity)
+                    ? t(`admin.reviewInput.severity_${definition.max_severity}`)
+                    : t("admin.reviewInput.selectBlockingSeverity")}
+                </SelectValue>
+              </SelectTrigger>
+              <SelectContent>
+                {SKILL_BLOCKING_SEVERITIES.map((sev) => (
+                  <SelectItem key={sev} value={sev}>
+                    {t(`admin.reviewInput.severity_${sev}`)}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <FieldError message={severityError} testId="review-input-max-severity-error" />
+          </div>
+          {legacySkillSeverity ? (
+            <Alert variant="destructive" data-testid="skill-legacy-severity-warning">
+              <CircleAlert aria-hidden="true" />
+              <AlertTitle>{t("admin.reviewInput.legacySkillSeverityTitle")}</AlertTitle>
+              <AlertDescription>
+                {t("admin.reviewInput.legacySkillSeverityHint", {
+                  severity: t(`admin.reviewInput.severity_${definition.max_severity}`),
+                })}
+              </AlertDescription>
+            </Alert>
+          ) : null}
+          <Alert data-testid="review-input-severity-policy">
+            <CircleAlert aria-hidden="true" />
+            <AlertTitle className="flex flex-wrap items-center gap-2">
+              {t("admin.reviewInput.severityPolicyTitle")}
+              <Badge
+                variant={effectiveSkillSeverity === "critical" ? "destructive" : "secondary"}
+                data-testid="review-input-effective-severity"
+              >
+                {t(`admin.reviewInput.severity_${effectiveSkillSeverity}`)}
+              </Badge>
+            </AlertTitle>
+            <AlertDescription>{t("admin.reviewInput.severityPolicyHint")}</AlertDescription>
+          </Alert>
+        </div>
       )}
     </div>
   );

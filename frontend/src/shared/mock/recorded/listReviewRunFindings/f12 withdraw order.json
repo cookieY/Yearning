@@ -1,7 +1,7 @@
 {
   "contract_version": 1,
-  "openapi_sha": "55c7304ea908a70e5b07be9edf156310a51fe43b6072ef49bb21b3607010e09c",
-  "zod_runtime_sha256": "54dba6381b6ebb3eedf7ce35d1da2d57957d0f64b80adb5b55d83d98c4c49968",
+  "openapi_sha": "c9727204dca47b19d2a17f122cde1b52ae2b9d801637773fc8bdb6995b477f3a",
+  "zod_runtime_sha256": "338ce5a1e6fcdc381858c0fb772a943eab2cc7c6a1a9bf4757640180b8492a36",
   "operation_id": "listReviewRunFindings",
   "case_id": "f12 withdraw order",
   "http_status": 200,
@@ -10,43 +10,46 @@
     "data": {
       "items": [
         {
-          "id": "00000000-0000-4000-8000-000000000025",
+          "id": "00000000-0000-4000-8000-000000000026",
           "stage_position": 1,
-          "fingerprint_group_id": "00000000-0000-4000-8000-000000000026",
-          "category": "correctness",
+          "fingerprint_group_id": "00000000-0000-4000-8000-000000000027",
+          "category": "governance",
           "severity": "low",
-          "title": "主键列未定义默认值或自增，插入必须由外部提供主键值",
-          "message": "建表定义中主键列仅有 bigint primary key，未见 identity、序列或默认值定义；若由应用生成主键，唯一性与生成顺序需自行保障。",
-          "suggestion": "如果希望由数据库生成主键，评估改为 identity 或序列默认值；若保留应用侧生成，请确认主键生成规则并纳入写入测试。",
-          "model_confidence": null,
-          "evidence_ids": []
-        },
-        {
-          "id": "00000000-0000-4000-8000-000000000027",
-          "stage_position": 1,
-          "fingerprint_group_id": "00000000-0000-4000-8000-000000000026",
-          "category": "operability",
-          "severity": "low",
-          "title": "同名表已存在时 IF NOT EXISTS 会静默跳过建表，导致结构差异不被发现",
-          "message": "目标表当前不存在，本次会正常创建；但语句带有 IF NOT EXISTS，若之后同名表已存在，执行既不报错也不校验结构是否一致。",
-          "suggestion": "确认该建表只在首次部署执行；如果要求结构强制统一，可去掉 IF NOT EXISTS 让冲突显式失败，或交由独立的迁移版本机制管理。",
+          "title": "`CREATE TABLE IF NOT EXISTS` 在表已存在时会静默跳过建表，可能掩盖同名表定义漂移",
+          "message": "该语句使用 `IF NOT EXISTS` 建表，而当前审查快照显示目标表尚未创建，因此本次执行不会跳过。一旦脚本重放时同名表已存在且列定义不同，语句仍会成功返回，实际表结构与预期定义之间的差异不会被暴露。",
+          "suggestion": "若确实需要幂等建表，请将 `IF NOT EXISTS` 与显式的表结构核对流程配合使用；若只需首次建表，则去掉 `IF NOT EXISTS`，让同名表冲突直接报错。",
           "model_confidence": null,
           "evidence_ids": [
-            "00000000-0000-4000-8000-000000000028",
-            "00000000-0000-4000-8000-000000000029"
+            "00000000-0000-4000-8000-000000000028"
+          ]
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000029",
+          "stage_position": 1,
+          "fingerprint_group_id": "00000000-0000-4000-8000-000000000027",
+          "category": "correctness",
+          "severity": "low",
+          "title": "`note` 为可空 `text` 列且无默认值，写入时可能产生缺失值",
+          "message": "该建表语句中仅主键列被隐式约束为非空，`note` 未声明 `NOT NULL` 也未设置默认值，插入时不提供该列会写入空值。下游查询与统计需要在应用层额外处理这些空值。",
+          "suggestion": "请确认 `note` 是否允许为空：若业务上必填，在建表定义中补充 `NOT NULL`（必要时给出默认值）；若允许为空，则在列注释中说明该列的空值语义。",
+          "model_confidence": null,
+          "evidence_ids": [
+            "00000000-0000-4000-8000-000000000028"
           ]
         },
         {
           "id": "00000000-0000-4000-8000-000000000030",
           "stage_position": 1,
-          "fingerprint_group_id": "00000000-0000-4000-8000-000000000026",
+          "fingerprint_group_id": "00000000-0000-4000-8000-000000000027",
           "category": "governance",
           "severity": "info",
-          "title": "建表语句未包含表与列注释，数据字典和审计缺少语义说明",
-          "message": "该建表定义看起来只包含主键列和一个文本列，未附带表或列的注释定义；后续维护需要从代码侧反查字段含义。",
-          "suggestion": "在建表语句中补充表与列的 COMMENT 定义，或紧随其后执行对应的注释语句。",
+          "title": "新建表及其列均未附带注释，后续维护缺少字段语义说明",
+          "message": "建表语句中既没有表注释也没有列注释，审查统计中的注释数量为零。后续维护只能从列名推断字段含义，增加理解成本。",
+          "suggestion": "请在建表语句之后使用 `COMMENT ON TABLE` 与 `COMMENT ON COLUMN` 补充表用途和列含义说明。",
           "model_confidence": null,
-          "evidence_ids": []
+          "evidence_ids": [
+            "00000000-0000-4000-8000-000000000028"
+          ]
         }
       ],
       "page": {

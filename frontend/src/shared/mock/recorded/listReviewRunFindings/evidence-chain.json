@@ -1,7 +1,7 @@
 {
   "contract_version": 1,
-  "openapi_sha": "55c7304ea908a70e5b07be9edf156310a51fe43b6072ef49bb21b3607010e09c",
-  "zod_runtime_sha256": "54dba6381b6ebb3eedf7ce35d1da2d57957d0f64b80adb5b55d83d98c4c49968",
+  "openapi_sha": "c9727204dca47b19d2a17f122cde1b52ae2b9d801637773fc8bdb6995b477f3a",
+  "zod_runtime_sha256": "338ce5a1e6fcdc381858c0fb772a943eab2cc7c6a1a9bf4757640180b8492a36",
   "operation_id": "listReviewRunFindings",
   "case_id": "evidence-chain",
   "http_status": 200,
@@ -10,38 +10,26 @@
     "data": {
       "items": [
         {
-          "id": "00000000-0000-4000-8000-000000000265",
+          "id": "00000000-0000-4000-8000-000000000258",
           "stage_position": 1,
-          "fingerprint_group_id": "00000000-0000-4000-8000-000000000266",
+          "fingerprint_group_id": "00000000-0000-4000-8000-000000000259",
           "category": "governance",
-          "severity": "info",
-          "title": "新表与列均无注释，字段业务含义缺少记录，后续维护与数据治理成本上升",
-          "message": "建表语句未包含任何表级或列级注释，从结构定义上无法判断该字段存放什么业务数据。随着表被其他系统引用，字段语义只能依赖口头传递，影响数据资产盘点与变更评审。",
-          "suggestion": "提交前为表和列补充 `COMMENT ON` 语句说明业务含义与取值范围；如属临时或测试表，请在评审说明中标注用途与保留期限。",
+          "severity": "low",
+          "title": "新建表缺少主键，后续可能出现重复行且难以精确更新单行数据",
+          "message": "提交的 DDL 仅定义一个 `text` 列且未声明 `PRIMARY KEY`；缺少唯一标识会使重复数据难以识别，并影响按单行更新或删除。",
+          "suggestion": "如该表需要唯一标识行，建议为 `f12_contract_b4` 增加主键（可在 `name` 或新增标识列上定义 `PRIMARY KEY`）。",
           "model_confidence": null,
           "evidence_ids": []
         },
         {
-          "id": "00000000-0000-4000-8000-000000000267",
+          "id": "00000000-0000-4000-8000-000000000260",
           "stage_position": 1,
-          "fingerprint_group_id": "00000000-0000-4000-8000-000000000266",
-          "category": "correctness",
-          "severity": "medium",
-          "title": "新建表 `f12_contract_b4` 未定义主键，导致行无法唯一标识，影响后续更新与逻辑复制",
-          "message": "该 DDL 只声明了一个 `text` 列，没有任何主键或唯一约束，无法据此定位单行记录。后续的按行更新、去重或逻辑复制可能因此产生重复或全表更新的风险。",
-          "suggestion": "若业务上存在唯一标识字段，请在本次 `CREATE TABLE` 中一并定义主键约束；确实没有候选键时，需在评审说明中写明原因，并评估后续补充主键的迁移方案。",
-          "model_confidence": null,
-          "evidence_ids": []
-        },
-        {
-          "id": "00000000-0000-4000-8000-000000000268",
-          "stage_position": 1,
-          "fingerprint_group_id": "00000000-0000-4000-8000-000000000266",
+          "fingerprint_group_id": "00000000-0000-4000-8000-000000000259",
           "category": "correctness",
           "severity": "low",
-          "title": "唯一列未声明 `NOT NULL`，空值语义不明确，查询与比较结果可能出现遗漏",
-          "message": "该 `text` 列允许写入 `NULL`，而空值在等值比较、聚合统计和索引使用中的语义与空字符串不同。若业务上该列本应总有值，缺失非空约束会让脏数据在无提示的情况下进入表中。",
-          "suggestion": "确认该列是否允许缺失：若不允许，请在建表语句中为其添加 `NOT NULL` 约束，并视需要给出默认值；若确实允许为空，请在评审说明中明确空值含义。",
+          "title": "`name` 未声明 `NOT NULL`，可能写入空值",
+          "message": "DDL 中 `name` 定义为 `text` 且允许为空；若业务要求该字段必填，空值会进入数据并增加下游处理负担。",
+          "suggestion": "若 `name` 不应为空，建议将其改为 `text NOT NULL`，并按需评估默认值。",
           "model_confidence": null,
           "evidence_ids": []
         }

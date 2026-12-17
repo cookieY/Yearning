@@ -121,6 +121,32 @@ describe("admin select-popup interactions (single isolated test)", () => {
     });
     skills.unmount();
 
+    // ---- skills: select high blocking severity on skill creation ----
+    const skillSeverityWrites: Array<Record<string, unknown>> = [];
+    server.use(
+      http.post(apiRoute("/admin/prompt-tools"), async ({ request }) => {
+        skillSeverityWrites.push((await request.json()) as Record<string, unknown>);
+      }),
+    );
+    const skillHigh = renderPage(<AdminReviewSkillsPage />);
+    await userEvent.click(await screen.findByTestId("review-input-create"));
+    await userEvent.type(screen.getByTestId("review-input-name"), "high-blocking-skill");
+    await userEvent.type(
+      screen.getByTestId("review-input-knowledge-text"),
+      "Require explicit WHERE clause on UPDATE.",
+    );
+    await userEvent.click(screen.getByTestId("review-input-max-severity"));
+    const severityOptions = (await screen.findAllByRole("option")).map((option) => option.textContent);
+    expect(severityOptions).toEqual(["\u9ad8", "\u4e25\u91cd"]);
+    await userEvent.click(await screen.findByRole("option", { name: "\u9ad8" }));
+    expect(screen.getByTestId("review-input-effective-severity")).toHaveTextContent("\u9ad8");
+    await userEvent.click(screen.getByTestId("review-input-submit"));
+    await waitFor(() => {
+      expect(skillSeverityWrites).toHaveLength(1);
+    });
+    expect(skillSeverityWrites[0]?.definition).toMatchObject({ max_severity: "high" });
+    skillHigh.unmount();
+
     // ---- skills: a failing eval gate renders inline on an enabled save ----
     const skillsEval = renderPage(<AdminReviewSkillsPage />);
     await userEvent.click(await screen.findByTestId("review-input-create"));

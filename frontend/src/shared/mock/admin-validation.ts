@@ -118,7 +118,7 @@ export function validateDatasourceWrite(
   return null;
 }
 
-export function validateReviewInputDefinition(definition: unknown): string | null {
+function validateReviewInputBase(definition: unknown): Record<string, unknown> | string {
   if (typeof definition !== "object" || definition === null || Array.isArray(definition)) {
     return "definition is required";
   }
@@ -132,20 +132,25 @@ export function validateReviewInputDefinition(definition: unknown): string | nul
   if (def.knowledge_text.length > 65536) {
     return "knowledge_text exceeds maximum length";
   }
-  if (typeof def.max_severity !== "string" || !["info", "low", "medium", "high", "critical"].includes(def.max_severity)) {
-    return "max_severity must be one of info/low/medium/high/critical";
-  }
   if (typeof def.version !== "number" || !Number.isInteger(def.version) || def.version < 1) {
     return "definition.version must be a positive integer";
+  }
+  return def;
+}
+
+export function validateReviewInputDefinition(definition: unknown): string | null {
+  const base = validateReviewInputBase(definition);
+  if (typeof base === "string") return base;
+  if (typeof base.max_severity !== "string" || !["high", "critical"].includes(base.max_severity)) {
+    return "max_severity must be high or critical";
   }
   return null;
 }
 
 export function validateKnowledgeDefinition(definition: unknown): string | null {
-  const baseErr = validateReviewInputDefinition(definition);
-  if (baseErr !== null) return baseErr;
-  const def = definition as Record<string, unknown>;
-  if (typeof def.max_severity !== "string" || !["info", "low", "medium"].includes(def.max_severity)) {
+  const base = validateReviewInputBase(definition);
+  if (typeof base === "string") return base;
+  if (typeof base.max_severity !== "string" || !["info", "low", "medium"].includes(base.max_severity)) {
     return "max_severity must be one of info/low/medium";
   }
   return null;

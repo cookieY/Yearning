@@ -370,8 +370,10 @@ func TestB7OutputLocaleRejectsWrongLanguageBeforeToolsOrPersistence(t *testing.T
 		t.Run(map[bool]string{false: "still_wrong_fails_closed", true: "corrected_retry"}[corrected], func(t *testing.T) {
 			b := newB7Fixture(t)
 			calls := 0
+			var prompts []string
 			deps := b.fakeDial(func(req provider.Request) ([]byte, int, error) {
 				calls++
+				prompts = append(prompts, req.SystemPrompt)
 				if calls == 1 || !corrected {
 					body, status, err := b.validProviderBody(req.AnonymizedStatementGroups[0].GroupID, false)(req)
 					table, tableErr := firstScopedTable(req)
@@ -394,9 +396,6 @@ func TestB7OutputLocaleRejectsWrongLanguageBeforeToolsOrPersistence(t *testing.T
 					body, _ = json.Marshal(value)
 					return body, status, err
 				}
-				if calls == 2 && !strings.Contains(req.SystemPrompt, "previous response did not meet") {
-					t.Fatal("corrective turn lacks fixed language instruction")
-				}
 				withTool := len(req.NormalizedEvidence) == 0
 				return b.validProviderBody(req.AnonymizedStatementGroups[0].GroupID, withTool)(req)
 			})
@@ -415,14 +414,42 @@ func TestB7OutputLocaleRejectsWrongLanguageBeforeToolsOrPersistence(t *testing.T
 				t.Fatal(err)
 			}
 			// RCP-20261101 (owner ruling 3: model resilience): a wrong-locale response first gets 1 corrective
-			// repair turn, followed by up to 2 schema retries within budget if still non-compliant, before
-			// converging to 2009 — resulting in 4 total calls on the uncorrected path (compared to 2 calls under the legacy single-shot DB chain).
+			// locale repair turn, followed by up to 2 shared retry slots (all classified as locale retries
+			// when output language fails) before converging to 2009 — resulting in 4 total calls on the
+			// uncorrected path without ever injecting misleading schema-violation hints.
 			wantCalls := 4
 			if corrected {
 				wantCalls = 3
 			}
 			if calls != wantCalls {
 				t.Fatalf("calls = %d, want %d", calls, wantCalls)
+			}
+			if len(prompts) != wantCalls {
+				t.Fatalf("captured prompts = %d, want %d", len(prompts), wantCalls)
+			}
+			assertNoRetryPrompt := func(turn int, p string) {
+				if strings.Contains(p, "previous response did not meet") ||
+					strings.Contains(p, "violated the required output schema") ||
+					strings.Contains(p, "retry_schema") {
+					t.Fatalf("turn %d unexpectedly contained retry hint", turn)
+				}
+			}
+			assertLocaleOnlyRetryPrompt := func(turn int, p string) {
+				if !strings.Contains(p, "previous response did not meet") {
+					t.Fatalf("turn %d lacked locale retry hint", turn)
+				}
+				if strings.Contains(p, "violated the required output schema") || strings.Contains(p, "retry_schema") {
+					t.Fatalf("turn %d leaked schema retry hint during locale retry", turn)
+				}
+			}
+			assertNoRetryPrompt(1, prompts[0])
+			if corrected {
+				assertLocaleOnlyRetryPrompt(2, prompts[1])
+				assertNoRetryPrompt(3, prompts[2])
+			} else {
+				for idx := 1; idx < len(prompts); idx++ {
+					assertLocaleOnlyRetryPrompt(idx+1, prompts[idx])
+				}
 			}
 			var findings, failedLedger, succeededLedger int64
 			if err := b.db.Raw(`select count(*) from review_findings f join stage_review_snapshots s on s.id = f.stage_review_id where s.review_run_id = ?`, started).Scan(&findings).Error; err != nil {

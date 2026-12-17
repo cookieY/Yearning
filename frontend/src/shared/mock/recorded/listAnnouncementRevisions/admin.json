@@ -1,7 +1,7 @@
 {
   "contract_version": 1,
-  "openapi_sha": "55c7304ea908a70e5b07be9edf156310a51fe43b6072ef49bb21b3607010e09c",
-  "zod_runtime_sha256": "54dba6381b6ebb3eedf7ce35d1da2d57957d0f64b80adb5b55d83d98c4c49968",
+  "openapi_sha": "c9727204dca47b19d2a17f122cde1b52ae2b9d801637773fc8bdb6995b477f3a",
+  "zod_runtime_sha256": "338ce5a1e6fcdc381858c0fb772a943eab2cc7c6a1a9bf4757640180b8492a36",
   "operation_id": "listAnnouncementRevisions",
   "case_id": "admin",
   "http_status": 200,
@@ -10,14 +10,14 @@
     "data": {
       "items": [
         {
-          "id": "00000000-0000-4000-8000-000000000211",
+          "id": "00000000-0000-4000-8000-000000000205",
           "revision_number": 1,
-          "title": "F12 contract cc821213",
+          "title": "F12 contract ad7d3779",
           "sanitized_html": "<h1>F12 contract announcement</h1>\n<p>Scratch revision from the contract suite.</p>\n<p></p>\n",
           "content_sha256": "e863bce36359ca5be020bfd8db20765cfec1daa93efa2607eda2bb4fbc532383",
           "sanitizer_policy_version": "allowlist-1",
           "created_by_username": "admin",
-          "created_at": "2026-11-25T02:05:00.000Z"
+          "created_at": "2026-11-25T02:00:00.000Z"
         }
       ],
       "page": {

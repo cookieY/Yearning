@@ -3,7 +3,7 @@
 //
 // Operable only by builtin_admin (guarded at the HTTP layer); regular users only see
 // name/purpose/Hash in Snapshots. Three definition fields: knowledge_text, max_severity,
-// and version; max_severity is retained solely for v1 compatibility and never lowers effective Critical on mandatory rules.
+// and version; Prompt Tool writes restrict max_severity to blocking high or critical.
 package application
 
 import (
@@ -37,8 +37,13 @@ type PromptToolDefinition struct {
 	Version       int    `json:"version"`
 }
 
-// ValidMaxSeverity checks the severity level enum.
+// ValidMaxSeverity checks the writable blocking severity enum for Prompt Tools (high | critical).
 func ValidMaxSeverity(v string) bool {
+	return v == "high" || v == "critical"
+}
+
+// ValidPersistedMaxSeverity checks all historically stored max_severity values for read/snapshot compatibility.
+func ValidPersistedMaxSeverity(v string) bool {
 	switch v {
 	case "info", "low", "medium", "high", "critical":
 		return true
@@ -80,12 +85,22 @@ func ValidPromptToolEngine(e string) bool {
 // ErrReferencedTool 1006: referenced by a rule set or Review; physical deletion is forbidden.
 var ErrReferencedTool = errors.New("review: prompt tool referenced")
 
-// ValidatePromptToolDefinition validates constraints on the three definition fields (isomorphic to knowledge.Definition).
+// ValidatePromptToolDefinition validates constraints on the three writable definition fields.
 func ValidatePromptToolDefinition(d PromptToolDefinition) error {
+	return validatePromptToolDefinitionWithSeverities(d, ValidMaxSeverity)
+}
+
+// ValidatePersistedPromptToolDefinition validates a stored definition including legacy info/low/medium
+// severities for historical snapshot and read compatibility.
+func ValidatePersistedPromptToolDefinition(d PromptToolDefinition) error {
+	return validatePromptToolDefinitionWithSeverities(d, ValidPersistedMaxSeverity)
+}
+
+func validatePromptToolDefinitionWithSeverities(d PromptToolDefinition, validSeverity func(string) bool) error {
 	if strings.TrimSpace(d.KnowledgeText) == "" || len(d.KnowledgeText) > 64*1024 {
 		return &domain.Error{Code: 1001, Name: "VALIDATION_FAILED"}
 	}
-	if !ValidMaxSeverity(d.MaxSeverity) {
+	if !validSeverity(d.MaxSeverity) {
 		return &domain.Error{Code: 1001, Name: "VALIDATION_FAILED"}
 	}
 	if d.Version < 1 {
@@ -244,15 +259,21 @@ var (
 
 // renderPromptToolInjection renders the injection text (delimited consistently with package agent).
 func renderPromptToolInjection(name string, params map[string]any, d PromptToolDefinition) string {
+	eff := agent.EffectiveSkillSeverity(d.MaxSeverity)
+	label := "Critical"
+	if eff == "high" {
+		label = "High"
+	}
 	var b strings.Builder
 	b.WriteString("<audit-skill name=\"")
 	b.WriteString(strings.ReplaceAll(name, "\"", "&quot;"))
 	b.WriteString("\">\nrule: ")
 	b.WriteString(agent.RenderParameters(strings.TrimSpace(d.KnowledgeText), params))
-	b.WriteString("\neffective_severity: critical (every actual violation of this mandatory rule is Critical)")
-	b.WriteString("\nlegacy_max_severity_compatibility: info..")
-	b.WriteString(d.MaxSeverity)
-	b.WriteString(" (compatibility metadata only; it does not lower or authorize a mandatory rule violation)")
+	b.WriteString("\neffective_severity: ")
+	b.WriteString(eff)
+	b.WriteString(" (every actual violation of this mandatory rule is ")
+	b.WriteString(label)
+	b.WriteString(" and blocks submission)")
 	b.WriteString("\n</audit-skill>")
 	return b.String()
 }

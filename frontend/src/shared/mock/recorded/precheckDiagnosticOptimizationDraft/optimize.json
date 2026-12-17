@@ -1,7 +1,7 @@
 {
   "contract_version": 1,
-  "openapi_sha": "55c7304ea908a70e5b07be9edf156310a51fe43b6072ef49bb21b3607010e09c",
-  "zod_runtime_sha256": "54dba6381b6ebb3eedf7ce35d1da2d57957d0f64b80adb5b55d83d98c4c49968",
+  "openapi_sha": "c9727204dca47b19d2a17f122cde1b52ae2b9d801637773fc8bdb6995b477f3a",
+  "zod_runtime_sha256": "338ce5a1e6fcdc381858c0fb772a943eab2cc7c6a1a9bf4757640180b8492a36",
   "operation_id": "precheckDiagnosticOptimizationDraft",
   "case_id": "optimize",
   "http_status": 200,
@@ -9,153 +9,165 @@
   "response": {
     "data": {
       "report": {
-        "report_id": "00000000-0000-4000-8000-000000000175",
+        "report_id": "00000000-0000-4000-8000-000000000169",
         "datasource_id": "00000000-0000-4000-8000-000000000009",
-        "statement_id": "00000000-0000-4000-8000-000000000130",
-        "window_start": "2026-11-25T01:28:00.000Z",
-        "window_end": "2026-11-25T01:29:00.000Z",
+        "statement_id": "00000000-0000-4000-8000-000000000125",
+        "window_start": "2026-11-25T01:23:00.000Z",
+        "window_end": "2026-11-25T01:24:00.000Z",
         "coverage_mode": "cumulative_only",
         "desensitized_context_summary": "dialect=postgresql template=\"SELECT column_3 . column_1 , column_3 . column_2 FROM schema_2 . table_1 column_3 JOIN schema_2 . table_1 column_4 ON column_3 . column_1 <= column_4 . column_1 WHERE column_3 . column_2 >= $1 ORDER BY column_3 . column_2 DESC LIMIT $2\" metadata=[schema_1.table_1(column_1:bigint, column_2:text)]",
         "observed_facts": [
           {
-            "metric": "平均单次执行时间 avg_exec_time_ms",
-            "value": "10.265 ms",
-            "window": "2026-11-28T02:49:18Z ~ 2026-11-28T03:49:18Z (cumulative_only)"
-          },
-          {
-            "metric": "窗口内累计执行时间 total_exec_time_ms",
-            "value": "821.228 ms",
-            "window": "2026-11-28T02:49:18Z ~ 2026-11-28T03:49:18Z (cumulative_only)"
-          },
-          {
-            "metric": "调用次数 calls",
+            "metric": "calls",
             "value": "80",
-            "window": "2026-11-28T02:49:18Z ~ 2026-11-28T03:49:18Z (cumulative_only)"
+            "window": "2026-12-16T08:01:06Z ~ 2026-12-16T09:01:06Z (cumulative_only)"
           },
           {
-            "metric": "窗口内返回行数 rows_returned",
-            "value": "800（按调用次数折算，平均每次约 10 行属于推算值，非直接采集项）",
-            "window": "2026-11-28T02:49:18Z ~ 2026-11-28T03:49:18Z (cumulative_only)"
+            "metric": "avg_exec_time_ms",
+            "value": "10.648",
+            "window": "2026-12-16T08:01:06Z ~ 2026-12-16T09:01:06Z (cumulative_only)"
           },
           {
-            "metric": "扫描行数/块数 rows_or_blocks_scanned",
-            "value": "0（该口径下不可用或未被采集，不能据此推断实际扫描量接近 0）",
-            "window": "2026-11-28T02:49:18Z ~ 2026-11-28T03:49:18Z (cumulative_only)"
+            "metric": "total_exec_time_ms",
+            "value": "851.812",
+            "window": "2026-12-16T08:01:06Z ~ 2026-12-16T09:01:06Z (cumulative_only)"
           },
           {
-            "metric": "锁等待或临时块 lock_ms_or_temp_blocks",
-            "value": "0（同为累计口径，存在未采集或未落盘临时块的可能，不能排除内存中大数据量排序）",
-            "window": "2026-11-28T02:49:18Z ~ 2026-11-28T03:49:18Z (cumulative_only)"
+            "metric": "rows_returned",
+            "value": "800（合计；按 calls=80 折算平均每次调用约返回 10 行）",
+            "window": "2026-12-16T08:01:06Z ~ 2026-12-16T09:01:06Z (cumulative_only)"
           },
           {
-            "metric": "SQL 模板结构特征",
-            "value": "public.f12_demo 自连接（d1 与 d2 为同一表的两个别名），连接条件为唯一谓词 d1.id <= d2.id 的非等值比较；过滤谓词 d1.note >= $1；排序 ORDER BY d1.note DESC；LIMIT $2",
-            "window": "2026-11-28T02:49:18Z ~ 2026-11-28T03:49:18Z (cumulative_only)"
+            "metric": "lock_ms_or_temp_blocks",
+            "value": "0（未观测到锁等待或临时块溢出）",
+            "window": "2026-12-16T08:01:06Z ~ 2026-12-16T09:01:06Z (cumulative_only)"
           },
           {
-            "metric": "投影列分布",
-            "value": "输出仅包含 d1 别名的 id 与 note，d2 别名不贡献任何输出列，仅参与连接谓词",
-            "window": "2026-11-28T02:49:18Z ~ 2026-11-28T03:49:18Z (cumulative_only)"
+            "metric": "rows_or_blocks_scanned",
+            "value": "0（未采集到有效值，不能据此判断实际扫描量）",
+            "window": "2026-12-16T08:01:06Z ~ 2026-12-16T09:01:06Z (cumulative_only)"
           },
           {
-            "metric": "表元数据（脱敏）",
-            "value": "target.f12_demo(id:bigint, note:text)；未提供任何索引定义信息（无 index_* 条目）",
-            "window": "窗口开始前采集的静态元数据"
+            "metric": "template_shape",
+            "value": "同一张表 public.f12_demo 的自连接，连接条件为非等值比较 d1.id <= d2.id；过滤条件 d1.note >= $1；排序列 d1.note DESC；限制 LIMIT $2",
+            "window": "desensitized_template"
+          },
+          {
+            "metric": "table_metadata",
+            "value": "元数据中 target.f12_demo 的列定义：id 为 bigint，note 为 text；元数据未列出任何索引（查询文本引用的是 public.f12_demo，可能是匿名化差异）",
+            "window": "desensitized_metadata"
+          },
+          {
+            "metric": "engine_and_mode",
+            "value": "engine=postgresql, compatibility_mode=postgresql, coverage_mode=cumulative_only（累计统计，缺少分时增量）",
+            "window": "request_context"
           }
         ],
         "root_cause_hypotheses": [
           {
-            "hypothesis": "自连接使用非等值谓词 d1.id <= d2.id，等价于在 f12_demo 内部做近似笛卡尔式的区间配凑：每一条外层行都会与大量内层行配对，中间结果的行数量级可能远超最终 LIMIT 返回量，是当前耗时的主要来源。",
+            "hypothesis": "自连接条件 d1.id <= d2.id 是非等值连接，PostgreSQL 难以使用哈希连接，也难以按等值键进行合并连接；优化器可能退化为嵌套循环加 join filter，导致内表被反复扫描，或在每一行外层记录上执行范围匹配。",
+            "confidence": "medium",
+            "evidence_basis": "模板中唯一的连接谓词是不等式（<=），且两张逻辑表为同一对象 public.f12_demo；同时列元数据没有提供可用于等值连接的其他列。缺少执行计划，故为统计和语义推断。"
+          },
+          {
+            "hypothesis": "缺少以 note 为前导列的索引，使 WHERE d1.note >= $1 只能通过顺序扫描过滤；同时 ORDER BY d1.note DESC LIMIT $2 无法借助索引有序扫描提前终止，只能先物化大量候选行，再排序取前 N 行。",
+            "confidence": "medium",
+            "evidence_basis": "元数据仅给出列类型、未列出任何索引；模板同时存在范围过滤（note >= $1）和同列倒序排序加 LIMIT，属于典型的索引可覆盖有序扫描模式。无 EXPLAIN 证据，故不排除已有未登记索引。"
+          },
+          {
+            "hypothesis": "内表一侧的范围条件 d2.id >= 常量（由外层 d1.id 提供）缺少 id 上的索引，导致每轮外层循环都要对 public.f12_demo 做一次扫描或过滤。",
+            "confidence": "medium",
+            "evidence_basis": "连接谓词对 d2.id 形成“大于等于某个外层值”的范围条件，且元数据中未见 id 的索引信息。"
+          },
+          {
+            "hypothesis": "该自连接在语义上会产生行放大：因为 d2 可以是 d1 自身所在行，所以 d1.id <= d2.id 恒可满足；每一条满足 note >= $1 的记录至少输出一次，并且按 d2 中 id 不小于它的行数重复输出。LIMIT $2 作用于放大后的结果集，因此排序和去重压力会被放大，且返回结果可能包含重复行。",
             "confidence": "high",
-            "evidence_basis": "模板中唯一的连接谓词是同一张表的列之间的 <= 比较，不存在等值连接键；投影列全部来自 d1，说明配对的 multiplicity 由内层匹配数量决定。行数量放大在关系代数上可由该谓词结构直接推导，无需执行计划即可判断（未获取 EXPLAIN，因此不宣称实际算子形态）。"
+            "evidence_basis": "基于连接谓词与自连接结构的纯语义推理（恒等匹配必然成立），不依赖执行计划；平均每次调用仅返回约 10 行，却耗时约 10.6ms，与“先放大再排序取前 N 行”的模式相符。"
           },
           {
-            "hypothesis": "该自连接在语义上可能只是“存在性”过滤（semi-join），即只判断是否存在满足条件的 d2 行；若业务不需要重复行，则当前写法在语义层面产生冗余重复行，并迫使数据库先完成连接再排序截断，LIMIT 无法提前削减连接与排序的开销。",
-            "confidence": "medium",
-            "evidence_basis": "输出列仅包含 d1 的两个列，d2 无任何投影或聚合；ORDER BY 与 LIMIT 均作用于 d1，说明 LIMIT 只能在外层连接与排序完成后生效。实际是否允许重复行取决于应用语义，因此置信度定为 medium。"
-          },
-          {
-            "hypothesis": "ORDER BY d1.note DESC 作用在 text 类型列上，若缺少 (note, ...) 形式的可用索引，排序需在连接结果集上完成，text 比较与排序成本较高，且会放大前述行数膨胀带来的开销。",
-            "confidence": "medium",
-            "evidence_basis": "模板存在 ORDER BY note DESC + LIMIT，且元数据中 note 为 text 类型；同时提供的表元数据未包含任何索引定义，无法确认是否存在可反向扫描的排序索引。由于 rows_or_blocks_scanned 与 lock_ms_or_temp_blocks 在本口径下均为 0/不可用，不能据此判断排序是否落盘，故仅列为假设。"
-          },
-          {
-            "hypothesis": "过滤条件 d1.note >= $1 可能缺少可用的前导索引列支持，导致对 f12_demo 的访问可能回退为较宽的扫描；这会让外层行数偏大，并在非等值自连接下被进一步放大。",
+            "hypothesis": "note 为 text 类型，其排序和比较依赖数据库的 collation；如果排序规则与可用的文本索引不一致，即使建立普通 btree 索引，也可能无法直接支持 ORDER BY note DESC，并且文本比较的 CPU 开销会叠加到排序阶段。",
             "confidence": "low",
-            "evidence_basis": "唯一可见的过滤谓词落在 note 上，而元数据未给出任何索引信息；扫描行数指标在本窗口不可用，无法量化实际访问行数。因此只能作为低置信度假设，需以索引清单与 EXPLAIN 输出进一步确认。"
+            "evidence_basis": "元数据显示 note 为 text；未提供数据库 collation 信息与现有索引定义，因此只能作为待验证的次要因素。"
+          },
+          {
+            "hypothesis": "当前 10.65ms 的平均耗时可能仍处于可接受范围；累计统计（cumulative_only）中 rows_or_blocks_scanned=0、lock/temp blocks=0，说明问题更可能是“每次调用固定开销偏高”，而不是阻塞或溢出类故障。",
+            "confidence": "medium",
+            "evidence_basis": "窗口指标中 lock_ms_or_temp_blocks 为 0，且没有扫描量数据；total_exec_time 与 calls 的比值稳定在约 10ms 量级。"
           }
         ],
         "optimization_recommendations": [
           {
+            "kind": "index_ddl",
+            "title": "为过滤和排序列建立复合索引 (note DESC, id)，支持有序扫描与 LIMIT 提前终止",
+            "rationale": "该索引的前导列对应 WHERE d1.note >= $1 与 ORDER BY d1.note DESC，可让优化器通过一次有序索引扫描，同时完成过滤和排序，并在满足 LIMIT $2 后尽早停止；把 id 作为第二列，可让外层行在索引内直接取到连接所需的值，减少回表。",
+            "applicable_conditions": [
+              "note >= $1 的过滤具有足够选择性，或 LIMIT $2 相对结果集较小（当前平均每次调用仅返回约 10 行，符合该特征）",
+              "查询的 ORDER BY 与索引的排序规则（collation）和排序方向（DESC）一致",
+              "表 public.f12_demo 的写入频率可接受额外索引维护成本"
+            ],
+            "candidate_sql": "CREATE INDEX idx_table_1_column_2_desc_column_1 ON public.f12_demo (note DESC, id);",
+            "risk_notes": [
+              "建议使用 CREATE INDEX CONCURRENTLY 以避免建索引期间阻塞写入；若在事务块中执行，会失败",
+              "text 类型列的索引体积可能较大；如果 note 很长，可评估只对前缀建索引，或评估哈希、表达式索引方案",
+              "如果数据库中已存在等价的索引或部分索引（部分索引条件为 note IS NOT NULL 等），应先确认是否重复建设",
+              "元数据中的 target.f12_demo 与模板中的 public.f12_demo 名称不一致；建索引前需确认实际目标表名，本 DDL 按查询文本使用 public.f12_demo"
+            ]
+          },
+          {
+            "kind": "index_ddl",
+            "title": "为自连接内表的连接列建立单列索引 (id)",
+            "rationale": "连接条件对外层行形成 d2.id >= 外层常量 的范围查找。id 上的 btree 索引可支持该范围匹配，避免内表被逐行循环时反复做全表扫描；同时也有利于其他按 id 过滤或排序的语句。",
+            "applicable_conditions": [
+              "自连接结构保留，且连接语义确实需要按 id 做范围匹配",
+              "id（bigint）在表中有足够基数，索引选择性良好",
+              "如果查询被改写为不再需要自连接，则本索引不再是必需的"
+            ],
+            "candidate_sql": "CREATE INDEX idx_table_1_column_1 ON public.f12_demo (id);",
+            "risk_notes": [
+              "索引可能不覆盖 SELECT 中的 note；如果需要避免回表，可考虑把索引扩展为 (id, note)",
+              "如果该列已有主键或唯一索引，或已有以 id 为前导列的索引，则无需重复创建",
+              "在大表上建索引应使用 CONCURRENTLY，并评估磁盘空间与索引膨胀"
+            ]
+          },
+          {
             "kind": "sql_rewrite",
-            "title": "将非等值自连接改写为 EXISTS 半连接（在不需要重复行的前提下）",
-            "rationale": "既然 d2 别名不贡献任何输出列，连接只承担“是否存在满足 d1.id <= d2.id 的行”这一过滤职责，可改写为 EXISTS 半连接。半连接在找到第一条匹配后即可短路，从而避免同一外层行被内层多次配对造成的行数膨胀，同时消除因此产生的重复行，使 LIMIT 更有机会提前收敛。",
+            "title": "消除非等值自连接造成的行放大：改为 EXISTS 或直接去掉无效自连接，并补充确定性排序键",
+            "rationale": "由于 d2 可与 d1 指向同一行，连接条件 d1.id <= d2.id 恒可满足，因此该自连接不承担过滤作用，只会按 d2 中 id 不小于它的行数重复输出 d1 的行。这既放大了排序阶段的输入行数，也可能让 LIMIT $2 返回的行与预期不同，例如返回不足 N 个不同的 d1 行。若业务目标是“取得满足 note >= $1 的前 N 条记录”，应去掉该自连接，或改为带 EXISTS 的半连接语义；同时给 ORDER BY 增加 id 作为次级排序键，以消除 text 排序中并列值造成的 LIMIT 结果不确定性。",
             "applicable_conditions": [
-              "业务语义不依赖重复行（即调用方不需要按 d2 的匹配条数返回多份相同 d1 行）；若确实需要重复行，请勿使用该改写",
-              "若业务需要去重但不排斥半连接语义，可改用 SELECT DISTINCT d1.id, d1.note 加原连接，语义等于半连接但可能仍需完整去重代价",
-              "需先确认 f12_demo 上存在能支撑 c4.id 范围探测的索引，才能获得短路收益"
+              "业务确认不需要自连接带来的行重复；例如不需要按 d2 的匹配数量进行输出计数",
+              "业务只需对每个满足过滤条件的 d1 行输出一次，或只需要判断是否存在匹配行",
+              "下游逻辑对 LIMIT $2 返回的行数以及去重后的语义有明确预期"
             ],
-            "candidate_sql": "SELECT d1.id, d1.note FROM public.f12_demo d1 WHERE d1.note >= $1 AND EXISTS (SELECT 1 FROM public.f12_demo d2 WHERE d1.id <= d2.id) ORDER BY d1.note DESC LIMIT $2",
+            "candidate_sql": "SELECT d1.id, d1.note\nFROM public.f12_demo d1\nWHERE d1.note >= $1\n  AND EXISTS (\n    SELECT 1\n    FROM public.f12_demo d2\n    WHERE d2.id >= d1.id\n  )\nORDER BY d1.note DESC, d1.id DESC\nLIMIT $2;",
             "risk_notes": [
-              "改写会改变结果集的重复行数量，属于语义变更：必须与应用侧确认是否依赖重复行或多重计数",
-              "若期望保留重复行，可退回为 SELECT DISTINCT 或保留原连接并仅在索引层面优化",
-              "上线前建议对比改写前后的结果集行数与摘要，避免静默的语义偏差"
-            ]
-          },
-          {
-            "kind": "index_ddl",
-            "title": "为 f12_demo 建立 (note, id) 复合索引，覆盖过滤、排序与投影",
-            "rationale": "该索引以过滤列 note 作为前导列，可支撑 d1.note >= $1 的范围过滤；在 PostgreSQL 下 btree 索引可反向扫描，从而为 ORDER BY d1.note DESC 提供有序输出路径，减少显式排序；第二个列 id 使该索引同时可用于投影，具备 index-only 访问的潜力，并可作为自连接中 d1 侧的取值来源，降低堆表访问次数。",
-            "applicable_conditions": [
-              "确认 f12_demo 现有索引中尚无 (note) 前导或 (note, id) 相同的索引（当前脱敏元数据未提供索引清单，必须先核对 pg_indexes）",
-              "note 选择率足够（过滤后行数明显小于表基数），否则优化器可能仍选择其他访问路径",
-              "表写入频率可接受新增索引带来的写放大与 WAL 开销"
-            ],
-            "candidate_sql": "CREATE INDEX idx_table_1_rr6uqyrn_4pjj45p3 ON public.f12_demo (note, id)",
-            "risk_notes": [
-              "在线业务表建议使用 CREATE INDEX CONCURRENTLY 以降低阻塞风险，但该语句不能在事务块内执行，且失败会留下 INVALID 索引需手工清理",
-              "新增索引会增加 INSERT/UPDATE 的写放大与存储占用，需评估写入比例后在业务低峰执行",
-              "text 类型的索引键若较长，需关注索引体积与页分裂"
-            ]
-          },
-          {
-            "kind": "index_ddl",
-            "title": "为 f12_demo 的 id 建立单列索引，加速自连接的区间探测",
-            "rationale": "自连接谓词 d1.id <= d2.id 在按外层行逐个探测内层时，本质上是对内层表按 id 的范围查找；在存在该列索引的情况下，尤其在改写为 EXISTS 后只需找到第一条满足条件的行即可返回，探测成本可能显著下降。",
-            "applicable_conditions": [
-              "确认 f12_demo 上 id 已存在主键或唯一/普通索引，避免重复创建（当前元数据未提供索引信息）",
-              "配合 EXISTS 改写或半连接执行方式使用，单列索引的短路收益才更明显；纯配凑式连接仍会返回大量匹配行",
-              "适用于 id 上数据分布较分散的场景"
-            ],
-            "candidate_sql": "CREATE INDEX idx_table_1_4pjj45p3 ON public.f12_demo (id)",
-            "risk_notes": [
-              "若 id 已被主键或唯一索引覆盖，则该索引冗余，不应创建",
-              "该索引对“几乎所有内层行都满足条件”的情形收益有限，仍需结合数据分布验证",
-              "与上一条复合索引存在部分列重叠，建议按实际核对结果只保留必要索引，避免索引膨胀"
+              "该改写会改变输出基数：原查询按匹配行数重复输出，改写后每个 d1 行最多输出一次；上线前必须与业务确认语义",
+              "EXISTS 中的条件因“可与自身匹配”而几乎恒为真；如果本意是做某种排名或计数，需要重新明确需求，而不是简单去掉连接",
+              "新增次级排序键 id 会让 ORDER BY 与现有索引的排序顺序不一致，可能影响索引有序扫描的收益；可在确认后同步调整索引列顺序",
+              "如果原查询确实需要重复行，可保留自连接，但应先评估能否用生成序列等方式替代 O(N) 级匹配"
             ]
           }
         ],
         "verification_steps": [
-          "先在目标库查询 pg_indexes / pg_class 与 pg_attribute，核对 public.f12_demo 现有索引定义（当前脱敏元数据未包含任何 index_* 信息），确认两个候选 DDL 是否冗余。",
-          "对原始模板执行 EXPLAIN (ANALYZE, BUFFERS, VERBOSE)（$1、$2 用真实绑定值替换），记录连接节点与排序节点的 actual rows、loops 以及 Buffers，用于验证“非等值自连接导致行数膨胀”与“排序为额外成本”两项假设；不得以推测结果替代实际输出。",
-          "单独执行 SELECT count(*) FROM public.f12_demo d1 WHERE d1.note >= $1，并与原模板在去掉 LIMIT 后的结果行数对比，量化连接带来的行放大倍率。",
-          "对比 SELECT count(*) 与 SELECT count(DISTINCT (id, note)) 在新旧写法下的差异，确认结果集中重复行规模，从而判定 EXISTS / DISTINCT 改写是否符合业务语义。",
-          "在灰度环境应用索引后重跑同一 EXPLAIN (ANALYZE, BUFFERS)，对比排序方式是否由显式 Sort 转为索引有序扫描、Buffers 读取量是否下降，以及是否出现 index-only scan。",
-          "索引创建后持续观察 pg_stat_user_indexes 中 idx_scan 的增长与 pg_stat_all_tables 的写入延迟，确认新索引被实际使用且未造成明显写放大。",
-          "在相同的 cumulative_only 统计窗口口径下，对比 avg_exec_time_ms（当前 10.265 ms）、calls（当前 80）与 total_exec_time_ms（当前 821.228 ms）的变化；注意该窗口口径下 rows_or_blocks_scanned 与 lock_ms_or_temp_blocks 为 0 或未采集，不能作为绝对基线，建议同时采集 EXPLAIN 的实测指标。",
-          "改写上线前进行结果集比对（行数、校验和、抽样明细），确认语义变更被应用侧接受后再全量切换。"
+          "在测试或预发环境使用真实业务参数值代入 $1、$2，对原 SQL 执行 EXPLAIN (ANALYZE, BUFFERS)，记录实际执行计划中的连接方式、扫描方式、Sort 节点、循环次数与实际返回行数（注意：当前输入不含执行计划，任何计划判断都必须以此验证结果为准）。",
+          "在建立索引后，使用相同参数再次执行 EXPLAIN (ANALYZE, BUFFERS)，对比执行耗时、Buffers shared hit/read、是否消除显式 Sort，以及是否出现 Index Scan 或 Index Only Scan；同时确认索引是否真的被该模板使用，而不是被其他条件排除。",
+          "对优化前后结果集做一致性校验：比较总行数、前 $2 行的内容，以及 SELECT DISTINCT 后的行数差异，确认 LIMIT 语义与重复行行为未发生非预期变化。",
+          "在 pg_stat_statements 中对同一模板进行前后对比；由于当前窗口为 cumulative_only（累计值），建议先记录快照或执行 pg_stat_statements_reset()（仅在测试环境），再比较 mean_exec_time、total_exec_time、calls 与 rows。",
+          "检查 pg_stat_user_indexes 或 pg_stat_user_tables 中 idx_scan 与 seq_scan 的变化，确认 public.f12_demo 上顺序扫描次数下降、新索引命中次数上升。",
+          "验证 text 排序规则（collation）与索引排序是否匹配：可用 ORDER BY note DESC 的查询观察是否仍出现 Sort 节点；如果不匹配，考虑显式 COLLATE 或调整索引定义。",
+          "观察建索引后的写入影响与空间占用：检查 pg_relation_size 与业务写入延迟，确认额外的索引维护成本可接受；生产环境使用 CONCURRENTLY 建索引，并在完成后确认索引有效（pg_index.indisvalid）。",
+          "在多个参数组合下重复测试（例如 $1 选择性很高和很低，以及 $2 很大和很小），确认优化效果不是只在单一参数下成立。"
         ],
-        "candidate_sql": "CREATE TABLE IF NOT EXISTS f12_diag_opt_58f96bcf (id bigint primary key, note text);",
+        "candidate_sql": "CREATE TABLE IF NOT EXISTS f12_diag_opt_a61bb695 (id bigint primary key, note text);",
         "candidate_statement_kind": "ddl",
         "submission_state": "prechecked",
         "flow_id": "00000000-0000-4000-8000-000000000003",
-        "ephemeral_run_id": "00000000-0000-4000-8000-000000000176",
+        "ephemeral_run_id": "00000000-0000-4000-8000-000000000170",
         "submitted_order_id": null,
         "submitted_order_display_no": null,
-        "created_at": "2026-11-25T01:29:00.000Z"
+        "created_at": "2026-11-25T01:24:00.000Z"
       },
-      "result_ref": "/review-runs/00000000-0000-4000-8000-000000000176",
-      "run_id": "00000000-0000-4000-8000-000000000176"
+      "result_ref": "/review-runs/00000000-0000-4000-8000-000000000170",
+      "run_id": "00000000-0000-4000-8000-000000000170"
     },
     "err_code": 0,
     "message": "ok",

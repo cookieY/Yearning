@@ -352,14 +352,26 @@ func TestBuiltinRuleGuard_ImplicitTypeConversionDirectionA(t *testing.T) {
 	}
 
 	t.Run("mysql blocks integer vs string literal and string vs numeric literal", func(t *testing.T) {
-		for _, sql := range []string{
-			"UPDATE accounts SET balance = 10 WHERE id = '1';",
-			"UPDATE accounts SET balance = 10 WHERE name = 123;",
-		} {
-			out := &stageOutcome{}
-			added := appendDeterministicBuiltinFindingsWithExplain(out, mySkills, []provider.AnonymizedGroup{sanGroup(sql)}, sanEvidence, "mysql", "zh-CN", nil)
-			if added != 1 || out.findings[0].sourceKey != "builtin.ddl-implicit-type-conversion" || out.findings[0].severity != domain.SeverityCritical {
-				t.Fatalf("MySQL %q got added=%d findings=%+v", sql, added, out.findings)
+		for _, maxSev := range []string{"high", "critical", ""} {
+			wantSev := domain.SeverityCritical
+			if maxSev == "high" {
+				wantSev = domain.SeverityHigh
+			}
+			for _, sql := range []string{
+				"UPDATE accounts SET balance = 10 WHERE id = '1';",
+				"UPDATE accounts SET balance = 10 WHERE name = 123;",
+			} {
+				skillsForSev := append([]agent.SkillInjection(nil), mySkills...)
+				for idx := range skillsForSev {
+					if skillsForSev[idx].FindingKey == "builtin.ddl-implicit-type-conversion" {
+						skillsForSev[idx].MaxSeverity = maxSev
+					}
+				}
+				out := &stageOutcome{}
+				added := appendDeterministicBuiltinFindingsWithExplain(out, skillsForSev, []provider.AnonymizedGroup{sanGroup(sql)}, sanEvidence, "mysql", "zh-CN", nil)
+				if added != 1 || out.findings[0].sourceKey != "builtin.ddl-implicit-type-conversion" || out.findings[0].severity != wantSev {
+					t.Fatalf("MySQL (maxSev=%q) %q got added=%d findings=%+v, want %s", maxSev, sql, added, out.findings, wantSev)
+				}
 			}
 		}
 	})
@@ -991,14 +1003,14 @@ func TestPreAIDeterministicFailFast(t *testing.T) {
 		}
 		snap := newTestFrozenStageSnapshot(t, crypter, runID)
 		run := &persistence.ReviewRunModel{ID: runID}
-		mandatory := make(map[string]bool, len(skills))
+		mandatory := make(map[string]string, len(skills))
 		for _, sk := range skills {
-			mandatory[sk.FindingKey] = true
+			mandatory[sk.FindingKey] = agent.EffectiveSkillSeverity(sk.MaxSeverity)
 		}
 		inj := &injections{
-			Skills:                 skills,
-			mandatoryKeysByStage:   map[string]map[string]bool{snap.ID: mandatory},
-			knowledgeScopeComplete: map[string]bool{snap.ID: true},
+			Skills:                     skills,
+			mandatorySeveritiesByStage: map[string]map[string]string{snap.ID: mandatory},
+			knowledgeScopeComplete:     map[string]bool{snap.ID: true},
 		}
 		ctx := withRepresentativeSQLResolver(context.Background(), func(_, gid string) (string, bool, error) {
 			return sqlText, true, nil

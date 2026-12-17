@@ -8631,47 +8631,82 @@ components:
                 type: string
                 maxLength: 64
         definition:
-          $ref: '#/components/schemas/ReviewInputDefinition'
+          $ref: '#/components/schemas/ReviewInputDefinitionWrite'
     PromptTool:
-      allOf:
-      - $ref: '#/components/schemas/PromptToolWrite'
-      - type: object
-        required:
-        - id
-        - description
-        - engine
-        - config_hash
-        - version
-        - is_builtin
-        - created_at
-        - updated_at
-        properties:
-          id:
-            $ref: '#/components/schemas/Uuid'
-          description:
-            type: string
-            description: System-seeded for built-in rows; empty string when the
-              skill carries no description.
-          engine:
-            type: string
-            enum:
-            - all
-            - mysql
-            - postgresql
-          config_hash:
-            type: string
-          version:
-            type: integer
-            minimum: 1
-          is_builtin:
-            type: boolean
-            description: 'Built-in skills are system-owned: only the state may be
-              toggled; the definition cannot be edited and the skill cannot be deleted
-              (PRD 9.3.1). Read-only, emitted by the backend view.'
-          created_at:
-            $ref: '#/components/schemas/Timestamp'
-          updated_at:
-            $ref: '#/components/schemas/Timestamp'
+      type: object
+      additionalProperties: false
+      required:
+      - name
+      - state
+      - definition
+      - id
+      - description
+      - engine
+      - config_hash
+      - version
+      - is_builtin
+      - created_at
+      - updated_at
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 128
+        description:
+          type: string
+          maxLength: 100
+          description: System-seeded for built-in rows; empty string when the
+            skill carries no description.
+        state:
+          type: string
+          enum:
+          - draft
+          - enabled
+          - disabled
+        engine:
+          type: string
+          enum:
+          - all
+          - mysql
+          - postgresql
+        parameters:
+          type: object
+          description: 可调参数（阈值类；键命名^[a-z][a-z0-9_]{0,31}$，
+            值为正整数/短字符串/布尔/短字符串数组；内置技能键集与
+            类型以行内为准，值可调）。知识文本以{{参数名}}引用，
+            注入时按行内当前值渲染；engine和parameters均由管理API
+            持久化并参与config_hash，变化使引用旧配置的未提交Review失效。
+          additionalProperties:
+            oneOf:
+            - type: integer
+              minimum: 1
+              maximum: 1000000000000000
+            - type: string
+              maxLength: 128
+            - type: boolean
+            - type: array
+              maxItems: 16
+              items:
+                type: string
+                maxLength: 64
+        definition:
+          $ref: '#/components/schemas/ReviewInputDefinition'
+        id:
+          $ref: '#/components/schemas/Uuid'
+        config_hash:
+          type: string
+        version:
+          type: integer
+          minimum: 1
+        is_builtin:
+          type: boolean
+          description: 'Built-in skills are system-owned: only the state may be
+            toggled; the definition cannot be edited and the skill cannot be deleted
+            (PRD 9.3.1). Read-only, emitted by the backend view.'
+        created_at:
+          $ref: '#/components/schemas/Timestamp'
+        updated_at:
+          $ref: '#/components/schemas/Timestamp'
     OptimizePromptToolPromptRequest:
       type: object
       additionalProperties: false
@@ -9505,6 +9540,33 @@ components:
         version:
           type: integer
           minimum: 1
+    ReviewInputDefinitionWrite:
+      type: object
+      additionalProperties: false
+      required:
+      - knowledge_text
+      - max_severity
+      - version
+      properties:
+        knowledge_text:
+          type: string
+          minLength: 1
+          maxLength: 65536
+        max_severity:
+          type: string
+          enum: [high, critical]
+          default: critical
+          description: >-
+            Blocking severity enforced for Review Skill (Prompt Tool) violations
+            (high or critical; both block submission). Every actual hit from an
+            enabled, frozen and scope-matched Prompt Tool rule enforces its
+            configured blocking severity regardless of the model-provided
+            severity; unbound model observations remain visible but are capped
+            at Medium. The finding key is system-derived and is injected
+            alongside the rule text.
+        version:
+          type: integer
+          minimum: 1
     ReviewInputDefinition:
       type: object
       additionalProperties: false
@@ -9520,16 +9582,15 @@ components:
         max_severity:
           type: string
           enum: [info, low, medium, high, critical]
-          default: medium
+          default: critical
           description: >-
-            Retained for v1 definition, API and stored-configuration
-            compatibility. This field is not a submission ceiling for enabled
-            mandatory rules and cannot authorize a lower-risk result: every
-            actual hit from an enabled, frozen and scope-matched Prompt Tool
-            rule becomes effective Critical and blocks submission regardless of
-            the model-provided severity. Unbound model observations remain
-            visible but are capped at Medium. The finding key is system-derived
-            and is injected alongside the rule text.
+            Stored blocking severity for Review Skill (Prompt Tool) definitions.
+            Review Skill writes restrict max_severity to blocking high or
+            critical (both block submission) and every actual hit enforces its
+            configured blocking severity regardless of model-provided severity.
+            Legacy info, low, or medium values remain readable for historical
+            rows and fail closed to effective Critical at runtime. Unbound model
+            observations remain visible but are capped at Medium.
         version:
           type: integer
           minimum: 1

@@ -408,7 +408,7 @@ func TestServicesCRUDAndRunnerDeepBranches_Integration(t *testing.T) {
 	// 3. PromptTools & RuleSets CRUD error/edge branches
 	validDef := PromptToolDefinition{
 		KnowledgeText: "Ensure UPDATE has WHERE clause.",
-		MaxSeverity:   "medium",
+		MaxSeverity:   "high",
 		Version:       1,
 	}
 	tooLongDesc := strings.Repeat("d", MaxPromptToolDescriptionRunes+5)

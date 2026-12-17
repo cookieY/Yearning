@@ -88,19 +88,32 @@ func TestSystemPromptInjectsSkillsAndKnowledge(t *testing.T) {
 	}
 }
 
-func TestMandatoryRuleInjectionUsesEffectiveCritical(t *testing.T) {
-	rendered := RenderSkillInjection(SkillInjection{
-		ToolID: "tool-1", Name: "mandatory", FindingKey: "skill.mandatory",
-		KnowledgeText: "A mandatory rule.", MaxSeverity: "medium",
+func TestMandatoryRuleInjectionUsesConfiguredBlockingSeverity(t *testing.T) {
+	critRendered := RenderSkillInjection(SkillInjection{
+		ToolID: "tool-1", Name: "mandatory-critical", FindingKey: "skill.critical",
+		KnowledgeText: "A critical rule.", MaxSeverity: "critical",
 	})
-	if !strings.Contains(rendered, "effective_severity: critical") {
-		t.Fatalf("mandatory rule effective severity missing:\n%s", rendered)
+	if !strings.Contains(critRendered, "effective_severity: critical (every actual violation of this mandatory rule is Critical and blocks submission)") {
+		t.Fatalf("critical rule effective severity missing:\n%s", critRendered)
 	}
-	if !strings.Contains(rendered, "legacy_max_severity_compatibility: info..medium") {
-		t.Fatalf("legacy compatibility metadata missing:\n%s", rendered)
+	if strings.Contains(critRendered, "legacy_max_severity_compatibility") {
+		t.Fatalf("legacy compatibility metadata must not be rendered:\n%s", critRendered)
 	}
-	if strings.Contains(rendered, "severity must not exceed the ceiling") {
-		t.Fatalf("legacy ceiling still presented as effective policy:\n%s", rendered)
+
+	highRendered := RenderSkillInjection(SkillInjection{
+		ToolID: "tool-2", Name: "mandatory-high", FindingKey: "skill.high",
+		KnowledgeText: "A high rule.", MaxSeverity: "high",
+	})
+	if !strings.Contains(highRendered, "effective_severity: high (every actual violation of this mandatory rule is High and blocks submission)") {
+		t.Fatalf("high rule effective severity missing:\n%s", highRendered)
+	}
+
+	legacyRendered := RenderSkillInjection(SkillInjection{
+		ToolID: "tool-3", Name: "mandatory-legacy", FindingKey: "skill.legacy",
+		KnowledgeText: "A legacy rule.", MaxSeverity: "medium",
+	})
+	if !strings.Contains(legacyRendered, "effective_severity: critical (every actual violation of this mandatory rule is Critical and blocks submission)") {
+		t.Fatalf("legacy non-blocking rule must fail closed to critical:\n%s", legacyRendered)
 	}
 }
 

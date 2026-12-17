@@ -963,27 +963,24 @@ export const PromptToolWriteEngine = {
 export type PromptToolWriteParameters = {[key: string]: number | string | boolean | string[]};
 
 /**
- * Retained for v1 definition, API and stored-configuration compatibility. This field is not a submission ceiling for enabled mandatory rules and cannot authorize a lower-risk result: every actual hit from an enabled, frozen and scope-matched Prompt Tool rule becomes effective Critical and blocks submission regardless of the model-provided severity. Unbound model observations remain visible but are capped at Medium. The finding key is system-derived and is injected alongside the rule text.
+ * Blocking severity enforced for Review Skill (Prompt Tool) violations (high or critical; both block submission). Every actual hit from an enabled, frozen and scope-matched Prompt Tool rule enforces its configured blocking severity regardless of the model-provided severity; unbound model observations remain visible but are capped at Medium. The finding key is system-derived and is injected alongside the rule text.
  */
-export type ReviewInputDefinitionMaxSeverity = typeof ReviewInputDefinitionMaxSeverity[keyof typeof ReviewInputDefinitionMaxSeverity];
+export type ReviewInputDefinitionWriteMaxSeverity = typeof ReviewInputDefinitionWriteMaxSeverity[keyof typeof ReviewInputDefinitionWriteMaxSeverity];
 
 
-export const ReviewInputDefinitionMaxSeverity = {
-  info: 'info',
-  low: 'low',
-  medium: 'medium',
+export const ReviewInputDefinitionWriteMaxSeverity = {
   high: 'high',
   critical: 'critical',
 } as const;
 
-export interface ReviewInputDefinition {
+export interface ReviewInputDefinitionWrite {
   /**
      * @minLength 1
      * @maxLength 65536
      */
   knowledge_text: string;
-  /** Retained for v1 definition, API and stored-configuration compatibility. This field is not a submission ceiling for enabled mandatory rules and cannot authorize a lower-risk result: every actual hit from an enabled, frozen and scope-matched Prompt Tool rule becomes effective Critical and blocks submission regardless of the model-provided severity. Unbound model observations remain visible but are capped at Medium. The finding key is system-derived and is injected alongside the rule text. */
-  max_severity: ReviewInputDefinitionMaxSeverity;
+  /** Blocking severity enforced for Review Skill (Prompt Tool) violations (high or critical; both block submission). Every actual hit from an enabled, frozen and scope-matched Prompt Tool rule enforces its configured blocking severity regardless of the model-provided severity; unbound model observations remain visible but are capped at Medium. The finding key is system-derived and is injected alongside the rule text. */
+  max_severity: ReviewInputDefinitionWriteMaxSeverity;
   /** @minimum 1 */
   version: number;
 }
@@ -1003,8 +1000,17 @@ export interface PromptToolWrite {
   engine?: PromptToolWriteEngine;
   /** 可调参数（阈值类；键命名^[a-z][a-z0-9_]{0,31}$， 值为正整数/短字符串/布尔/短字符串数组；内置技能键集与 类型以行内为准，值可调）。知识文本以{{参数名}}引用， 注入时按行内当前值渲染；engine和parameters均由管理API 持久化并参与config_hash，变化使引用旧配置的未提交Review失效。 */
   parameters?: PromptToolWriteParameters;
-  definition: ReviewInputDefinition;
+  definition: ReviewInputDefinitionWrite;
 }
+
+export type PromptToolState = typeof PromptToolState[keyof typeof PromptToolState];
+
+
+export const PromptToolState = {
+  draft: 'draft',
+  enabled: 'enabled',
+  disabled: 'disabled',
+} as const;
 
 export type PromptToolEngine = typeof PromptToolEngine[keyof typeof PromptToolEngine];
 
@@ -1015,11 +1021,54 @@ export const PromptToolEngine = {
   postgresql: 'postgresql',
 } as const;
 
-export type PromptTool = PromptToolWrite & {
-  id: Uuid;
-  /** System-seeded for built-in rows; empty string when the skill carries no description. */
+/**
+ * 可调参数（阈值类；键命名^[a-z][a-z0-9_]{0,31}$， 值为正整数/短字符串/布尔/短字符串数组；内置技能键集与 类型以行内为准，值可调）。知识文本以{{参数名}}引用， 注入时按行内当前值渲染；engine和parameters均由管理API 持久化并参与config_hash，变化使引用旧配置的未提交Review失效。
+ */
+export type PromptToolParameters = {[key: string]: number | string | boolean | string[]};
+
+/**
+ * Stored blocking severity for Review Skill (Prompt Tool) definitions. Review Skill writes restrict max_severity to blocking high or critical (both block submission) and every actual hit enforces its configured blocking severity regardless of model-provided severity. Legacy info, low, or medium values remain readable for historical rows and fail closed to effective Critical at runtime. Unbound model observations remain visible but are capped at Medium.
+ */
+export type ReviewInputDefinitionMaxSeverity = typeof ReviewInputDefinitionMaxSeverity[keyof typeof ReviewInputDefinitionMaxSeverity];
+
+
+export const ReviewInputDefinitionMaxSeverity = {
+  info: 'info',
+  low: 'low',
+  medium: 'medium',
+  high: 'high',
+  critical: 'critical',
+} as const;
+
+export interface ReviewInputDefinition {
+  /**
+     * @minLength 1
+     * @maxLength 65536
+     */
+  knowledge_text: string;
+  /** Stored blocking severity for Review Skill (Prompt Tool) definitions. Review Skill writes restrict max_severity to blocking high or critical (both block submission) and every actual hit enforces its configured blocking severity regardless of model-provided severity. Legacy info, low, or medium values remain readable for historical rows and fail closed to effective Critical at runtime. Unbound model observations remain visible but are capped at Medium. */
+  max_severity: ReviewInputDefinitionMaxSeverity;
+  /** @minimum 1 */
+  version: number;
+}
+
+export interface PromptTool {
+  /**
+     * @minLength 1
+     * @maxLength 128
+     */
+  name: string;
+  /**
+     * System-seeded for built-in rows; empty string when the skill carries no description.
+     * @maxLength 100
+     */
   description: string;
+  state: PromptToolState;
   engine: PromptToolEngine;
+  /** 可调参数（阈值类；键命名^[a-z][a-z0-9_]{0,31}$， 值为正整数/短字符串/布尔/短字符串数组；内置技能键集与 类型以行内为准，值可调）。知识文本以{{参数名}}引用， 注入时按行内当前值渲染；engine和parameters均由管理API 持久化并参与config_hash，变化使引用旧配置的未提交Review失效。 */
+  parameters?: PromptToolParameters;
+  definition: ReviewInputDefinition;
+  id: Uuid;
   config_hash: string;
   /** @minimum 1 */
   version: number;
@@ -1027,7 +1076,7 @@ export type PromptTool = PromptToolWrite & {
   is_builtin: boolean;
   created_at: Timestamp;
   updated_at: Timestamp;
-};
+}
 
 export type OptimizePromptToolPromptRequestEngine = typeof OptimizePromptToolPromptRequestEngine[keyof typeof OptimizePromptToolPromptRequestEngine];
 

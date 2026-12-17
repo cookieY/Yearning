@@ -232,9 +232,16 @@ func TestB8Gate1RuleSetComposition(t *testing.T) {
 		}
 	}
 
-	// Composition: create a user skill and bind it.
+	// Composition: create a user skill and bind it. Non-blocking severities are rejected on write.
+	for _, badSev := range []string{"info", "low", "medium"} {
+		if _, err := f.svc.CreatePromptTool(ctx, f.userID, "b8-bad-"+badSev, "draft", PromptToolDefinition{
+			KnowledgeText: "Rejected severity skill", MaxSeverity: badSev, Version: 1,
+		}); !domain.IsCode(err, 1001) {
+			t.Fatalf("expected 1001 VALIDATION_FAILED for non-blocking skill severity %q, got %v", badSev, err)
+		}
+	}
 	tool, err := f.svc.CreatePromptTool(ctx, f.userID, "b8-tool", "enabled", PromptToolDefinition{
-		KnowledgeText: "Index changes must evaluate table lock window", MaxSeverity: "medium", Version: 1,
+		KnowledgeText: "Index changes must evaluate table lock window", MaxSeverity: "high", Version: 1,
 	})
 	if err != nil {
 		t.Fatalf("create tool: %v", err)
@@ -345,8 +352,8 @@ func TestB8Gate2SkillBlockingViaModel(t *testing.T) {
 	}
 	if n := count(t, b.db, `select count(*) from review_findings f
 		join stage_review_snapshots s on s.id = f.stage_review_id
-		where s.review_run_id = ? and f.severity = 'critical'`, runID); n != 1 {
-		t.Fatalf("skill finding want 1, got %d", n)
+		where s.review_run_id = ? and f.severity = 'high'`, runID); n != 1 {
+		t.Fatalf("skill finding want 1 high finding, got %d", n)
 	}
 
 	// Compliant SQL still injects the built-in skill definition into the AI prompt.
@@ -355,7 +362,7 @@ func TestB8Gate2SkillBlockingViaModel(t *testing.T) {
 		if strings.Contains(req.SystemPrompt, "builtin.dml-require-where") &&
 			strings.Contains(req.SystemPrompt, "unbounded_mutation") &&
 			strings.Contains(req.SystemPrompt, "finding_key: builtin.dml-require-where") &&
-			strings.Contains(req.SystemPrompt, "effective_severity: critical") {
+			strings.Contains(req.SystemPrompt, "effective_severity: high") {
 			injected = true
 		}
 		return cleanEvidenceDial(req)
@@ -470,7 +477,7 @@ func TestB8WrapperStateToggleOnBuiltin(t *testing.T) {
 	ctx := context.Background()
 	def := PromptToolDefinition{
 		KnowledgeText: "Rule: auto-increment columns must be declared UNSIGNED. {{max_loops}} is a placeholder.",
-		MaxSeverity:   "medium", Version: 1,
+		MaxSeverity:   "high", Version: 1,
 	}
 	params := map[string]any{"max_loops": int64(7)}
 	hash, err := promptToolConfigHash("builtin.test-unsigned", "mysql", params, def)
@@ -899,7 +906,7 @@ func TestB8Gate7BuiltinSkillGovernance(t *testing.T) {
 
 	// User-defined custom skills are unaffected by i18n locale switching and can be deleted normally.
 	tool, err := f.svc.CreatePromptToolForEngine(ctx, f.userID, "b8-user-tool", "draft", "all", nil, PromptToolDefinition{
-		KnowledgeText: "Standard user skill", MaxSeverity: "low", Version: 1,
+		KnowledgeText: "Standard user skill", MaxSeverity: "high", Version: 1,
 	}, "Custom user rule description")
 	if err != nil {
 		t.Fatal(err)

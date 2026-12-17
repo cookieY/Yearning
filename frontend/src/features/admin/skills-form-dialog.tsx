@@ -5,8 +5,9 @@ import type {
   PromptTool,
   PromptToolWrite,
   PromptToolWriteParameters,
+  ReviewInputDefinitionWriteMaxSeverity,
 } from "@/api/generated/client/yearningV4HTTPAPI.schemas";
-import type { ReviewInputEditorValue } from "@/features/admin/review-input-editor";
+import { isBlockingSeverity, type ReviewInputEditorValue } from "@/features/admin/review-input-editor";
 import {
   type InputState,
   ReviewInputDialogFrame,
@@ -129,9 +130,14 @@ export function SkillFormDialog({
   const [form, setForm] = useState<SkillFormState>(() => initialSkillForm(editing));
   const rowParams: PromptToolWriteParameters = editing !== null ? (editing.parameters ?? {}) : {};
   const [paramInvalid, setParamInvalid] = useState(false);
-  const [fieldErrors, setFieldErrors] = useState<{ name: string | null; knowledgeText: string | null }>({
+  const [fieldErrors, setFieldErrors] = useState<{
+    name: string | null;
+    knowledgeText: string | null;
+    severity: string | null;
+  }>({
     name: null,
     knowledgeText: null,
+    severity: null,
   });
   const [errorKey, setErrorKey] = useState<string | null>(null);
   const [errorRequestId, setErrorRequestId] = useState<string | null>(null);
@@ -193,22 +199,36 @@ export function SkillFormDialog({
         !editingBuiltin && form.editor.definition.knowledge_text.trim() === ""
           ? t("validation.required", { field: t("admin.reviewInput.knowledgeText") })
           : null,
+      severity:
+        !editingBuiltin && !isBlockingSeverity(form.editor.definition.max_severity)
+          ? t("admin.reviewInput.selectBlockingSeverity")
+          : null,
     };
-    const hasFieldError = nextFieldErrors.name !== null || nextFieldErrors.knowledgeText !== null;
+    const hasFieldError =
+      nextFieldErrors.name !== null ||
+      nextFieldErrors.knowledgeText !== null ||
+      nextFieldErrors.severity !== null;
     if (params === null || hasFieldError) {
       setParamInvalid(params === null);
       setFieldErrors(nextFieldErrors);
       return;
     }
     setParamInvalid(false);
-    setFieldErrors({ name: null, knowledgeText: null });
+    setFieldErrors({ name: null, knowledgeText: null, severity: null });
+    const maxSeverity: ReviewInputDefinitionWriteMaxSeverity = isBlockingSeverity(form.editor.definition.max_severity)
+      ? form.editor.definition.max_severity
+      : "critical";
     const write: PromptToolWrite = {
       name: form.name,
       description: form.description,
       state: form.state,
       engine: form.engine,
       parameters: params,
-      definition: form.editor.definition,
+      definition: {
+        knowledge_text: form.editor.definition.knowledge_text,
+        max_severity: maxSeverity,
+        version: form.editor.definition.version,
+      },
     };
     if (editing === null) {
       createTool.mutate(write, {
@@ -358,11 +378,16 @@ export function SkillFormDialog({
       }
       editorValue={form.editor}
       onEditorChange={(editor) => {
-        setFieldErrors((prev) => ({ ...prev, knowledgeText: null }));
+        setFieldErrors((prev) => ({
+          ...prev,
+          knowledgeText: null,
+          severity: isBlockingSeverity(editor.definition.max_severity) ? null : prev.severity,
+        }));
         setForm({ ...form, editor });
       }}
       editorDisabled={editingBuiltin}
       knowledgeTextError={fieldErrors.knowledgeText}
+      severityError={fieldErrors.severity}
       editorHeaderAction={
         <div className="flex flex-wrap items-center gap-2">
           {!editingBuiltin ? (

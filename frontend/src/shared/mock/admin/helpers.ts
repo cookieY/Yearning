@@ -270,7 +270,7 @@ export function runReviewInputEval(
 ): KnowledgeEntryEvaluation {
   const allowBlocking = options.allowBlockingSeverities ?? true;
   const allowedSeverities = allowBlocking
-    ? ["info", "low", "medium", "high", "critical"]
+    ? ["high", "critical"]
     : ["info", "low", "medium"];
   const findings: string[] = [];
   const schemaSubsetOk =
@@ -279,7 +279,7 @@ export function runReviewInputEval(
   if (!schemaSubsetOk) {
     findings.push(
       allowBlocking
-        ? "definition must carry non-empty knowledge_text and a valid max_severity"
+        ? "definition must carry non-empty knowledge_text and blocking max_severity (high/critical)"
         : "definition must carry non-empty knowledge_text and non-blocking max_severity (info/low/medium)",
     );
   }
@@ -287,7 +287,7 @@ export function runReviewInputEval(
   if (!severityOk) {
     findings.push(
       allowBlocking
-        ? "max_severity must be one of info/low/medium/high/critical"
+        ? "max_severity must be high or critical"
         : "max_severity must be one of info/low/medium",
     );
   }

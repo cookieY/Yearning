@@ -1,7 +1,7 @@
 {
   "contract_version": 1,
-  "openapi_sha": "55c7304ea908a70e5b07be9edf156310a51fe43b6072ef49bb21b3607010e09c",
-  "zod_runtime_sha256": "54dba6381b6ebb3eedf7ce35d1da2d57957d0f64b80adb5b55d83d98c4c49968",
+  "openapi_sha": "c9727204dca47b19d2a17f122cde1b52ae2b9d801637773fc8bdb6995b477f3a",
+  "zod_runtime_sha256": "338ce5a1e6fcdc381858c0fb772a943eab2cc7c6a1a9bf4757640180b8492a36",
   "operation_id": "listOrderReviewFindings",
   "case_id": "chain",
   "http_status": 200,
@@ -14,10 +14,10 @@
           "stage_position": 1,
           "fingerprint_group_id": "00000000-0000-4000-8000-000000000011",
           "category": "governance",
-          "severity": "info",
-          "title": "新表创建未包含表与列注释，后续数据字典与变更追溯将缺少语义说明",
-          "message": "从语句可见建表定义中未附带任何表注释或列注释；新建对象一旦落地，字段含义只能依赖外部文档，排查与治理成本会上升。",
-          "suggestion": "建议在建表语句中为表与各字段补充注释，或在建表后立即执行对应的注释语句，使注释与表结构在同一次变更中生效。",
+          "severity": "low",
+          "title": "新建表缺少表注释与列注释，数据字典只能靠人工解读列含义",
+          "message": "该建表语句仅定义了 `bigint` 主键列与 `text` 列，没有任何表级或列级 `COMMENT` 说明。缺少注释会使后续使用方只能凭列名推测业务含义，增加沟通与排障成本。",
+          "suggestion": "在建表语句之后补充 `COMMENT ON TABLE` 与 `COMMENT ON COLUMN`，说明表的用途以及 `id`、`note` 各自承载的业务含义。",
           "model_confidence": null,
           "evidence_ids": []
         },
@@ -25,14 +25,26 @@
           "id": "00000000-0000-4000-8000-000000000012",
           "stage_position": 1,
           "fingerprint_group_id": "00000000-0000-4000-8000-000000000011",
-          "category": "correctness",
+          "category": "governance",
           "severity": "low",
-          "title": "`IF NOT EXISTS` 在同名表已存在时会静默跳过创建，实际结构与预期不一致也不会报错",
-          "message": "已确认目标表当前不存在，本语句会正常建表；但若同名表已存在且字段定义不同，该语句只发通知而不校验或修正结构，调用方可能误以为变更已生效。",
-          "suggestion": "若目标是保证字段定义与本次设计一致，可在创建前先读取既有表结构并做差异比对，再决定是否执行建表或改表；若仅需幂等创建且接受已存在即跳过，则可保留现状并明确写入变更说明。",
+          "title": "`note` 为可空 `text` 且无默认值与取值约束，可能写入不受控数据",
+          "message": "除主键列外，`note` 使用 `text` 类型且未声明 `NOT NULL`、默认值或取值约束。写入端可能出现大量 `NULL` 或任意长度的自由文本，校验与清洗负担会转移到下游查询。",
+          "suggestion": "确认业务上 `note` 是否允许为空；若不允许，在建表定义中加上 `NOT NULL`，并按需要补充默认值或 `CHECK` 约束。",
+          "model_confidence": null,
+          "evidence_ids": []
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000013",
+          "stage_position": 1,
+          "fingerprint_group_id": "00000000-0000-4000-8000-000000000011",
+          "category": "operability",
+          "severity": "low",
+          "title": "`IF NOT EXISTS` 在表已存在时不报错，重复执行可能掩盖结构漂移",
+          "message": "目标表当前在 `public` 中并不存在，因此本次执行会正常建表；但 `IF NOT EXISTS` 在表已存在且结构不同时只给出提示而不报错。若后续变更复用同一脚本，实际结构与预期定义不一致的问题会被静默放过。",
+          "suggestion": "仅当该脚本确实需要幂等重放时保留 `IF NOT EXISTS`；否则移除该子句，并在执行前核对目标表是否存在及其实际结构。",
           "model_confidence": null,
           "evidence_ids": [
-            "00000000-0000-4000-8000-000000000013"
+            "00000000-0000-4000-8000-000000000014"
           ]
         }
       ],

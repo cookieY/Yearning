@@ -3,7 +3,7 @@
   "sources": {
     "openapi": {
       "path": "api/openapi/yearning-v4.yaml",
-      "sha256": "55c7304ea908a70e5b07be9edf156310a51fe43b6072ef49bb21b3607010e09c"
+      "sha256": "c9727204dca47b19d2a17f122cde1b52ae2b9d801637773fc8bdb6995b477f3a"
     },
     "error_codes": {
       "path": "api/contracts/error-codes.json",
@@ -29,15 +29,15 @@
   "outputs": {
     "typescript_client": {
       "path": "src/api/generated/client",
-      "sha256": "271f73d8e62492768ce4db2fe583894b22f1d3140d191a2ece639e70580f8e42"
+      "sha256": "4ef28c61d893f01761931fc97909e8863083e3cc6a7388741359951975d45f04"
     },
     "zod_runtime_schemas": {
       "path": "src/api/generated/zod",
-      "sha256": "54dba6381b6ebb3eedf7ce35d1da2d57957d0f64b80adb5b55d83d98c4c49968"
+      "sha256": "338ce5a1e6fcdc381858c0fb772a943eab2cc7c6a1a9bf4757640180b8492a36"
     },
     "msw_mock_handlers": {
       "path": "src/api/generated/mocks",
-      "sha256": "71b6f3b45909391f728384f125951b8c0abfb78904e0a97631689fd2ae54163d"
+      "sha256": "3c0f4ab068dba4e6674ed8577809044dfc8a9c6767cfb750e442f63a92f94229"
     },
     "business_error_catalog": {
       "path": "src/api/generated/projections/business-error-catalog.ts",
@@ -53,5 +53,5 @@
     }
   },
   "authorization_policy_generated": false,
-  "generated_at": "2026-12-14T07:36:53.654Z"
+  "generated_at": "2026-12-15T14:52:54.515Z"
 }

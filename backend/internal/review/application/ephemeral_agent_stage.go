@@ -250,7 +250,7 @@ func (r *AgentRunner) ephemeralFreezeInjections(
 	inj := &injections{
 		SkillsByStage:                map[string][]agent.SkillInjection{},
 		KnowledgeByStage:             map[string][]*knowledge.Entry{},
-		mandatoryKeysByStage:         map[string]map[string]bool{},
+		mandatorySeveritiesByStage:   map[string]map[string]string{},
 		advisoryKnowledgeCapsByStage: map[string]map[string]string{},
 		touchedTablesByStage:         map[string][]string{},
 		knowledgeScopeComplete:       map[string]bool{},
@@ -292,9 +292,9 @@ func (r *AgentRunner) ephemeralFreezeInjections(
 		}
 		stageSkills := sortSkillsByDeterminism(filterStageSkills(engineSkills, groups))
 		inj.SkillsByStage[snap.ID] = stageSkills
-		mandatory := map[string]bool{}
+		mandatory := map[string]string{}
 		for _, sk := range stageSkills {
-			addMandatoryFindingKey(mandatory, sk.FindingKey)
+			addMandatoryFindingKey(mandatory, sk.FindingKey, sk.MaxSeverity)
 			er.mu.Lock()
 			er.ToolCalls = append(er.ToolCalls, persistence.ReviewToolCallModel{
 				ID: newID(), ReviewRunID: er.ID, StageReviewID: &snap.ID,
@@ -334,7 +334,7 @@ func (r *AgentRunner) ephemeralFreezeInjections(
 			})
 			er.mu.Unlock()
 		}
-		inj.mandatoryKeysByStage[snap.ID] = mandatory
+		inj.mandatorySeveritiesByStage[snap.ID] = mandatory
 		inj.advisoryKnowledgeCapsByStage[snap.ID] = advisoryCaps
 	}
 	return inj, nil
@@ -480,11 +480,11 @@ func buildGroupTypedShape(g aggregatedGroup) ([]byte, error) {
 	return json.Marshal(shape)
 }
 
-func addMandatoryFindingKey(dst map[string]bool, findingKey string) {
+func addMandatoryFindingKey(dst map[string]string, findingKey, maxSeverity string) {
 	if findingKey == "" {
 		return
 	}
-	dst[findingKey] = true
+	dst[findingKey] = agent.EffectiveSkillSeverity(maxSeverity)
 }
 
 // ephemeralRepresentativeSQL resolves the representative statement SQL for a fingerprint group directly from

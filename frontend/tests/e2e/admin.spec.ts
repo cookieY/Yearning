@@ -63,11 +63,16 @@ test("review-input editor offers no executable-code, HTTP or database-write surf
   await page.getByTestId("review-input-create").click();
   const dialog = page.getByRole("dialog");
   await expect(dialog.getByTestId("review-input-knowledge-text")).toBeVisible();
-  // R013: enabled rules always produce effective Critical findings. The
-  // legacy max_severity field remains on the wire but has no editable UI.
+  // Review skills allow only High / Critical blocking levels (defaulting to Critical).
   await expect(dialog.getByTestId("review-input-severity-policy")).toBeVisible();
-  await expect(dialog.getByTestId("review-input-critical-severity")).toContainText("\u4e25\u91cd");
-  await expect(dialog.getByTestId(/^review-input-max-severity/)).toHaveCount(0);
+  await expect(dialog.getByTestId("review-input-effective-severity")).toContainText("\u4e25\u91cd");
+  const severitySelect = dialog.getByTestId("review-input-max-severity");
+  await expect(severitySelect).toBeVisible();
+  await severitySelect.click();
+  await expect(page.getByRole("option", { name: "\u9ad8" })).toBeVisible();
+  await expect(page.getByRole("option", { name: "\u4e25\u91cd" })).toBeVisible();
+  await expect(page.getByRole("option", { name: "\u4f4e" })).toHaveCount(0);
+  await page.getByRole("option", { name: "\u4e25\u91cd" }).click();
   await expect(dialog.getByTestId("review-input-finding-key")).toHaveCount(0);
   await expect(dialog.getByTestId("review-input-title")).toHaveCount(0);
   await expect(dialog.getByTestId("review-input-message")).toHaveCount(0);

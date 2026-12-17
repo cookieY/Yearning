@@ -63,7 +63,7 @@ func (r *AgentRunner) reviewStageCore(ctx context.Context, db *gorm.DB, run *per
 	if err := validateStagePolicyParameters(run.ID, snap.StagePosition, stageSkills, stageKnowledge); err != nil {
 		return "", err
 	}
-	stageMandatoryKeys := inj.mandatoryKeysByStage[snap.ID]
+	stageMandatorySeverities := inj.mandatorySeveritiesByStage[snap.ID]
 	stageAdvisoryCaps := inj.advisoryKnowledgeCapsByStage[snap.ID]
 	// NEW-AI-03: pre-tokenize a controlled anonymous legend (schemas + tables touched by statements)
 	// from the stage's frozen Schema binding set — allowing the model to invoke tools using legend tokens
@@ -235,7 +235,7 @@ func (r *AgentRunner) reviewStageCore(ctx context.Context, db *gorm.DB, run *per
 			"evidence_unavailable": out.evidenceUnavailable, "execution_validity": validityProof}
 		return out.outcome, commit(ctx, out)
 	}
-	mapGovernedStageFindings(out, lastResp.Findings, groups, evidenceRefs, stageMandatoryKeys, stageAdvisoryCaps, stageSkills, outputLocale)
+	mapGovernedStageFindings(out, lastResp.Findings, groups, evidenceRefs, stageMandatorySeverities, stageAdvisoryCaps, stageSkills, outputLocale)
 	hadBlockingBefore := false
 	for _, f := range out.findings {
 		if domain.SeverityRank(f.severity) >= domain.SeverityRank(domain.BlockSeverityThreshold) {
@@ -328,7 +328,7 @@ func mapGovernedStageFindings(
 	findings []provider.Finding,
 	groups []provider.AnonymizedGroup,
 	evidenceRefs []provider.NormalizedEvidenceRef,
-	stageMandatoryKeys map[string]bool,
+	stageMandatorySeverities map[string]string,
 	stageAdvisoryCaps map[string]string,
 	stageSkills []agent.SkillInjection,
 	outputLocale string,
@@ -343,19 +343,19 @@ func mapGovernedStageFindings(
 	}
 	skillNamesByKey := buildSkillNamesByKey(stageSkills)
 	for _, f := range findings {
-		normKey, keyReason := normalizeFindingKey(f.FindingKey, stageSkills, stageMandatoryKeys, stageAdvisoryCaps)
+		normKey, keyReason := normalizeFindingKey(f.FindingKey, stageSkills, stageMandatorySeverities, stageAdvisoryCaps)
 		if keyReason != "" {
 			zap.L().Warn("review_finding_key_normalized",
 				zap.String("raw_key", f.FindingKey),
 				zap.String("normalized_key", normKey),
 				zap.String("reason", keyReason))
 		}
-		severity, accepted := governFindingSeverity(normKey, f.Severity, stageMandatoryKeys, stageAdvisoryCaps)
+		severity, accepted := governFindingSeverity(normKey, f.Severity, stageMandatorySeverities, stageAdvisoryCaps)
 		if !accepted {
 			continue
 		}
 		cause, sourceKey := "agent_observation", ""
-		if stageMandatoryKeys[normKey] {
+		if _, isMandatory := stageMandatorySeverities[normKey]; isMandatory {
 			cause, sourceKey = "policy_finding", normKey
 		} else if _, isAdvisory := stageAdvisoryCaps[normKey]; isAdvisory {
 			cause, sourceKey = "knowledge_advisory", normKey
@@ -469,10 +469,12 @@ func (r *AgentRunner) runSingleBatchStage(
 		}
 		if turnOut.retry == modelTurnRetryLocale {
 			localePending = true
+			schemaPending = false
 			continue
 		}
 		if turnOut.retry == modelTurnRetrySchema {
 			schemaPending = true
+			localePending = false
 			continue
 		}
 

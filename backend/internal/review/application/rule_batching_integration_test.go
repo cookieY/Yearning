@@ -388,9 +388,9 @@ func TestAdaptiveRuleBatchingIntegration_SANAndDefaultShareScheduler(t *testing.
 				t.Fatal(err)
 			}
 			if len(findingRows) != 2 {
-				t.Fatalf("expected 2 merged findings (1 medium overlap + 1 critical mandatory), got %d: %+v", len(findingRows), findingRows)
+				t.Fatalf("expected 2 merged findings (1 medium overlap + 1 high mandatory), got %d: %+v", len(findingRows), findingRows)
 			}
-			if findingRows[0].Severity != "critical" || findingRows[1].Severity != "medium" || findingRows[1].Title != "Higher severity merged observation" {
+			if findingRows[0].Severity != "high" || findingRows[1].Severity != "medium" || findingRows[1].Title != "Higher severity merged observation" {
 				t.Fatalf("unexpected merged findings: %+v", findingRows)
 			}
 

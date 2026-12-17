@@ -273,7 +273,7 @@ describe("rule sets", () => {
 describe("prompt tools", () => {
   it("list → create → get → replace (enable) → delete", async () => {
     await record("listPromptTools", "admin-face", () => listPromptTools());
-    const definition = { knowledge_text: "F12 contract scratch tool: prefer explicit column lists.", max_severity: "low" as const, version: 1 };
+    const definition = { knowledge_text: "F12 contract scratch tool: prefer explicit column lists.", max_severity: "high" as const, version: 1 };
     const created = await record("createPromptTool", "scratch-create", () =>
       createPromptTool({ name: `f12-tool-${suffix}`, state: "draft" as const, engine: "all" as const, definition },
         { headers: idem() }));

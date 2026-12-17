@@ -1,16 +1,16 @@
 {
   "contract_version": 1,
-  "openapi_sha": "55c7304ea908a70e5b07be9edf156310a51fe43b6072ef49bb21b3607010e09c",
-  "zod_runtime_sha256": "54dba6381b6ebb3eedf7ce35d1da2d57957d0f64b80adb5b55d83d98c4c49968",
+  "openapi_sha": "c9727204dca47b19d2a17f122cde1b52ae2b9d801637773fc8bdb6995b477f3a",
+  "zod_runtime_sha256": "338ce5a1e6fcdc381858c0fb772a943eab2cc7c6a1a9bf4757640180b8492a36",
   "operation_id": "replaceNotificationChannel",
   "case_id": "scratch-enable",
   "http_status": 200,
   "err_code": 0,
   "response": {
     "data": {
-      "id": "00000000-0000-4000-8000-000000000209",
+      "id": "00000000-0000-4000-8000-000000000203",
       "kind": "email",
-      "name": "f12-channel-cc821213",
+      "name": "f12-channel-ad7d3779",
       "enabled": true,
       "configuration": {
         "host": "smtp.f12.invalid",
@@ -21,8 +21,8 @@
       },
       "secret_configured": true,
       "version": 2,
-      "created_at": "2026-11-25T02:04:00.000Z",
-      "updated_at": "2026-11-25T02:04:00.000Z"
+      "created_at": "2026-11-25T01:59:00.000Z",
+      "updated_at": "2026-11-25T01:59:00.000Z"
     },
     "err_code": 0,
     "message": "ok",

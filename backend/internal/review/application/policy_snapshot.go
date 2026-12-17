@@ -116,7 +116,7 @@ func canonicalReviewPolicy(policy FrozenReviewPolicy) (FrozenReviewPolicy, error
 			!validSHA256(out.PromptTools[i].ConfigHash) {
 			return FrozenReviewPolicy{}, errors.New("prompt tool identity missing")
 		}
-		if err := ValidatePromptToolDefinition(out.PromptTools[i].Definition); err != nil {
+		if err := ValidatePersistedPromptToolDefinition(out.PromptTools[i].Definition); err != nil {
 			return FrozenReviewPolicy{}, err
 		}
 		out.PromptTools[i].Parameters = deepCopyMap(out.PromptTools[i].Parameters)

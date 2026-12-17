@@ -1,15 +1,15 @@
 {
   "contract_version": 1,
-  "openapi_sha": "55c7304ea908a70e5b07be9edf156310a51fe43b6072ef49bb21b3607010e09c",
-  "zod_runtime_sha256": "54dba6381b6ebb3eedf7ce35d1da2d57957d0f64b80adb5b55d83d98c4c49968",
+  "openapi_sha": "c9727204dca47b19d2a17f122cde1b52ae2b9d801637773fc8bdb6995b477f3a",
+  "zod_runtime_sha256": "338ce5a1e6fcdc381858c0fb772a943eab2cc7c6a1a9bf4757640180b8492a36",
   "operation_id": "getReviewRun",
   "case_id": "b6-cancel-schedule",
   "http_status": 200,
   "err_code": 0,
   "response": {
     "data": {
-      "id": "00000000-0000-4000-8000-000000000090",
-      "draft_id": "00000000-0000-4000-8000-000000000089",
+      "id": "00000000-0000-4000-8000-000000000085",
+      "draft_id": "00000000-0000-4000-8000-000000000084",
       "draft_revision": 0,
       "state": "ready",
       "statement_count": 1,
@@ -21,10 +21,10 @@
           "state": "passed",
           "highest_severity": "low",
           "gate_passed": true,
-          "finding_count": 4,
+          "finding_count": 3,
           "evidence_count": 1,
-          "snapshot_hash": "d7bfd30080075e2fb42f246557f44ebd125a5ae8db1952948d701fa82530f84b",
-          "summary": "本次评审仅包含一个建表语句组：在 `public` 中创建 `f12_contract_b6_58f96bcf`，共两列——一个 `bigint` 主键列和一个 `text` 列，未定义二级索引、外键或分区。库内元数据确认 `f12_contract_b6_58f96bcf` 当前不存在，因此本次建表不会与已有对象冲突，语句大小约 86 字节，属于轻量 DDL。主要关注点集中在对象可维护性与数据约束上：主键列没有自增或默认值，需要由应用侧生成键值；`text` 列可空且无默认值；表与列均缺少注释；此外若语句带有 `IF NOT EXISTS`，在已存在同名表的环境中会静默跳过建表。",
+          "snapshot_hash": "cae9b45ed77d784e5a10cc3aa27596f586a81c307eb538bb695779d7bc312e25",
+          "summary": "该语句在目标 schema 中创建一张当前不存在的表，主键为整型 `id`，另有 `text` 类型列 `note`。未发现阻断性问题；主要可改进点是 `note` 未声明非空以及新表缺少注释，另有 `IF NOT EXISTS` 可能掩盖后续结构漂移。",
           "summary_locale": "zh-CN"
         }
       ],
@@ -34,17 +34,17 @@
       },
       "usage": {
         "provider_name": "f12-real",
-        "model_name": "qoder/dfmodel",
-        "input_tokens": 5533,
-        "output_tokens": 5033,
+        "model_name": "deepseek-v4-flash",
+        "input_tokens": 5600,
+        "output_tokens": 4305,
         "amount_minor": 200,
         "currency": "USD"
       },
       "failure_code": null,
       "version": 3,
-      "created_at": "2026-11-25T00:56:00.000Z",
-      "started_at": "2026-11-25T00:57:00.000Z",
-      "finished_at": "2026-11-25T00:58:00.000Z"
+      "created_at": "2026-11-25T00:52:00.000Z",
+      "started_at": "2026-11-25T00:53:00.000Z",
+      "finished_at": "2026-11-25T00:54:00.000Z"
     },
     "err_code": 0,
     "message": "ok",

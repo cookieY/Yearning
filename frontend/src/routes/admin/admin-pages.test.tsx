@@ -206,9 +206,9 @@ describe("gate: no external HTTP or DB-writing Custom Tool UI", () => {
     await screen.findByTestId("review-input-create");
     await userEvent.click(screen.getByTestId("review-input-create"));
     await screen.findByTestId("review-input-knowledge-text");
-    // Actual violation severity of mandatory rules is fixed to Critical; legacy max_severity is no longer an editable option.
-    expect(screen.getByTestId("review-input-critical-severity")).toHaveTextContent("\u4e25\u91cd");
-    expect(screen.queryByTestId(/^review-input-max-severity/)).not.toBeInTheDocument();
+    // Review skills allow only High / Critical blocking levels.
+    expect(screen.getByTestId("review-input-max-severity")).toBeInTheDocument();
+    expect(screen.getByTestId("review-input-effective-severity")).toHaveTextContent("\u4e25\u91cd");
     expect(screen.queryByTestId("review-input-finding-key")).not.toBeInTheDocument();
     expect(screen.queryByTestId("review-input-title")).not.toBeInTheDocument();
     expect(screen.queryByTestId("review-input-message")).not.toBeInTheDocument();
@@ -446,8 +446,8 @@ describe("review-input dialog flows", () => {
     await userEvent.click(await screen.findByTestId("review-input-create"));
     await userEvent.type(screen.getByTestId("review-input-name"), "column-null-check");
     await userEvent.type(screen.getByTestId("review-input-knowledge-text"), "Columns must be NOT NULL unless justified.");
-    expect(screen.getByTestId("review-input-critical-severity")).toBeInTheDocument();
-    expect(screen.queryByTestId(/^review-input-max-severity/)).not.toBeInTheDocument();
+    expect(screen.getByTestId("review-input-max-severity")).toBeInTheDocument();
+    expect(screen.getByTestId("review-input-effective-severity")).toHaveTextContent("\u4e25\u91cd");
     await userEvent.click(screen.getByTestId("review-input-submit"));
     await waitFor(() => {
       expect(writes).toHaveLength(1);
@@ -455,7 +455,7 @@ describe("review-input dialog flows", () => {
     expect(writes[0]?.definition).toMatchObject({ max_severity: "critical" });
   });
 
-  it("preserves legacy draft max_severity while showing Critical as the effective severity", async () => {
+  it("preserves high blocking severity on edit", async () => {
     const writes: Array<Record<string, unknown>> = [];
     server.use(
       http.put(apiRoute("/admin/prompt-tools/:promptToolId"), async ({ request }) => {
@@ -467,13 +467,61 @@ describe("review-input dialog flows", () => {
     const row = await screen.findByTestId(`review-input-row-${ADMIN_FIXTURE_TOOL_DRAFT_ID}`);
     await openRowActionsAt(within(row).getByTestId(/review-input-actions-/));
     await userEvent.click(screen.getByTestId(/review-input-edit-/));
-    await screen.findByTestId("review-input-critical-severity");
-    expect(screen.queryByTestId(/^review-input-max-severity/)).not.toBeInTheDocument();
+    expect(await screen.findByTestId("review-input-effective-severity")).toHaveTextContent("\u9ad8");
+    expect(screen.getByTestId("review-input-max-severity")).toBeEnabled();
     await userEvent.click(screen.getByTestId("review-input-submit"));
     await waitFor(() => {
       expect(writes).toHaveLength(1);
     });
-    expect(writes[0]?.definition).toMatchObject({ max_severity: "low" });
+    expect(writes[0]?.definition).toMatchObject({ max_severity: "high" });
+  });
+
+  it("warns and requires upgrading legacy non-blocking custom skills before saving", async () => {
+    const writes: Array<Record<string, unknown>> = [];
+    server.use(
+      http.get(apiRoute("/admin/prompt-tools"), () =>
+        HttpResponse.json({
+          err_code: 0,
+          message: "ok",
+          data: {
+            items: [
+              {
+                id: ADMIN_FIXTURE_TOOL_DRAFT_ID,
+                name: "legacy-low-skill",
+                description: "Legacy non-blocking skill",
+                state: "draft",
+                engine: "mysql",
+                parameters: {},
+                definition: {
+                  knowledge_text: "Legacy rule saved with low severity.",
+                  max_severity: "low",
+                  version: 1,
+                },
+                config_hash: "0".repeat(64),
+                version: 1,
+                is_builtin: false,
+                created_at: "2026-11-25T05:00:00.000Z",
+                updated_at: "2026-11-25T05:00:00.000Z",
+              },
+            ],
+            page: { next_cursor: null, has_more: false },
+          },
+        }),
+      ),
+      http.put(apiRoute("/admin/prompt-tools/:promptToolId"), async ({ request }) => {
+        const body = (await request.json()) as Record<string, unknown>;
+        writes.push(body);
+      }),
+    );
+    renderPage(<AdminReviewSkillsPage />);
+    const row = await screen.findByTestId(`review-input-row-${ADMIN_FIXTURE_TOOL_DRAFT_ID}`);
+    await openRowActionsAt(within(row).getByTestId(/review-input-actions-/));
+    await userEvent.click(screen.getByTestId(/review-input-edit-/));
+    expect(await screen.findByTestId("skill-legacy-severity-warning")).toBeInTheDocument();
+    expect(screen.getByTestId("review-input-effective-severity")).toHaveTextContent("\u4e25\u91cd");
+    await userEvent.click(screen.getByTestId("review-input-submit"));
+    expect(await screen.findByTestId("review-input-max-severity-error")).toBeInTheDocument();
+    expect(writes).toHaveLength(0);
   });
 
   it("submits a datasource-scoped internal-experience note with non-blocking advisory severity", async () => {
@@ -502,7 +550,7 @@ describe("review-input dialog flows", () => {
     await userEvent.type(screen.getByTestId("review-input-knowledge-text"), "Keep the default charset.");
     expect(screen.getByTestId("knowledge-advisory-policy")).toBeInTheDocument();
     expect(screen.getByTestId("knowledge-max-severity")).toBeInTheDocument();
-    expect(screen.queryByTestId("review-input-critical-severity")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("review-input-effective-severity")).not.toBeInTheDocument();
     await userEvent.click(screen.getByTestId("review-input-submit"));
     await waitFor(() => {
       expect(writes).toHaveLength(1);
@@ -1034,8 +1082,8 @@ describe("gate: builtin skill lock badge and locked definition surface", () => {
     expect(screen.getByTestId("review-input-engine")).toBeDisabled();
     expect(screen.getByTestId("review-input-knowledge-text")).toBeDisabled();
     expect(screen.getByTestId("review-input-knowledge-text")).toBeDisabled();
-    expect(screen.getByTestId("review-input-critical-severity")).toHaveTextContent("\u4e25\u91cd");
-    expect(screen.queryByTestId(/^review-input-max-severity/)).not.toBeInTheDocument();
+    expect(screen.getByTestId("review-input-effective-severity")).toHaveTextContent("\u4e25\u91cd");
+    expect(screen.getByTestId("review-input-max-severity")).toBeDisabled();
     expect(screen.getByTestId("review-input-state-select")).toBeEnabled();
   });
 

@@ -1,7 +1,7 @@
 {
   "contract_version": 1,
-  "openapi_sha": "55c7304ea908a70e5b07be9edf156310a51fe43b6072ef49bb21b3607010e09c",
-  "zod_runtime_sha256": "54dba6381b6ebb3eedf7ce35d1da2d57957d0f64b80adb5b55d83d98c4c49968",
+  "openapi_sha": "c9727204dca47b19d2a17f122cde1b52ae2b9d801637773fc8bdb6995b477f3a",
+  "zod_runtime_sha256": "338ce5a1e6fcdc381858c0fb772a943eab2cc7c6a1a9bf4757640180b8492a36",
   "operation_id": "precheckAssistantSqlDraft",
   "case_id": "draft",
   "http_status": 200,
@@ -9,9 +9,9 @@
   "response": {
     "data": {
       "draft": {
-        "id": "00000000-0000-4000-8000-000000000096",
-        "session_id": "00000000-0000-4000-8000-000000000095",
-        "message_id": "00000000-0000-4000-8000-000000000098",
+        "id": "00000000-0000-4000-8000-000000000091",
+        "session_id": "00000000-0000-4000-8000-000000000090",
+        "message_id": "00000000-0000-4000-8000-000000000093",
         "revision": 1,
         "datasource_id": "00000000-0000-4000-8000-000000000009",
         "datasource_name": "f12-pg-target",
@@ -20,34 +20,33 @@
         "schema_name": "public",
         "statement_kind": "update",
         "risk_category": "dml",
-        "sql_text": "UPDATE \"public\".\"f12_demo\" SET \"note\" = 'b6-draft' WHERE \"id\" = 9001 RETURNING \"id\"",
-        "sql_hmac": "e40af07d3974db996c5e87251756cd5b331166820970054bf1b4ffc9f37c49ca",
+        "sql_text": "UPDATE \"public\".\"f12_demo\" SET \"note\" = 'b6-draft' WHERE \"id\" = 9001",
+        "sql_hmac": "48996222ed24ad531bbf2c9c912afbd3d5acaed96cfc0d3a311a76c0d59702c1",
         "assumptions": [
-          "假设 f12_demo_pkey 在目标库中真实存在且有效，WHERE 条件可命中该索引",
-          "假设 9001 对应的是唯一索引的等值查询，预期只影响 1 行"
+          "f12_demo_pkey 是 id 上的唯一主键索引，WHERE 条件为单值等值匹配。",
+          "语句每次仅更新一行，未附加其他过滤条件或子查询。"
         ],
         "next_steps": [
-          "在测试库对该语句执行 EXPLAIN (ANALYZE, BUFFERS) 确认走 Index Scan 且实际行数为 1",
-          "若为批量更新场景，先检查目标表的 autovacuum 配置与近期 dead tuple 比例",
-          "执行前准备好回滚用的前镜像，必要时开启回滚保护以保留自动回滚 SQL"
+          "在目标库执行 EXPLAIN (ANALYZE, BUFFERS) 验证是否实际走主键索引扫描。",
+          "检查该表的 autovacuum 配置，确认高频更新场景下死元组可被及时回收。"
         ],
         "semantic_warnings": [
-          "追加 RETURNING 不改变写入语义，但会多返回结果集，客户端需能处理",
-          "如果改用 IS DISTINCT FROM 做空更新过滤，影响行数会由 1 变为 0，会改变工单侧的行数校验结果"
+          "若在应用层循环调用该语句批量更新，建议改为批量条件以减少提交次数。",
+          "未提供执行计划，索引命中结论为静态推断，需以实测为准。"
         ],
         "referenced_tables": [
           "f12_demo"
         ],
         "submission_state": "precheck_running",
-        "ephemeral_run_id": "00000000-0000-4000-8000-000000000099",
+        "ephemeral_run_id": "00000000-0000-4000-8000-000000000094",
         "submitted_order_id": null,
         "submitted_order_display_no": null,
         "version": 2,
-        "created_at": "2026-11-25T01:04:00.000Z",
-        "updated_at": "2026-11-25T01:05:00.000Z"
+        "created_at": "2026-11-25T01:00:00.000Z",
+        "updated_at": "2026-11-25T01:01:00.000Z"
       },
-      "ephemeral_run_id": "00000000-0000-4000-8000-000000000099",
-      "result_ref": "/review-runs/00000000-0000-4000-8000-000000000099"
+      "ephemeral_run_id": "00000000-0000-4000-8000-000000000094",
+      "result_ref": "/review-runs/00000000-0000-4000-8000-000000000094"
     },
     "err_code": 0,
     "message": "ok",

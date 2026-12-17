@@ -1,7 +1,7 @@
 {
   "contract_version": 1,
-  "openapi_sha": "55c7304ea908a70e5b07be9edf156310a51fe43b6072ef49bb21b3607010e09c",
-  "zod_runtime_sha256": "54dba6381b6ebb3eedf7ce35d1da2d57957d0f64b80adb5b55d83d98c4c49968",
+  "openapi_sha": "c9727204dca47b19d2a17f122cde1b52ae2b9d801637773fc8bdb6995b477f3a",
+  "zod_runtime_sha256": "338ce5a1e6fcdc381858c0fb772a943eab2cc7c6a1a9bf4757640180b8492a36",
   "operation_id": "listPromptTools",
   "case_id": "admin",
   "http_status": 200,
@@ -10,7 +10,356 @@
     "data": {
       "items": [
         {
+          "id": "00000000-0000-4000-8000-000000000314",
+          "name": "builtin.dml-require-indexed-where",
+          "description": "UPDATE/DELETE 的 WHERE 条件必须命中已有索引前导列",
+          "state": "enabled",
+          "engine": "all",
+          "parameters": {},
+          "definition": {
+            "knowledge_text": "规则：UPDATE 或 DELETE 语句的 WHERE 条件必须至少包含一个已建索引（主键或二级索引）的前导列，禁止全部过滤列均无索引导致全表扫描。判定依据：调用 index_metadata 核对目标表已有索引的前导列，当单表 UPDATE/DELETE 的 WHERE 条件全部列均不在任何已有索引前导列中且元数据完整时输出本发现（忽略表行数估算）；索引元数据缺失或不完整时不输出。",
+            "max_severity": "critical",
+            "version": 1
+          },
+          "config_hash": "74a46b99f418f2e49ae9469f77e0633ca17f01d94eca0039ab519b703a4ffaa7",
+          "version": 1,
+          "is_builtin": true,
+          "created_at": "2026-11-25T04:54:00.000Z",
+          "updated_at": "2026-11-25T04:54:00.000Z"
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000315",
+          "name": "builtin.ddl-forbid-duplicate-index",
+          "description": "新增二级索引禁止与目标表已有索引列完全重复",
+          "state": "enabled",
+          "engine": "all",
+          "parameters": {},
+          "definition": {
+            "knowledge_text": "规则：CREATE INDEX 或 ALTER TABLE ADD INDEX/UNIQUE 新增索引的有序字段列表禁止与目标表已有索引完全重复（在非唯一索引上新增唯一索引，或 PostgreSQL 新增额外 INCLUDE 覆盖列除外）。判定依据：调用 index_metadata 核对目标表已有索引的 columns 列表，存在有序字段列表完全一致的冗余索引且元数据完整时输出本发现；索引元数据缺失或不完整时不输出。",
+            "max_severity": "critical",
+            "version": 1
+          },
+          "config_hash": "4eadd0cbbce6073065d1658aff18e285d7be567872dfecfdf062fe9368f3e59d",
+          "version": 1,
+          "is_builtin": true,
+          "created_at": "2026-11-25T04:54:00.000Z",
+          "updated_at": "2026-11-25T04:54:00.000Z"
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000316",
+          "name": "builtin.ddl-pk-named-id",
+          "description": "主键列必须命名为id",
+          "state": "enabled",
+          "engine": "all",
+          "parameters": {},
+          "definition": {
+            "knowledge_text": "规则：主键列必须命名为id（旧DDLPrimaryKeyMust）。判定依据：ddl_pk_named_id=false时输出本发现；主键列名不可解析时不输出。",
+            "max_severity": "critical",
+            "version": 1
+          },
+          "config_hash": "5e8e2e56b466ef0668044038718efb7d234400c4cef6b156bdea8b2169653a49",
+          "version": 2,
+          "is_builtin": true,
+          "created_at": "2026-11-25T04:55:00.000Z",
+          "updated_at": "2026-11-25T04:56:00.000Z"
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000317",
+          "name": "builtin.ddl-forbid-foreign-key",
+          "description": "禁止外键",
+          "state": "enabled",
+          "engine": "all",
+          "parameters": {},
+          "definition": {
+            "knowledge_text": "规则：禁止外键（旧DDLEnableForeignKey）。判定依据：ddl_has_foreign_key=true时输出本发现。",
+            "max_severity": "critical",
+            "version": 1
+          },
+          "config_hash": "64ad9cc80cd1aef44f061bc78b5c0441aa6e96d0053815c88d6cfb393e21fdaa",
+          "version": 2,
+          "is_builtin": true,
+          "created_at": "2026-11-25T04:55:00.000Z",
+          "updated_at": "2026-11-25T04:56:00.000Z"
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000318",
+          "name": "builtin.ddl-max-char-length",
+          "description": "CHAR字段长度不得超过{{max_char_length}}",
+          "state": "enabled",
+          "engine": "all",
+          "parameters": {
+            "max_char_length": 10,
+            "max_varchar_length": 1024
+          },
+          "definition": {
+            "knowledge_text": "规则：CHAR长度不得超过{{max_char_length}}且VARCHAR不得超过{{max_varchar_length}}（旧DDLMaxCharLength）。判定依据：ddl_max_char_length大于{{max_char_length}}或ddl_max_varchar_length大于{{max_varchar_length}}时输出本发现（MySQL受65535B行宽与5.7/8.0索引前缀767/3072B限制；PG不推荐定长CHAR且VARCHAR走TOAST）。",
+            "max_severity": "critical",
+            "version": 1
+          },
+          "config_hash": "9303994e643c3c3432798a5cba39ea2e8c7d6c9763afee93a221aaedf301bb8c",
+          "version": 2,
+          "is_builtin": true,
+          "created_at": "2026-11-25T04:55:00.000Z",
+          "updated_at": "2026-11-25T04:56:00.000Z"
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000319",
+          "name": "builtin.ddl-pk-integer",
+          "description": "主键列必须为整数类型",
+          "state": "enabled",
+          "engine": "all",
+          "parameters": {},
+          "definition": {
+            "knowledge_text": "规则：主键列必须为整数类型（旧DDLAllowPRINotInt）。判定依据：ddl_pk_is_integer=false时输出本发现（MySQL支持INT/BIGINT等，PostgreSQL支持INT4/INT8/SERIAL/BIGSERIAL及GENERATED AS IDENTITY，PG 10+优先IDENTITY）；类型不可解析时不输出。",
+            "max_severity": "critical",
+            "version": 1
+          },
+          "config_hash": "dfffa5d350f7cdae08fee6caf00bceaab837e319110f20b826afdfe55fd57a9f",
+          "version": 2,
+          "is_builtin": true,
+          "created_at": "2026-11-25T04:55:00.000Z",
+          "updated_at": "2026-11-25T04:56:00.000Z"
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000320",
+          "name": "builtin.max-statement-size",
+          "description": "单条语句尺寸不得超过{{max_statement_bytes}}字节",
+          "state": "enabled",
+          "engine": "all",
+          "parameters": {
+            "max_statement_bytes": 262144
+          },
+          "definition": {
+            "knowledge_text": "规则：单条语句尺寸不得超过{{max_statement_bytes}}字节。判定依据：statistics.max_statement_bytes大于{{max_statement_bytes}}时输出本发现。",
+            "max_severity": "critical",
+            "version": 1
+          },
+          "config_hash": "6605e0182e9ffc5a95fc7a29e4ab0fc643270bf688704c3195b21f8a34599dbd",
+          "version": 2,
+          "is_builtin": true,
+          "created_at": "2026-11-25T04:55:00.000Z",
+          "updated_at": "2026-11-25T04:56:00.000Z"
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000321",
+          "name": "builtin.ddl-forbid-column-position-change",
+          "description": "ALTER禁止AFTER/FIRST列位置调整",
+          "state": "enabled",
+          "engine": "mysql",
+          "parameters": {},
+          "definition": {
+            "knowledge_text": "规则：MySQL ALTER TABLE禁止使用AFTER/FIRST调整列顺序（旧DDLAllowChangeColumnPosition；PostgreSQL无此语法）。判定依据：ddl_changes_column_position=true时输出本发现。",
+            "max_severity": "critical",
+            "version": 1
+          },
+          "config_hash": "c5db887f1c26baa55c3c78929f5d549c56f0593753fed6dac840482856dfd05c",
+          "version": 2,
+          "is_builtin": true,
+          "created_at": "2026-11-25T04:55:00.000Z",
+          "updated_at": "2026-11-25T04:56:00.000Z"
+        },
+        {
           "id": "00000000-0000-4000-8000-000000000322",
+          "name": "builtin.dml-forbid-subselect",
+          "description": "DML语句禁止内嵌SELECT子查询",
+          "state": "enabled",
+          "engine": "all",
+          "parameters": {},
+          "definition": {
+            "knowledge_text": "规则：DML语句禁止内嵌SELECT子查询（旧DMLSelect）。判定依据：statistics.dml_has_subselect=true时输出本发现。",
+            "max_severity": "critical",
+            "version": 1
+          },
+          "config_hash": "adae77c1c2ee496a1b53cd77d5bdcc15fd2dc0b21f61be1de193dc7473a1406f",
+          "version": 2,
+          "is_builtin": true,
+          "created_at": "2026-11-25T04:55:00.000Z",
+          "updated_at": "2026-11-25T04:56:00.000Z"
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000323",
+          "name": "builtin.forbid-truncate",
+          "description": "禁止TRUNCATE语句",
+          "state": "enabled",
+          "engine": "all",
+          "parameters": {},
+          "definition": {
+            "knowledge_text": "规则：禁止TRUNCATE语句（MySQL会隐式提交不可回滚并重置自增；PostgreSQL立即持ACCESS EXCLUSIVE锁且CASCADE会级联清表）。判定依据：representative_shape中op=truncate时输出本发现。",
+            "max_severity": "critical",
+            "version": 1
+          },
+          "config_hash": "ebc5eb81f6bd3477458a791878c18429c7e3b889c2b04a2748943398af44aeb9",
+          "version": 2,
+          "is_builtin": true,
+          "created_at": "2026-11-25T04:55:00.000Z",
+          "updated_at": "2026-11-25T04:56:00.000Z"
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000324",
+          "name": "builtin.ddl-require-table-comment",
+          "description": "CREATE TABLE必须携带表注释",
+          "state": "enabled",
+          "engine": "all",
+          "parameters": {},
+          "definition": {
+            "knowledge_text": "规则：新建表必须携带表注释（旧DDLCheckTableComment）。判定依据：MySQL建表检查表选项COMMENT（statistics.ddl_table_comment_present=false时输出）；PostgreSQL不支持表内COMMENT，须通过配套COMMENT ON TABLE语句补充，无配套表注释时输出本发现。",
+            "max_severity": "critical",
+            "version": 1
+          },
+          "config_hash": "47c88805bd8f0a2ca858e5be069a1a6faac4c47b19bbd0da87c84627e74c5683",
+          "version": 2,
+          "is_builtin": true,
+          "created_at": "2026-11-25T04:55:00.000Z",
+          "updated_at": "2026-11-25T04:56:00.000Z"
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000325",
+          "name": "builtin.ddl-index-name-prefix",
+          "description": "索引名必须以idx_或uniq_开头",
+          "state": "enabled",
+          "engine": "all",
+          "parameters": {},
+          "definition": {
+            "knowledge_text": "规则：二级索引名必须以idx_（普通索引）或uniq_（唯一索引）开头（旧DDLIndexNameSpec）。判定依据：MySQL表内KEY/INDEX及MySQL/PostgreSQL独立CREATE [UNIQUE] INDEX满足ddl_index_prefix_conformant=false时输出本发现。",
+            "max_severity": "critical",
+            "version": 1
+          },
+          "config_hash": "590bd31e65070ccf589c860a32fcfb334348b49ead2ef8f619b2c223c7bdf768",
+          "version": 2,
+          "is_builtin": true,
+          "created_at": "2026-11-25T04:55:00.000Z",
+          "updated_at": "2026-11-25T04:56:00.000Z"
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000326",
+          "name": "builtin.ddl-allow-create-view",
+          "description": "CREATE VIEW需阻断复核",
+          "state": "enabled",
+          "engine": "all",
+          "parameters": {},
+          "definition": {
+            "knowledge_text": "规则：CREATE VIEW需阻断复核（旧AllowCreateView）。判定依据：ddl_is_create_view=true时输出本发现。",
+            "max_severity": "critical",
+            "version": 1
+          },
+          "config_hash": "435e781402c628cf8adc7ee07fe352bdeabdfd7b0fb812183b2dbf7188f07ab2",
+          "version": 2,
+          "is_builtin": true,
+          "created_at": "2026-11-25T04:55:00.000Z",
+          "updated_at": "2026-11-25T04:56:00.000Z"
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000327",
+          "name": "builtin.ddl-forbid-unnamed-index",
+          "description": "索引必须显式命名",
+          "state": "enabled",
+          "engine": "all",
+          "parameters": {},
+          "definition": {
+            "knowledge_text": "规则：索引必须显式命名（旧DDLEnableNullIndexName）。判定依据：MySQL表内匿名KEY/INDEX或PostgreSQL匿名CREATE INDEX ON存在未命名索引（ddl_index_unnamed_count大于0）时输出本发现。",
+            "max_severity": "critical",
+            "version": 1
+          },
+          "config_hash": "315ae2e4f8baa1257f2a5db351d95b3ebb3d44591827d97986b50ad624a7a1a8",
+          "version": 2,
+          "is_builtin": true,
+          "created_at": "2026-11-25T04:55:00.000Z",
+          "updated_at": "2026-11-25T04:56:00.000Z"
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000328",
+          "name": "builtin.ddl-forbid-drop-database",
+          "description": "禁止DROP DATABASE",
+          "state": "enabled",
+          "engine": "all",
+          "parameters": {},
+          "definition": {
+            "knowledge_text": "规则：禁止DROP DATABASE或PostgreSQL DROP SCHEMA（尤其带CASCADE级联删对象）（旧DDLEnableDropDatabase）。判定依据：ddl_drop_target=database时输出本发现。",
+            "max_severity": "critical",
+            "version": 1
+          },
+          "config_hash": "0d8c21f02850d7b8eea91bf61233c5c732ec6a7873339ca1b9452090a122213c",
+          "version": 2,
+          "is_builtin": true,
+          "created_at": "2026-11-25T04:55:00.000Z",
+          "updated_at": "2026-11-25T04:56:00.000Z"
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000329",
+          "name": "builtin.ddl-allow-partition",
+          "description": "分区表需复核",
+          "state": "enabled",
+          "engine": "all",
+          "parameters": {},
+          "definition": {
+            "knowledge_text": "规则：分区表需复核（旧AllowCreatePartition；MySQL分区键须含全部唯一键且不支持外键，PostgreSQL 10+声明式分区需管理子分区且12+才支持外键）。判定依据：ddl_has_partition=true时输出本发现。",
+            "max_severity": "critical",
+            "version": 1
+          },
+          "config_hash": "064515dadda873b81c6935a7c71eda585230828f88c52213e9b5a15b14c46ed6",
+          "version": 2,
+          "is_builtin": true,
+          "created_at": "2026-11-25T04:55:00.000Z",
+          "updated_at": "2026-11-25T04:56:00.000Z"
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000330",
+          "name": "builtin.ddl-forbid-drop-other",
+          "description": "DROP视图/索引/触发器/存储过程/函数需阻断复核",
+          "state": "enabled",
+          "engine": "all",
+          "parameters": {},
+          "definition": {
+            "knowledge_text": "规则：DROP视图/物化视图/索引/触发器/序列/自定义类型/存储过程/函数需阻断复核。判定依据：ddl_drop_target为view/index/trigger/procedure/function/other时输出本发现。",
+            "max_severity": "critical",
+            "version": 1
+          },
+          "config_hash": "37eeea2fb40610242bedff1f93e858be876a2aa3511161fba6957904672488f8",
+          "version": 2,
+          "is_builtin": true,
+          "created_at": "2026-11-25T04:55:00.000Z",
+          "updated_at": "2026-11-25T04:56:00.000Z"
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000331",
+          "name": "builtin.dml-insert-forbid-null",
+          "description": "INSERT禁止显式插入NULL字面值",
+          "state": "enabled",
+          "engine": "all",
+          "parameters": {},
+          "definition": {
+            "knowledge_text": "规则：INSERT禁止显式插入NULL字面值（旧DMLAllowInsertNull）。判定依据：statistics.insert_has_null_literal=true时输出本发现。",
+            "max_severity": "critical",
+            "version": 1
+          },
+          "config_hash": "337afd1ebd4cfc8ff6ee7e20a06be643ccff770bb5f47f5c8246dd1382e0ee3e",
+          "version": 2,
+          "is_builtin": true,
+          "created_at": "2026-11-25T04:55:00.000Z",
+          "updated_at": "2026-11-25T04:56:00.000Z"
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000332",
+          "name": "builtin.max-group-statement-count",
+          "description": "同构语句组合并后的语句数量不得超过{{max_group_statements}}",
+          "state": "enabled",
+          "engine": "all",
+          "parameters": {
+            "max_group_statements": 10000
+          },
+          "definition": {
+            "knowledge_text": "规则：同构语句组合并后的语句数量不得超过{{max_group_statements}}。判定依据：statement_count大于{{max_group_statements}}时输出本发现。",
+            "max_severity": "critical",
+            "version": 1
+          },
+          "config_hash": "5e7564fc58d46cfd3a6bbcadb557f6b6f6133fe4b74381a601bf988aa788f2c4",
+          "version": 2,
+          "is_builtin": true,
+          "created_at": "2026-11-25T04:55:00.000Z",
+          "updated_at": "2026-11-25T04:56:00.000Z"
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000333",
           "name": "builtin.ddl-charset-allowlist",
           "description": "字符集必须在允许列表内",
           "state": "disabled",
@@ -22,63 +371,54 @@
             ]
           },
           "definition": {
-            "knowledge_text": "规则：字符集必须在允许列表内（旧SupportCharset；默认禁用，启用后按列表判定）。判定依据：ddl_charset存在且不在{{allowed_charsets}}内时输出本发现；未声明字符集不输出。",
-            "max_severity": "medium",
+            "knowledge_text": "规则：MySQL字符集必须在允许列表内（旧SupportCharset；默认禁用，MySQL 8.0+优先utf8mb4，utf8即utf8mb3已废弃）。判定依据：ddl_charset存在且不在{{allowed_charsets}}内时输出本发现；未声明字符集不输出。",
+            "max_severity": "critical",
             "version": 1
           },
-          "config_hash": "44db1a17b4b4ad99571026746c769a98c63fd096a3f83d8d292999a744e5e62a",
-          "version": 1,
+          "config_hash": "15d84115ffc92ee13d61fa26f4a003e7ac36de21c903ee5e087b2a9515612c0b",
+          "version": 2,
           "is_builtin": true,
-          "created_at": "2026-11-25T04:59:00.000Z",
-          "updated_at": "2026-11-25T04:59:00.000Z"
+          "created_at": "2026-11-25T04:55:00.000Z",
+          "updated_at": "2026-11-25T04:56:00.000Z"
         },
         {
-          "id": "00000000-0000-4000-8000-000000000323",
-          "name": "builtin.ddl-max-index-count",
-          "description": "单表索引数不得超过{{max_index_count}}",
+          "id": "00000000-0000-4000-8000-000000000334",
+          "name": "builtin.ddl-pk-auto-increment",
+          "description": "主键必须为自增列",
+          "state": "enabled",
+          "engine": "mysql",
+          "parameters": {},
+          "definition": {
+            "knowledge_text": "规则：主键必须为自增列（旧DDLEnableAutoIncrement）。判定依据：ddl_has_primary_key=true且ddl_has_auto_increment=false时输出本发现。",
+            "max_severity": "critical",
+            "version": 1
+          },
+          "config_hash": "3d4e911d7dd2f6a893f73321f2bc70afbe47612f19ccd64743161d4631cb5ced",
+          "version": 2,
+          "is_builtin": true,
+          "created_at": "2026-11-25T04:55:00.000Z",
+          "updated_at": "2026-11-25T04:56:00.000Z"
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000335",
+          "name": "builtin.dml-require-where",
+          "description": "UPDATE或DELETE必须携带WHERE条件",
           "state": "enabled",
           "engine": "all",
-          "parameters": {
-            "max_index_count": 5
-          },
+          "parameters": {},
           "definition": {
-            "knowledge_text": "规则：单表索引数不得超过{{max_index_count}}。判定依据：ddl_index_count大于{{max_index_count}}时输出本发现。",
-            "max_severity": "medium",
+            "knowledge_text": "规则：UPDATE或DELETE必须携带WHERE条件。判定依据：组的representative_shape中where=false（statistics.unbounded_mutation=true）且op为update或delete时输出本发现；事实缺失不输出。",
+            "max_severity": "critical",
             "version": 1
           },
-          "config_hash": "7120e5b669d9ad0971f524ae87e08e9f86c4291c2314f8448a1e35c87bec0cd4",
-          "version": 1,
+          "config_hash": "6723d8d331c3d6dc47b25e897821550362fff4c69aa076b3492410e005c14fc3",
+          "version": 2,
           "is_builtin": true,
-          "created_at": "2026-11-25T04:59:00.000Z",
-          "updated_at": "2026-11-25T04:59:00.000Z"
+          "created_at": "2026-11-25T04:55:00.000Z",
+          "updated_at": "2026-11-25T04:56:00.000Z"
         },
         {
-          "id": "00000000-0000-4000-8000-000000000324",
-          "name": "builtin.ddl-collation-allowlist",
-          "description": "排序规则必须在允许列表内",
-          "state": "disabled",
-          "engine": "mysql",
-          "parameters": {
-            "allowed_collations": [
-              "utf8mb4_general_ci",
-              "utf8mb4_bin",
-              "utf8_general_ci",
-              "utf8_bin"
-            ]
-          },
-          "definition": {
-            "knowledge_text": "规则：排序规则必须在允许列表内（旧SupportCollation；默认禁用）。判定依据：ddl_collation存在且不在{{allowed_collations}}内时输出本发现；未声明不输出。",
-            "max_severity": "medium",
-            "version": 1
-          },
-          "config_hash": "fa11a351865471d80ec9fff36a79681f09567bc2a4db2f2722000e3d06f821f1",
-          "version": 1,
-          "is_builtin": true,
-          "created_at": "2026-11-25T04:59:00.000Z",
-          "updated_at": "2026-11-25T04:59:00.000Z"
-        },
-        {
-          "id": "00000000-0000-4000-8000-000000000325",
+          "id": "00000000-0000-4000-8000-000000000336",
           "name": "builtin.max-in-value-count",
           "description": "单条语句IN列表字面值数量不得超过{{max_in_values}}",
           "state": "enabled",
@@ -88,53 +428,17 @@
           },
           "definition": {
             "knowledge_text": "规则：单条语句IN列表字面值数量不得超过{{max_in_values}}。判定依据：statistics.in_value_count_max大于{{max_in_values}}时输出本发现。",
-            "max_severity": "medium",
+            "max_severity": "critical",
             "version": 1
           },
-          "config_hash": "2b718ddac9f8ed16996525ee31c694c9fad4c99c7ec3e4cf09c9b04ef6e8e3ba",
-          "version": 1,
+          "config_hash": "8e7a902980d9dd56d375e978fe7903e0ec476770279283b6263c1c98f0fac714",
+          "version": 2,
           "is_builtin": true,
-          "created_at": "2026-11-25T04:59:00.000Z",
-          "updated_at": "2026-11-25T04:59:00.000Z"
+          "created_at": "2026-11-25T04:55:00.000Z",
+          "updated_at": "2026-11-25T04:56:00.000Z"
         },
         {
-          "id": "00000000-0000-4000-8000-000000000326",
-          "name": "builtin.ddl-forbid-drop-table",
-          "description": "禁止DROP TABLE",
-          "state": "enabled",
-          "engine": "all",
-          "parameters": {},
-          "definition": {
-            "knowledge_text": "规则：禁止DROP TABLE（旧DDLEnableDropTable）。判定依据：ddl_drop_target=table时输出本发现。",
-            "max_severity": "high",
-            "version": 1
-          },
-          "config_hash": "79433bb81b1e9064cdbbcf05aa98b7118d2aa4256e47aad674f5c7acc9e776e3",
-          "version": 1,
-          "is_builtin": true,
-          "created_at": "2026-11-25T04:59:00.000Z",
-          "updated_at": "2026-11-25T04:59:00.000Z"
-        },
-        {
-          "id": "00000000-0000-4000-8000-000000000327",
-          "name": "builtin.ddl-autoincrement-init-one",
-          "description": "自增初始值必须为1",
-          "state": "enabled",
-          "engine": "mysql",
-          "parameters": {},
-          "definition": {
-            "knowledge_text": "规则：自增初始值必须为1（旧DDLEnableAutoincrementInit）。判定依据：ddl_autoincrement_init_one=false时输出本发现；未显式设置初始值（键缺失）不输出。",
-            "max_severity": "medium",
-            "version": 1
-          },
-          "config_hash": "6e1258580f528f74ea8652321f9a271229852690a8a07b0543fc0ea6407362eb",
-          "version": 1,
-          "is_builtin": true,
-          "created_at": "2026-11-25T04:59:00.000Z",
-          "updated_at": "2026-11-25T04:59:00.000Z"
-        },
-        {
-          "id": "00000000-0000-4000-8000-000000000328",
+          "id": "00000000-0000-4000-8000-000000000337",
           "name": "builtin.ddl-max-affect-rows",
           "description": "DDL作用表行数不得超过{{max_ddl_affect_rows}}",
           "state": "enabled",
@@ -143,439 +447,72 @@
             "max_ddl_affect_rows": 1000
           },
           "definition": {
-            "knowledge_text": "规则：DDL作用表行数不得超过{{max_ddl_affect_rows}}。判定依据：调用table_statistics工具取得目标表行数；行数大于{{max_ddl_affect_rows}}时输出本发现；无法取得事实时不输出并注明unknown。",
-            "max_severity": "medium",
-            "version": 1
-          },
-          "config_hash": "15984e11127f2473d9de3d9a65a0c0d9e2b5609e3e2404165aa249a143739b7e",
-          "version": 1,
-          "is_builtin": true,
-          "created_at": "2026-11-25T04:59:00.000Z",
-          "updated_at": "2026-11-25T04:59:00.000Z"
-        },
-        {
-          "id": "00000000-0000-4000-8000-000000000329",
-          "name": "builtin.dml-forbid-limit",
-          "description": "UPDATE/DELETE语句禁止使用LIMIT子句",
-          "state": "enabled",
-          "engine": "mysql",
-          "parameters": {},
-          "definition": {
-            "knowledge_text": "规则：UPDATE/DELETE语句禁止使用LIMIT子句（旧DMLAllowLimitSTMT）。判定依据：statistics.dml_has_limit=true时输出本发现。",
-            "max_severity": "medium",
-            "version": 1
-          },
-          "config_hash": "9b104010bcd4d3e0eba84e45f2d3b35a7e26394a2d7248817e952c6af44198d4",
-          "version": 1,
-          "is_builtin": true,
-          "created_at": "2026-11-25T04:59:00.000Z",
-          "updated_at": "2026-11-25T04:59:00.000Z"
-        },
-        {
-          "id": "00000000-0000-4000-8000-000000000330",
-          "name": "builtin.dml-insert-max-batch-rows",
-          "description": "单条INSERT批量行数/单行字段数不得超过{{max_batch_rows}}",
-          "state": "enabled",
-          "engine": "all",
-          "parameters": {
-            "max_batch_rows": 1000
-          },
-          "definition": {
-            "knowledge_text": "规则：单条INSERT批量行数/单行字段数不得超过{{max_batch_rows}}（旧DMLMaxInsertRows）。判定依据：statistics.values_row_count_max大于{{max_batch_rows}}时输出本发现。",
-            "max_severity": "medium",
-            "version": 1
-          },
-          "config_hash": "6f0ed671b0afa0b7de46de674bcfecb807b338de13c3b4afcb7ab6c30a932416",
-          "version": 1,
-          "is_builtin": true,
-          "created_at": "2026-11-25T04:59:00.000Z",
-          "updated_at": "2026-11-25T04:59:00.000Z"
-        },
-        {
-          "id": "00000000-0000-4000-8000-000000000331",
-          "name": "builtin.dml-forbid-subselect",
-          "description": "DML语句禁止内嵌SELECT子查询",
-          "state": "enabled",
-          "engine": "all",
-          "parameters": {},
-          "definition": {
-            "knowledge_text": "规则：DML语句禁止内嵌SELECT子查询（旧DMLSelect）。判定依据：statistics.dml_has_subselect=true时输出本发现。",
-            "max_severity": "medium",
-            "version": 1
-          },
-          "config_hash": "b4ba491da4686a984f3decab9228a0918a9ce8bd06057a20c057a2e87c0d88d6",
-          "version": 1,
-          "is_builtin": true,
-          "created_at": "2026-11-25T04:59:00.000Z",
-          "updated_at": "2026-11-25T04:59:00.000Z"
-        },
-        {
-          "id": "00000000-0000-4000-8000-000000000332",
-          "name": "builtin.ddl-column-nullable-check",
-          "description": "列应显式声明NOT NULL",
-          "state": "enabled",
-          "engine": "all",
-          "parameters": {},
-          "definition": {
-            "knowledge_text": "规则：列应显式声明NOT NULL（旧DDLCheckColumnNullable）。判定依据：ddl_column_count减ddl_not_null_count大于0时输出本发现；事实缺失不输出。",
-            "max_severity": "medium",
-            "version": 1
-          },
-          "config_hash": "3f21f1a0a6d3a2246bbc417416c7e47da002abeb7085ef9bff9b55ef6a4efe67",
-          "version": 1,
-          "is_builtin": true,
-          "created_at": "2026-11-25T04:59:00.000Z",
-          "updated_at": "2026-11-25T04:59:00.000Z"
-        },
-        {
-          "id": "00000000-0000-4000-8000-000000000333",
-          "name": "builtin.ddl-index-name-prefix",
-          "description": "索引名必须以idx_或uniq_开头",
-          "state": "enabled",
-          "engine": "all",
-          "parameters": {},
-          "definition": {
-            "knowledge_text": "规则：索引名必须以idx_或uniq_开头（旧DDLIndexNameSpec）。判定依据：ddl_index_prefix_conformant=false时输出本发现。",
-            "max_severity": "low",
-            "version": 1
-          },
-          "config_hash": "51ac6def502591b5a5b001230ea9336dc3d49a9f3586b2237460d6a2b93ca21f",
-          "version": 1,
-          "is_builtin": true,
-          "created_at": "2026-11-25T04:59:00.000Z",
-          "updated_at": "2026-11-25T04:59:00.000Z"
-        },
-        {
-          "id": "00000000-0000-4000-8000-000000000334",
-          "name": "builtin.ddl-forbid-foreign-key",
-          "description": "禁止外键",
-          "state": "enabled",
-          "engine": "all",
-          "parameters": {},
-          "definition": {
-            "knowledge_text": "规则：禁止外键（旧DDLEnableForeignKey）。判定依据：ddl_has_foreign_key=true时输出本发现。",
-            "max_severity": "high",
-            "version": 1
-          },
-          "config_hash": "be00ee52f201c2c893d8871e9904e3786d2e094d8958458a693d645c778ba880",
-          "version": 1,
-          "is_builtin": true,
-          "created_at": "2026-11-25T04:59:00.000Z",
-          "updated_at": "2026-11-25T04:59:00.000Z"
-        },
-        {
-          "id": "00000000-0000-4000-8000-000000000335",
-          "name": "builtin.ddl-float-double-decimal",
-          "description": "float/double应改为decimal",
-          "state": "enabled",
-          "engine": "all",
-          "parameters": {},
-          "definition": {
-            "knowledge_text": "规则：float/double应改为decimal（旧DDLCheckFloatDouble）。判定依据：ddl_has_float_double=true时输出本发现。",
-            "max_severity": "medium",
-            "version": 1
-          },
-          "config_hash": "bd7fff9983ab336c04ad08f490c876c32356ac44f7e73f01eb7c80e6eabe1058",
-          "version": 1,
-          "is_builtin": true,
-          "created_at": "2026-11-25T04:59:00.000Z",
-          "updated_at": "2026-11-25T04:59:00.000Z"
-        },
-        {
-          "id": "00000000-0000-4000-8000-000000000336",
-          "name": "builtin.ddl-pk-integer",
-          "description": "主键列必须为整数类型",
-          "state": "enabled",
-          "engine": "all",
-          "parameters": {},
-          "definition": {
-            "knowledge_text": "规则：主键列必须为整数类型（旧DDLAllowPRINotInt）。判定依据：ddl_pk_is_integer=false时输出本发现；类型不可解析时不输出。",
-            "max_severity": "low",
-            "version": 1
-          },
-          "config_hash": "a00732ba8dc040eb11097b9c0f71851299464151672aacd249f06e13ad15475e",
-          "version": 1,
-          "is_builtin": true,
-          "created_at": "2026-11-25T04:59:00.000Z",
-          "updated_at": "2026-11-25T04:59:00.000Z"
-        },
-        {
-          "id": "00000000-0000-4000-8000-000000000337",
-          "name": "builtin.ddl-pk-named-id",
-          "description": "主键列必须命名为id",
-          "state": "enabled",
-          "engine": "all",
-          "parameters": {},
-          "definition": {
-            "knowledge_text": "规则：主键列必须命名为id（旧DDLPrimaryKeyMust）。判定依据：ddl_pk_named_id=false时输出本发现；主键列名不可解析时不输出。",
-            "max_severity": "low",
-            "version": 1
-          },
-          "config_hash": "f27d134a68f33ef24beeba14741c393bc1947c3eb0290e49a64224a2796bca62",
-          "version": 1,
-          "is_builtin": true,
-          "created_at": "2026-11-25T04:59:00.000Z",
-          "updated_at": "2026-11-25T04:59:00.000Z"
-        },
-        {
-          "id": "00000000-0000-4000-8000-000000000338",
-          "name": "builtin.forbid-truncate",
-          "description": "禁止TRUNCATE语句",
-          "state": "enabled",
-          "engine": "all",
-          "parameters": {},
-          "definition": {
-            "knowledge_text": "规则：禁止TRUNCATE语句。判定依据：representative_shape中op=truncate时输出本发现。",
+            "knowledge_text": "规则：DDL作用表行数不得超过{{max_ddl_affect_rows}}。判定依据：调用table_statistics取得估算行数（PG来自reltuples）大于{{max_ddl_affect_rows}}时输出本发现；建议结合版本评估MySQL 8.0 INSTANT或PG 11+常量DEFAULT仅改元数据与全表重写锁表风险；无法取得事实时不输出并注明unknown。",
             "max_severity": "critical",
             "version": 1
           },
-          "config_hash": "472823e3d4cbfc6c6569478442fa97119c31bba38235045377106adc0366041e",
-          "version": 1,
+          "config_hash": "4c4d470c333cf622925bb3420d269d23f3fc2b6e0666a63320bb88e966cd2366",
+          "version": 2,
           "is_builtin": true,
-          "created_at": "2026-11-25T04:59:00.000Z",
-          "updated_at": "2026-11-25T04:59:00.000Z"
+          "created_at": "2026-11-25T04:55:00.000Z",
+          "updated_at": "2026-11-25T04:56:00.000Z"
         },
         {
-          "id": "00000000-0000-4000-8000-000000000339",
-          "name": "builtin.max-affect-rows",
-          "description": "语句预估影响行数不得超过{{max_affect_rows}}",
-          "state": "enabled",
-          "engine": "all",
-          "parameters": {
-            "max_affect_rows": 1000
-          },
-          "definition": {
-            "knowledge_text": "规则：语句预估影响行数不得超过{{max_affect_rows}}。判定依据：调用safe_explain工具取得EstimatedRows事实；EstimatedRows大于{{max_affect_rows}}时输出本发现；无法取得事实时不输出并注明unknown。",
-            "max_severity": "high",
-            "version": 1
-          },
-          "config_hash": "eaf7ab48342d981ffa6d7bc90d68cfc066a29c904884bd07f06686dea9a63713",
-          "version": 1,
-          "is_builtin": true,
-          "created_at": "2026-11-25T04:59:00.000Z",
-          "updated_at": "2026-11-25T04:59:00.000Z"
-        },
-        {
-          "id": "00000000-0000-4000-8000-000000000340",
-          "name": "builtin.ddl-multi-alter",
-          "description": "单个工单禁止多条ALTER",
-          "state": "enabled",
-          "engine": "all",
-          "parameters": {},
-          "definition": {
-            "knowledge_text": "规则：单个工单禁止多条ALTER（旧DDLAllowMultiAlter）。判定依据：上下文中全部alter组的statement_count之和大于1时输出本发现（对每个alter组各输出一次）。",
-            "max_severity": "low",
-            "version": 1
-          },
-          "config_hash": "76f9ba6a56b9bc357768c789f1057fffd745e491f519f8692e758e12a19e8571",
-          "version": 1,
-          "is_builtin": true,
-          "created_at": "2026-11-25T04:59:00.000Z",
-          "updated_at": "2026-11-25T04:59:00.000Z"
-        },
-        {
-          "id": "00000000-0000-4000-8000-000000000341",
-          "name": "builtin.ddl-pk-auto-increment",
-          "description": "主键必须为自增列",
+          "id": "00000000-0000-4000-8000-000000000338",
+          "name": "builtin.ddl-autoincrement-unsigned",
+          "description": "自增列必须声明UNSIGNED",
           "state": "enabled",
           "engine": "mysql",
           "parameters": {},
           "definition": {
-            "knowledge_text": "规则：主键必须为自增列（旧DDLEnableAutoIncrement）。判定依据：ddl_has_primary_key=true且ddl_has_auto_increment=false时输出本发现。",
-            "max_severity": "medium",
+            "knowledge_text": "规则：自增列必须声明UNSIGNED（旧DDLEnableAutoincrementUnsigned）。判定依据：ddl_has_auto_increment=true且ddl_autoincrement_unsigned=false时输出本发现。",
+            "max_severity": "critical",
             "version": 1
           },
-          "config_hash": "cdafa8c9fc74d1f70964b693649d7442075f3a437b8a5f0f88d98368561cfedd",
-          "version": 1,
+          "config_hash": "613b5a4d9e8b904a661834a1c672cfb00573214a7da9f2d7e8c4a5deb2d66f48",
+          "version": 2,
           "is_builtin": true,
-          "created_at": "2026-11-25T04:59:00.000Z",
-          "updated_at": "2026-11-25T04:59:00.000Z"
+          "created_at": "2026-11-25T04:55:00.000Z",
+          "updated_at": "2026-11-25T04:56:00.000Z"
         },
         {
-          "id": "00000000-0000-4000-8000-000000000342",
-          "name": "builtin.ddl-allow-create-view",
-          "description": "CREATE VIEW需阻断复核",
-          "state": "enabled",
-          "engine": "all",
-          "parameters": {},
-          "definition": {
-            "knowledge_text": "规则：CREATE VIEW需阻断复核（旧AllowCreateView）。判定依据：ddl_is_create_view=true时输出本发现。",
-            "max_severity": "medium",
-            "version": 1
-          },
-          "config_hash": "763c94b1b210157da50c15b653f1407708d26f299cb72f2d5ffbf8470d1d6149",
-          "version": 1,
-          "is_builtin": true,
-          "created_at": "2026-11-25T04:59:00.000Z",
-          "updated_at": "2026-11-25T04:59:00.000Z"
-        },
-        {
-          "id": "00000000-0000-4000-8000-000000000343",
-          "name": "builtin.ddl-special-type",
-          "description": "特殊类型需复核",
-          "state": "enabled",
-          "engine": "all",
-          "parameters": {},
-          "definition": {
-            "knowledge_text": "规则：特殊类型需复核（旧AllowSpecialType）。判定依据：ddl_has_special_type=true时输出本发现。",
-            "max_severity": "medium",
-            "version": 1
-          },
-          "config_hash": "eb21806f34c83f01c966980d0505e0cac58cce3cd338b008cc2b292e9b5c8fb2",
-          "version": 1,
-          "is_builtin": true,
-          "created_at": "2026-11-25T04:59:00.000Z",
-          "updated_at": "2026-11-25T04:59:00.000Z"
-        },
-        {
-          "id": "00000000-0000-4000-8000-000000000344",
-          "name": "builtin.ddl-forbid-unnamed-index",
-          "description": "索引必须显式命名",
-          "state": "enabled",
-          "engine": "all",
-          "parameters": {},
-          "definition": {
-            "knowledge_text": "规则：索引必须显式命名（旧DDLEnableNullIndexName）。判定依据：ddl_index_unnamed_count大于0时输出本发现。",
-            "max_severity": "medium",
-            "version": 1
-          },
-          "config_hash": "157bd5471ab7f4e7325d035b97c05814272be695358dfb647eb88e8fe33c76b7",
-          "version": 1,
-          "is_builtin": true,
-          "created_at": "2026-11-25T04:59:00.000Z",
-          "updated_at": "2026-11-25T04:59:00.000Z"
-        },
-        {
-          "id": "00000000-0000-4000-8000-000000000345",
+          "id": "00000000-0000-4000-8000-000000000339",
           "name": "builtin.ddl-forbid-column-type-change",
           "description": "ALTER禁止MODIFY/CHANGE列类型",
           "state": "enabled",
           "engine": "all",
           "parameters": {},
           "definition": {
-            "knowledge_text": "规则：ALTER禁止MODIFY/CHANGE列类型（旧DDLAllowColumnType）。判定依据：ddl_alters_column_type=true时输出本发现。",
-            "max_severity": "medium",
+            "knowledge_text": "规则：ALTER禁止直接修改列类型（旧DDLAllowColumnType）。判定依据：MySQL检测MODIFY/CHANGE列类型或PostgreSQL检测ALTER COLUMN TYPE（ddl_alters_column_type=true）时输出本发现；注意MySQL 8.0同边界扩VARCHAR及PG仅扩VARCHAR或转TEXT为元数据变更，其余改类型会锁表重写。",
+            "max_severity": "critical",
             "version": 1
           },
-          "config_hash": "ddeba74d3ea8f793012e329bdd0a8df139628df493e763a33a207012b3215849",
-          "version": 1,
+          "config_hash": "bf52142cbb5a09948949640352cc72b90b54445a5286479396889537fcbc0f8f",
+          "version": 2,
           "is_builtin": true,
-          "created_at": "2026-11-25T04:59:00.000Z",
-          "updated_at": "2026-11-25T04:59:00.000Z"
+          "created_at": "2026-11-25T04:55:00.000Z",
+          "updated_at": "2026-11-25T04:56:00.000Z"
         },
         {
-          "id": "00000000-0000-4000-8000-000000000346",
-          "name": "builtin.dml-insert-explicit-columns",
-          "description": "INSERT必须显式声明目标列",
+          "id": "00000000-0000-4000-8000-000000000340",
+          "name": "builtin.ddl-forbid-drop-table",
+          "description": "禁止DROP TABLE",
           "state": "enabled",
           "engine": "all",
           "parameters": {},
           "definition": {
-            "knowledge_text": "规则：INSERT必须显式声明目标列（旧DMLInsertColumns与DMLInsertMustExplicitly语义合并）。判定依据：statistics.insert_has_columns=false时输出本发现。",
-            "max_severity": "medium",
+            "knowledge_text": "规则：禁止DROP TABLE（旧DDLEnableDropTable；PostgreSQL带CASCADE还会级联删除依赖视图与外键）。判定依据：ddl_drop_target=table时输出本发现。",
+            "max_severity": "critical",
             "version": 1
           },
-          "config_hash": "83ef9e2e0d02cc989d018b7c43c0984904b8f26696e25ee95c066c1619c8037a",
-          "version": 1,
+          "config_hash": "031270ebd54c231e15247c1ddf1ed5bf3c106052ed81a8a3cdd50909639d0bf8",
+          "version": 2,
           "is_builtin": true,
-          "created_at": "2026-11-25T04:59:00.000Z",
-          "updated_at": "2026-11-25T04:59:00.000Z"
+          "created_at": "2026-11-25T04:55:00.000Z",
+          "updated_at": "2026-11-25T04:56:00.000Z"
         },
         {
-          "id": "00000000-0000-4000-8000-000000000347",
-          "name": "builtin.ddl-column-default-check",
-          "description": "列应携带默认值",
-          "state": "enabled",
-          "engine": "all",
-          "parameters": {},
-          "definition": {
-            "knowledge_text": "规则：列应携带默认值（旧DDLCheckColumnDefault）。判定依据：ddl_default_count小于ddl_column_count时输出本发现；事实缺失不输出。",
-            "max_severity": "medium",
-            "version": 1
-          },
-          "config_hash": "a4ac2908ac653945bd49b02e1a922841f8666c5320f79142889005ca621526eb",
-          "version": 1,
-          "is_builtin": true,
-          "created_at": "2026-11-25T04:59:00.000Z",
-          "updated_at": "2026-11-25T04:59:00.000Z"
-        },
-        {
-          "id": "00000000-0000-4000-8000-000000000348",
-          "name": "builtin.dml-forbid-order-by",
-          "description": "UPDATE/DELETE语句禁止ORDER BY子句",
-          "state": "enabled",
-          "engine": "mysql",
-          "parameters": {},
-          "definition": {
-            "knowledge_text": "规则：UPDATE/DELETE语句禁止ORDER BY子句（旧DMLOrder）。判定依据：statistics.dml_has_order_by=true时输出本发现。",
-            "max_severity": "medium",
-            "version": 1
-          },
-          "config_hash": "da7d12eac3b0b33b520a4f710769135b5fb336b7412f0cfc815500c05ae65772",
-          "version": 1,
-          "is_builtin": true,
-          "created_at": "2026-11-25T04:59:00.000Z",
-          "updated_at": "2026-11-25T04:59:00.000Z"
-        },
-        {
-          "id": "00000000-0000-4000-8000-000000000349",
-          "name": "builtin.ddl-identifier-keyword",
-          "description": "标识符不得使用SQL关键词",
-          "state": "enabled",
-          "engine": "all",
-          "parameters": {},
-          "definition": {
-            "knowledge_text": "规则：标识符不得使用SQL关键词（旧CheckIdentifier）。判定依据：ddl_table_identifier_not_keyword=false时输出本发现。",
-            "max_severity": "low",
-            "version": 1
-          },
-          "config_hash": "6c96e460486b6f54641d78903365ed6fb07e5c030b8e59367fc5f95fad39cd2d",
-          "version": 1,
-          "is_builtin": true,
-          "created_at": "2026-11-25T04:59:00.000Z",
-          "updated_at": "2026-11-25T04:59:00.000Z"
-        },
-        {
-          "id": "00000000-0000-4000-8000-000000000350",
-          "name": "builtin.ddl-max-char-length",
-          "description": "CHAR字段长度不得超过{{max_char_length}}",
-          "state": "enabled",
-          "engine": "all",
-          "parameters": {
-            "max_char_length": 10,
-            "max_varchar_length": 1024
-          },
-          "definition": {
-            "knowledge_text": "规则：CHAR字段长度不得超过{{max_char_length}}（旧DDLMaxCharLength默认）。判定依据：ddl_max_char_length大于{{max_char_length}}时输出本发现；varchar超长（ddl_max_varchar_length大于{{max_varchar_length}}）合并本发现输出。",
-            "max_severity": "medium",
-            "version": 1
-          },
-          "config_hash": "d075860d4df11f2b0d59e0315fc57b917c2ad83c3a47dcbd0e2d5378bac0c48e",
-          "version": 1,
-          "is_builtin": true,
-          "created_at": "2026-11-25T04:59:00.000Z",
-          "updated_at": "2026-11-25T04:59:00.000Z"
-        },
-        {
-          "id": "00000000-0000-4000-8000-000000000351",
-          "name": "builtin.dml-where-not-null-literal",
-          "description": "WHERE条件值不得为NULL字面值比较",
-          "state": "enabled",
-          "engine": "all",
-          "parameters": {},
-          "definition": {
-            "knowledge_text": "规则：WHERE条件值不得为NULL字面值比较（旧DMLWhereExprValueIsNull）。判定依据：statistics.where_literal_null=true时输出本发现。",
-            "max_severity": "medium",
-            "version": 1
-          },
-          "config_hash": "47cf1ec20662ca21f58e522e389360b6301496dd4240e5b45accae47c5ad4a50",
-          "version": 1,
-          "is_builtin": true,
-          "created_at": "2026-11-25T04:59:00.000Z",
-          "updated_at": "2026-11-25T04:59:00.000Z"
-        },
-        {
-          "id": "00000000-0000-4000-8000-000000000352",
+          "id": "00000000-0000-4000-8000-000000000341",
           "name": "builtin.ddl-max-table-name-length",
           "description": "表名长度不得超过{{max_table_name_length}}",
           "state": "enabled",
@@ -585,35 +522,154 @@
           },
           "definition": {
             "knowledge_text": "规则：表名长度不得超过{{max_table_name_length}}（旧MaxTableNameLen默认）。判定依据：ddl_table_name_length大于{{max_table_name_length}}时输出本发现。",
-            "max_severity": "low",
+            "max_severity": "critical",
             "version": 1
           },
-          "config_hash": "2202a17d9b18739f87da3be51856c927e8e608e22bae8d1a21987006ad94363c",
-          "version": 1,
+          "config_hash": "c9bad879418696413f8b53043fa3e11b9e4829cdda270b824d38d1f4b7cf670c",
+          "version": 2,
           "is_builtin": true,
-          "created_at": "2026-11-25T04:59:00.000Z",
-          "updated_at": "2026-11-25T04:59:00.000Z"
+          "created_at": "2026-11-25T04:55:00.000Z",
+          "updated_at": "2026-11-25T04:56:00.000Z"
         },
         {
-          "id": "00000000-0000-4000-8000-000000000353",
-          "name": "builtin.dml-insert-forbid-null",
-          "description": "INSERT禁止显式插入NULL字面值",
+          "id": "00000000-0000-4000-8000-000000000342",
+          "name": "builtin.dml-insert-explicit-columns",
+          "description": "INSERT必须显式声明目标列",
           "state": "enabled",
           "engine": "all",
           "parameters": {},
           "definition": {
-            "knowledge_text": "规则：INSERT禁止显式插入NULL字面值（旧DMLAllowInsertNull）。判定依据：statistics.insert_has_null_literal=true时输出本发现。",
-            "max_severity": "medium",
+            "knowledge_text": "规则：INSERT必须显式声明目标列（旧DMLInsertColumns与DMLInsertMustExplicitly语义合并）。判定依据：statistics.insert_has_columns=false时输出本发现。",
+            "max_severity": "critical",
             "version": 1
           },
-          "config_hash": "c74f8603324a991e17ca9d1ec3ffb5d93c9ac5a4363842ceeb4a3f5a8ce5bf9d",
-          "version": 1,
+          "config_hash": "8da2d7cbfb0bb97dba71386e4a19e3b49fff8bdf876b9caa3112ef6198ca9edb",
+          "version": 2,
           "is_builtin": true,
-          "created_at": "2026-11-25T04:59:00.000Z",
-          "updated_at": "2026-11-25T04:59:00.000Z"
+          "created_at": "2026-11-25T04:55:00.000Z",
+          "updated_at": "2026-11-25T04:56:00.000Z"
         },
         {
-          "id": "00000000-0000-4000-8000-000000000354",
+          "id": "00000000-0000-4000-8000-000000000343",
+          "name": "builtin.ddl-collation-allowlist",
+          "description": "排序规则必须在允许列表内",
+          "state": "disabled",
+          "engine": "mysql",
+          "parameters": {
+            "allowed_collations": [
+              "utf8mb4_0900_ai_ci",
+              "utf8mb4_unicode_ci",
+              "utf8mb4_general_ci",
+              "utf8mb4_bin",
+              "utf8_general_ci",
+              "utf8_bin"
+            ]
+          },
+          "definition": {
+            "knowledge_text": "规则：MySQL排序规则必须在允许列表内（旧SupportCollation；默认禁用，MySQL 8.0默认utf8mb4_0900_ai_ci，5.7常用utf8mb4_general_ci/utf8mb4_unicode_ci）。判定依据：ddl_collation存在且不在{{allowed_collations}}内时输出本发现；未声明不输出。",
+            "max_severity": "critical",
+            "version": 1
+          },
+          "config_hash": "a240a5bd3a41e1f1ab2e195b12bceca9bdde9e569b4006e4cc8b8a2f225f2dd6",
+          "version": 2,
+          "is_builtin": true,
+          "created_at": "2026-11-25T04:55:00.000Z",
+          "updated_at": "2026-11-25T04:56:00.000Z"
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000344",
+          "name": "builtin.ddl-multi-alter",
+          "description": "单个工单禁止多条ALTER",
+          "state": "enabled",
+          "engine": "all",
+          "parameters": {},
+          "definition": {
+            "knowledge_text": "规则：单个工单禁止多条ALTER（旧DDLAllowMultiAlter）。判定依据：全部alter组statement_count之和大于1时输出本发现（每alter组各输出一次）；MySQL多条ALTER多次拿MDL锁或拷表（8.0仅部分支持INSTANT），PG多条ALTER多次争抢ACCESS EXCLUSIVE锁阻塞读写，应合并为单条ALTER。",
+            "max_severity": "critical",
+            "version": 1
+          },
+          "config_hash": "036af2998e056c2e7bc1766615682bf3f51d2166172cf2469a4af8f1215b65a4",
+          "version": 2,
+          "is_builtin": true,
+          "created_at": "2026-11-25T04:55:00.000Z",
+          "updated_at": "2026-11-25T04:56:00.000Z"
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000345",
+          "name": "builtin.dml-insert-max-batch-rows",
+          "description": "单条INSERT批量行数/单行字段数不得超过{{max_batch_rows}}",
+          "state": "enabled",
+          "engine": "all",
+          "parameters": {
+            "max_batch_rows": 1000
+          },
+          "definition": {
+            "knowledge_text": "规则：单条INSERT批量行数/单行字段数不得超过{{max_batch_rows}}（旧DMLMaxInsertRows）。判定依据：statistics.values_row_count_max大于{{max_batch_rows}}时输出本发现。",
+            "max_severity": "critical",
+            "version": 1
+          },
+          "config_hash": "b0826ac4cd320028cd62d2ea4046dceb7526dd553829690d231975ee74f6f803",
+          "version": 2,
+          "is_builtin": true,
+          "created_at": "2026-11-25T04:55:00.000Z",
+          "updated_at": "2026-11-25T04:56:00.000Z"
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000346",
+          "name": "builtin.ddl-float-double-decimal",
+          "description": "float/double应改为decimal",
+          "state": "enabled",
+          "engine": "all",
+          "parameters": {},
+          "definition": {
+            "knowledge_text": "规则：禁止使用非精确浮点类型，应改用DECIMAL/NUMERIC（旧DDLCheckFloatDouble）。判定依据：MySQL使用FLOAT/DOUBLE或PostgreSQL使用REAL/DOUBLE PRECISION/FLOAT4/FLOAT8（ddl_has_float_double=true）时输出本发现。",
+            "max_severity": "critical",
+            "version": 1
+          },
+          "config_hash": "759fbdc41efd0dab06076082bf363e9dad0c435ac0fd06851a7195787a98d73e",
+          "version": 2,
+          "is_builtin": true,
+          "created_at": "2026-11-25T04:55:00.000Z",
+          "updated_at": "2026-11-25T04:56:00.000Z"
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000347",
+          "name": "builtin.dml-forbid-order-by",
+          "description": "UPDATE/DELETE语句禁止ORDER BY子句",
+          "state": "enabled",
+          "engine": "mysql",
+          "parameters": {},
+          "definition": {
+            "knowledge_text": "规则：UPDATE/DELETE语句禁止ORDER BY子句（旧DMLOrder）。判定依据：statistics.dml_has_order_by=true时输出本发现。",
+            "max_severity": "critical",
+            "version": 1
+          },
+          "config_hash": "0b7573a3cdd92dc7c135d4a56beea0872fd7c244eda371b26b2e547b47f6a25f",
+          "version": 2,
+          "is_builtin": true,
+          "created_at": "2026-11-25T04:55:00.000Z",
+          "updated_at": "2026-11-25T04:56:00.000Z"
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000348",
+          "name": "builtin.ddl-forbid-across-db-rename",
+          "description": "禁止跨库RENAME TABLE",
+          "state": "enabled",
+          "engine": "mysql",
+          "parameters": {},
+          "definition": {
+            "knowledge_text": "规则：禁止跨库RENAME TABLE（旧DDLEnableAcrossDBRename）。判定依据：ddl_across_db_rename=true时输出本发现。",
+            "max_severity": "critical",
+            "version": 1
+          },
+          "config_hash": "035313cadb21563aff034e9f99e4a9d36c72aa4f3787a3d168e24f76baf9a726",
+          "version": 2,
+          "is_builtin": true,
+          "created_at": "2026-11-25T04:55:00.000Z",
+          "updated_at": "2026-11-25T04:56:00.000Z"
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000349",
           "name": "builtin.ddl-require-primary-key",
           "description": "CREATE TABLE必须声明主键",
           "state": "enabled",
@@ -621,71 +677,53 @@
           "parameters": {},
           "definition": {
             "knowledge_text": "规则：CREATE TABLE必须声明主键（旧DDLEnablePrimaryKey）。判定依据：op为create且非视图、statistics.ddl_has_primary_key=false时输出本发现。",
-            "max_severity": "high",
+            "max_severity": "critical",
             "version": 1
           },
-          "config_hash": "2bfd4c385fbdf9e0bc98f7caa62879e8327428264d100367d879c2f2a92af90e",
-          "version": 1,
+          "config_hash": "1990529a7f3407c82eef6573a12cb2021f790232bd291db31783370164c4b956",
+          "version": 2,
           "is_builtin": true,
-          "created_at": "2026-11-25T04:59:00.000Z",
-          "updated_at": "2026-11-25T04:59:00.000Z"
+          "created_at": "2026-11-25T04:55:00.000Z",
+          "updated_at": "2026-11-25T04:56:00.000Z"
         },
         {
-          "id": "00000000-0000-4000-8000-000000000355",
-          "name": "builtin.ddl-require-table-comment",
-          "description": "CREATE TABLE必须携带表注释",
+          "id": "00000000-0000-4000-8000-000000000350",
+          "name": "builtin.dml-where-not-null-literal",
+          "description": "WHERE条件值不得为NULL字面值比较",
           "state": "enabled",
           "engine": "all",
           "parameters": {},
           "definition": {
-            "knowledge_text": "规则：CREATE TABLE必须携带表注释（旧DDLCheckTableComment）。判定依据：statistics.ddl_table_comment_present=false时输出本发现。",
-            "max_severity": "medium",
+            "knowledge_text": "规则：WHERE条件值不得为NULL字面值比较（旧DMLWhereExprValueIsNull）。判定依据：statistics.where_literal_null=true时输出本发现。",
+            "max_severity": "critical",
             "version": 1
           },
-          "config_hash": "691be6d7b6670896a419d7afb5fa506398e0856ada78e1243a73c8b6e2776d1e",
-          "version": 1,
+          "config_hash": "565e0db682ce05311f5339573145a8bd7c9ded330543f6e9b9a6ae769f006beb",
+          "version": 2,
           "is_builtin": true,
-          "created_at": "2026-11-25T04:59:00.000Z",
-          "updated_at": "2026-11-25T04:59:00.000Z"
+          "created_at": "2026-11-25T04:55:00.000Z",
+          "updated_at": "2026-11-25T04:56:00.000Z"
         },
         {
-          "id": "00000000-0000-4000-8000-000000000356",
-          "name": "builtin.ddl-forbid-column-position-change",
-          "description": "ALTER禁止AFTER/FIRST列位置调整",
+          "id": "00000000-0000-4000-8000-000000000351",
+          "name": "builtin.ddl-identifier-keyword",
+          "description": "标识符不得使用SQL关键词",
           "state": "enabled",
           "engine": "all",
           "parameters": {},
           "definition": {
-            "knowledge_text": "规则：ALTER禁止AFTER/FIRST列位置调整（旧DDLAllowChangeColumnPosition）。判定依据：ddl_changes_column_position=true时输出本发现。",
-            "max_severity": "low",
+            "knowledge_text": "规则：标识符不得使用SQL保留关键词（旧CheckIdentifier；MySQL反引号与PG双引号转义易引发跨工具隐患，PG另含user/window/offset等强保留字）。判定依据：ddl_table_identifier_not_keyword=false时输出本发现。",
+            "max_severity": "critical",
             "version": 1
           },
-          "config_hash": "367a23f90449767da17837ff4fb67536699cd6d8dcbe3d53a15138427f5ccc71",
-          "version": 1,
+          "config_hash": "26c18c660f6cd6cbd8fcb0d3049906d0bbc19b0a53c910d0b76bdec52edcce79",
+          "version": 2,
           "is_builtin": true,
-          "created_at": "2026-11-25T04:59:00.000Z",
-          "updated_at": "2026-11-25T04:59:00.000Z"
+          "created_at": "2026-11-25T04:55:00.000Z",
+          "updated_at": "2026-11-25T04:56:00.000Z"
         },
         {
-          "id": "00000000-0000-4000-8000-000000000357",
-          "name": "builtin.ddl-allow-partition",
-          "description": "分区表需复核",
-          "state": "enabled",
-          "engine": "all",
-          "parameters": {},
-          "definition": {
-            "knowledge_text": "规则：分区表需复核（旧AllowCreatePartition）。判定依据：ddl_has_partition=true时输出本发现。",
-            "max_severity": "medium",
-            "version": 1
-          },
-          "config_hash": "d43db9197539f625647c163cf622472703623161a71599c06548f9bbf93e7f9b",
-          "version": 1,
-          "is_builtin": true,
-          "created_at": "2026-11-25T04:59:00.000Z",
-          "updated_at": "2026-11-25T04:59:00.000Z"
-        },
-        {
-          "id": "00000000-0000-4000-8000-000000000358",
+          "id": "00000000-0000-4000-8000-000000000352",
           "name": "builtin.ddl-max-index-key-parts",
           "description": "单索引字段数不得超过{{max_index_key_parts}}",
           "state": "enabled",
@@ -695,17 +733,53 @@
           },
           "definition": {
             "knowledge_text": "规则：单索引字段数不得超过{{max_index_key_parts}}。判定依据：ddl_index_max_key_parts大于{{max_index_key_parts}}时输出本发现。",
-            "max_severity": "medium",
+            "max_severity": "critical",
             "version": 1
           },
-          "config_hash": "3b4c65c63b5b147c08a32bca868e5743f275c854fd977147e358e08d01ad018a",
-          "version": 1,
+          "config_hash": "0324e27414edf2483ca9b19ebaaa71d64190b9309ac6b3561582af5a43397748",
+          "version": 2,
           "is_builtin": true,
-          "created_at": "2026-11-25T04:59:00.000Z",
-          "updated_at": "2026-11-25T04:59:00.000Z"
+          "created_at": "2026-11-25T04:55:00.000Z",
+          "updated_at": "2026-11-25T04:56:00.000Z"
         },
         {
-          "id": "00000000-0000-4000-8000-000000000359",
+          "id": "00000000-0000-4000-8000-000000000353",
+          "name": "builtin.ddl-multi-ddl",
+          "description": "单个工单仅允许一条DDL",
+          "state": "enabled",
+          "engine": "all",
+          "parameters": {},
+          "definition": {
+            "knowledge_text": "规则：单个工单仅允许一条DDL（旧DDLMultiToCommit）。判定依据：上下文中全部ddl组（含create/alter/drop等）的statement_count之和大于1时输出本发现；PostgreSQL建表配套的COMMENT ON TABLE/COLUMN语句不计入多条DDL。",
+            "max_severity": "critical",
+            "version": 1
+          },
+          "config_hash": "ba21cafe975315b3406898b7c1b402b70975d749673f6e333969c03a9f36dc7a",
+          "version": 2,
+          "is_builtin": true,
+          "created_at": "2026-11-25T04:55:00.000Z",
+          "updated_at": "2026-11-25T04:56:00.000Z"
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000354",
+          "name": "builtin.ddl-autoincrement-init-one",
+          "description": "自增初始值必须为1",
+          "state": "enabled",
+          "engine": "mysql",
+          "parameters": {},
+          "definition": {
+            "knowledge_text": "规则：自增初始值必须为1（旧DDLEnableAutoincrementInit）。判定依据：ddl_autoincrement_init_one=false时输出本发现；未显式设置初始值（键缺失）不输出。",
+            "max_severity": "critical",
+            "version": 1
+          },
+          "config_hash": "845d485bc35960d2a249d23aaadc183294b78d16f02b4054ff3dc86379cf710c",
+          "version": 2,
+          "is_builtin": true,
+          "created_at": "2026-11-25T04:55:00.000Z",
+          "updated_at": "2026-11-25T04:56:00.000Z"
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000355",
           "name": "builtin.ddl-view-forbid-select-star",
           "description": "视图禁止SELECT *",
           "state": "enabled",
@@ -713,198 +787,162 @@
           "parameters": {},
           "definition": {
             "knowledge_text": "规则：视图禁止SELECT *（旧AllowCrateViewWithSelectStar）。判定依据：ddl_is_create_view=true且ddl_view_select_star=true时输出本发现。",
-            "max_severity": "medium",
+            "max_severity": "critical",
             "version": 1
           },
-          "config_hash": "6b6f108235738f501dc899714cd10acf0034dc7594dc9f975a62eb23f550ebde",
-          "version": 1,
+          "config_hash": "1812da55c9a1ffee923215f9f1deb4fce733e5e9261e390a78b277d6128e1bba",
+          "version": 2,
           "is_builtin": true,
-          "created_at": "2026-11-25T04:59:00.000Z",
-          "updated_at": "2026-11-25T04:59:00.000Z"
+          "created_at": "2026-11-25T04:55:00.000Z",
+          "updated_at": "2026-11-25T04:56:00.000Z"
         },
         {
-          "id": "00000000-0000-4000-8000-000000000360",
-          "name": "builtin.max-group-statement-count",
-          "description": "同构语句组合并后的语句数量不得超过{{max_group_statements}}",
-          "state": "enabled",
-          "engine": "all",
-          "parameters": {
-            "max_group_statements": 10000
-          },
-          "definition": {
-            "knowledge_text": "规则：同构语句组合并后的语句数量不得超过{{max_group_statements}}。判定依据：statement_count大于{{max_group_statements}}时输出本发现。",
-            "max_severity": "medium",
-            "version": 1
-          },
-          "config_hash": "3010043da034b57f6ca7aedfbce20ca4b233689522ed7f0d6021a44194e995b1",
-          "version": 1,
-          "is_builtin": true,
-          "created_at": "2026-11-25T04:59:00.000Z",
-          "updated_at": "2026-11-25T04:59:00.000Z"
-        },
-        {
-          "id": "00000000-0000-4000-8000-000000000361",
-          "name": "builtin.ddl-forbid-drop-database",
-          "description": "禁止DROP DATABASE",
+          "id": "00000000-0000-4000-8000-000000000356",
+          "name": "builtin.ddl-special-type",
+          "description": "特殊类型需复核",
           "state": "enabled",
           "engine": "all",
           "parameters": {},
           "definition": {
-            "knowledge_text": "规则：禁止DROP DATABASE（旧DDLEnableDropDatabase）。判定依据：ddl_drop_target=database时输出本发现。",
+            "knowledge_text": "规则：特殊或大字段类型需复核（旧AllowSpecialType），按引擎区分。判定依据：MySQL使用ENUM/SET/BLOB/TEXT/JSON/GEOMETRY/POINT（ddl_has_special_type=true）时输出；PostgreSQL中TEXT与VARCHAR等价、JSONB为一等类型不误报，仅使用BYTEA/XML/JSON（建议改JSONB）/ENUM/GEOMETRY/POINT时输出。",
             "max_severity": "critical",
             "version": 1
           },
-          "config_hash": "fc89417cc5799172529224685df98502756ebd630225d2b317da719ef0f5f0dc",
-          "version": 1,
+          "config_hash": "6efce687127185dcb59229228df9cdbce6a48d4544fd43373d77030d90cc2131",
+          "version": 2,
           "is_builtin": true,
-          "created_at": "2026-11-25T04:59:00.000Z",
-          "updated_at": "2026-11-25T04:59:00.000Z"
+          "created_at": "2026-11-25T04:55:00.000Z",
+          "updated_at": "2026-11-25T04:56:00.000Z"
         },
         {
-          "id": "00000000-0000-4000-8000-000000000362",
-          "name": "builtin.max-statement-size",
-          "description": "单条语句尺寸不得超过{{max_statement_bytes}}字节",
+          "id": "00000000-0000-4000-8000-000000000357",
+          "name": "builtin.max-affect-rows",
+          "description": "语句预估影响行数不得超过{{max_affect_rows}}",
           "state": "enabled",
           "engine": "all",
           "parameters": {
-            "max_statement_bytes": 262144
+            "max_affect_rows": 1000
           },
           "definition": {
-            "knowledge_text": "规则：单条语句尺寸不得超过{{max_statement_bytes}}字节。判定依据：statistics.max_statement_bytes大于{{max_statement_bytes}}时输出本发现。",
-            "max_severity": "medium",
+            "knowledge_text": "规则：DML预估影响行数不得超过{{max_affect_rows}}。判定依据：调用safe_explain取得EstimatedRows大于{{max_affect_rows}}时输出本发现（MySQL关注行锁/主从延迟/undo膨胀，PG关注MVCC死元组膨胀与autovacuum压力，建议分批执行）；无法取得事实时不输出并注明unknown。",
+            "max_severity": "critical",
             "version": 1
           },
-          "config_hash": "be1f6c335607ae8f333098a346e93f4f30373d053ec42a53f20bbe3bb6d48bfa",
-          "version": 1,
+          "config_hash": "ff4fe37fb27d3a178a276313ad8d7aa722468f29d7a311380568cc461eb332d2",
+          "version": 2,
           "is_builtin": true,
-          "created_at": "2026-11-25T04:59:00.000Z",
-          "updated_at": "2026-11-25T04:59:00.000Z"
+          "created_at": "2026-11-25T04:55:00.000Z",
+          "updated_at": "2026-11-25T04:56:00.000Z"
         },
         {
-          "id": "00000000-0000-4000-8000-000000000363",
+          "id": "00000000-0000-4000-8000-000000000358",
+          "name": "builtin.ddl-max-index-count",
+          "description": "单表索引数不得超过{{max_index_count}}",
+          "state": "enabled",
+          "engine": "all",
+          "parameters": {
+            "max_index_count": 5
+          },
+          "definition": {
+            "knowledge_text": "规则：单表索引数不得超过{{max_index_count}}。判定依据：ddl_index_count大于{{max_index_count}}时输出本发现。",
+            "max_severity": "critical",
+            "version": 1
+          },
+          "config_hash": "d60b2f69449d1ace401de56e8a0171e66e0b048b6803dbe13ccd55b3fd34b7e8",
+          "version": 2,
+          "is_builtin": true,
+          "created_at": "2026-11-25T04:55:00.000Z",
+          "updated_at": "2026-11-25T04:56:00.000Z"
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000359",
           "name": "builtin.ddl-implicit-type-conversion",
           "description": "WHERE条件字面值类型必须与列类型一致",
           "state": "enabled",
           "engine": "all",
           "parameters": {},
           "definition": {
-            "knowledge_text": "规则：WHERE条件字面值类型必须与列类型一致（旧DDLImplicitTypeConversion）。判定依据：调用schema_metadata工具核对涉及列类型，与语句字面值类型（字符串/数字）不一致时输出本发现；事实不可得不输出。",
-            "max_severity": "medium",
+            "knowledge_text": "规则：禁止WHERE条件引发隐式类型转换或类型不兼容比较（旧DDLImplicitTypeConversion）。判定依据：调用schema_metadata核对WHERE条件列type_class；MySQL中字符串列对比数值字面量，或数值列对比单引号字符串字面量时输出本发现；PostgreSQL中仅当字符串列对比无引号数值字面量（执行期类型报错）或对列显式使用CAST/::类型转换（导致索引失效）时输出本发现，PostgreSQL下数值/时间/UUID列对比单引号字面量属合法unknown常量解析、严禁误报；列类型事实不可得时不输出。",
+            "max_severity": "critical",
             "version": 1
           },
-          "config_hash": "3a5fdc1beae8df117c45a1ab97674f4c3ddcf8d41ff91ad4d56b31a145b324a7",
-          "version": 1,
+          "config_hash": "bca8e07cc7457b4162f3ccb1d311de382ae390166612dc0f7b45e6540bbe5639",
+          "version": 2,
           "is_builtin": true,
-          "created_at": "2026-11-25T04:59:00.000Z",
-          "updated_at": "2026-11-25T04:59:00.000Z"
+          "created_at": "2026-11-25T04:55:00.000Z",
+          "updated_at": "2026-11-25T04:56:00.000Z"
         },
         {
-          "id": "00000000-0000-4000-8000-000000000364",
-          "name": "builtin.ddl-autoincrement-unsigned",
-          "description": "自增列必须声明UNSIGNED",
-          "state": "enabled",
-          "engine": "mysql",
-          "parameters": {},
-          "definition": {
-            "knowledge_text": "规则：自增列必须声明UNSIGNED（旧DDLEnableAutoincrementUnsigned）。判定依据：ddl_has_auto_increment=true且ddl_autoincrement_unsigned=false时输出本发现。",
-            "max_severity": "medium",
-            "version": 1
-          },
-          "config_hash": "ff49eba35d844fa732aa5056df84654b5acd176aaa29ad2bb951d622e7085f9d",
-          "version": 1,
-          "is_builtin": true,
-          "created_at": "2026-11-25T04:59:00.000Z",
-          "updated_at": "2026-11-25T04:59:00.000Z"
-        },
-        {
-          "id": "00000000-0000-4000-8000-000000000365",
-          "name": "builtin.dml-require-where",
-          "description": "UPDATE或DELETE必须携带WHERE条件",
+          "id": "00000000-0000-4000-8000-000000000360",
+          "name": "builtin.ddl-column-nullable-check",
+          "description": "非主键列应显式声明NOT NULL（主键列默认豁免）",
           "state": "enabled",
           "engine": "all",
           "parameters": {},
           "definition": {
-            "knowledge_text": "规则：UPDATE或DELETE必须携带WHERE条件。判定依据：组的representative_shape中where=false（statistics.unbounded_mutation=true）且op为update或delete时输出本发现；事实缺失不输出。",
-            "max_severity": "high",
+            "knowledge_text": "规则：非主键列应显式声明NOT NULL，主键列（行内或表级PRIMARY KEY）隐含NOT NULL默认豁免（旧DDLCheckColumnNullable）。判定依据：排除未显式写NOT NULL的主键列后，仍有非主键列缺少NOT NULL（ddl_not_null_count小于应显式声明NOT NULL的非主键列数）时输出本发现；事实缺失不输出。",
+            "max_severity": "critical",
             "version": 1
           },
-          "config_hash": "e50372219a11d336dbceb42bb5a258c969fb556f5a1c429c0b12c44cbbc89faf",
-          "version": 1,
+          "config_hash": "a3920200896febcd7b862dba025e569ddea531e78b7a3a217d205b7195833561",
+          "version": 3,
           "is_builtin": true,
-          "created_at": "2026-11-25T04:59:00.000Z",
-          "updated_at": "2026-11-25T04:59:00.000Z"
+          "created_at": "2026-11-25T04:55:00.000Z",
+          "updated_at": "2026-11-25T04:57:00.000Z"
         },
         {
-          "id": "00000000-0000-4000-8000-000000000366",
-          "name": "builtin.ddl-multi-ddl",
-          "description": "单个工单仅允许一条DDL",
-          "state": "enabled",
-          "engine": "all",
-          "parameters": {},
-          "definition": {
-            "knowledge_text": "规则：单个工单仅允许一条DDL（旧DDLMultiToCommit）。判定依据：上下文中全部ddl组（含alter/create/drop等）的statement_count之和大于1时输出本发现。",
-            "max_severity": "low",
-            "version": 1
-          },
-          "config_hash": "70fa38468d4112d852c2c8427a3d22ff5dcaf36aa7318a1e5a548e2b33f68f32",
-          "version": 1,
-          "is_builtin": true,
-          "created_at": "2026-11-25T04:59:00.000Z",
-          "updated_at": "2026-11-25T04:59:00.000Z"
-        },
-        {
-          "id": "00000000-0000-4000-8000-000000000367",
-          "name": "builtin.ddl-forbid-across-db-rename",
-          "description": "禁止跨库RENAME TABLE",
+          "id": "00000000-0000-4000-8000-000000000361",
+          "name": "builtin.dml-forbid-limit",
+          "description": "UPDATE/DELETE语句禁止使用LIMIT子句",
           "state": "enabled",
           "engine": "mysql",
           "parameters": {},
           "definition": {
-            "knowledge_text": "规则：禁止跨库RENAME TABLE（旧DDLEnableAcrossDBRename）。判定依据：ddl_across_db_rename=true时输出本发现。",
-            "max_severity": "high",
+            "knowledge_text": "规则：UPDATE/DELETE语句禁止使用LIMIT子句（旧DMLAllowLimitSTMT）。判定依据：statistics.dml_has_limit=true时输出本发现。",
+            "max_severity": "critical",
             "version": 1
           },
-          "config_hash": "3dd9a1e130688023c67f0ede2dbd471fb7f29dadb6c3d1b8151a28030b4289a1",
-          "version": 1,
+          "config_hash": "2a8a8eea8a0781d75476a884cfe5403a4ec6a33b59b3e12e78d75af5113c0403",
+          "version": 2,
           "is_builtin": true,
-          "created_at": "2026-11-25T04:59:00.000Z",
-          "updated_at": "2026-11-25T04:59:00.000Z"
+          "created_at": "2026-11-25T04:55:00.000Z",
+          "updated_at": "2026-11-25T04:56:00.000Z"
         },
         {
-          "id": "00000000-0000-4000-8000-000000000368",
+          "id": "00000000-0000-4000-8000-000000000362",
+          "name": "builtin.ddl-column-default-check",
+          "description": "列应携带默认值",
+          "state": "enabled",
+          "engine": "all",
+          "parameters": {},
+          "definition": {
+            "knowledge_text": "规则：普通非自增列应显式声明DEFAULT默认值（旧DDLCheckColumnDefault）。判定依据：排除自增/IDENTITY主键列及MySQL 5.7禁止设默认值的TEXT/BLOB/JSON/GEOMETRY列（MySQL 8.0.13+仅支持表达式默认值）后，仍有列缺少DEFAULT（ddl_default_count小于应设默认列数）时输出；PG 11+新增列设常量DEFAULT不重写表；事实缺失不输出。",
+            "max_severity": "critical",
+            "version": 1
+          },
+          "config_hash": "bca1b088129c20b07563f639c7fd377a0a4624318f15165d88bd8d504795f79e",
+          "version": 2,
+          "is_builtin": true,
+          "created_at": "2026-11-25T04:55:00.000Z",
+          "updated_at": "2026-11-25T04:56:00.000Z"
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000363",
           "name": "builtin.ddl-require-column-comments",
           "description": "全部列必须携带列注释",
           "state": "enabled",
           "engine": "all",
           "parameters": {},
           "definition": {
-            "knowledge_text": "规则：全部列必须携带列注释（旧DDlCheckColumnComment）。判定依据：statistics.ddl_column_comment_count小于ddl_column_count时输出本发现；任一事实缺失不输出。",
-            "max_severity": "medium",
+            "knowledge_text": "规则：新建表全部列必须携带列注释（旧DDlCheckColumnComment）。判定依据：MySQL检查列内COMMENT（ddl_column_comment_count小于ddl_column_count时输出）；PostgreSQL不支持列内COMMENT，须通过配套COMMENT ON COLUMN语句覆盖全部列，未覆盖时输出；事实缺失不输出。",
+            "max_severity": "critical",
             "version": 1
           },
-          "config_hash": "97e60cc0b05670d0111778fc5e75e753a6bb7771dbd7b94f1dce1415ed5f2a70",
-          "version": 1,
+          "config_hash": "18871556c728f8d9e8b611f00ff3da234f1f83dd9b8b69607ec26d7bfdb82f50",
+          "version": 2,
           "is_builtin": true,
-          "created_at": "2026-11-25T04:59:00.000Z",
-          "updated_at": "2026-11-25T04:59:00.000Z"
-        },
-        {
-          "id": "00000000-0000-4000-8000-000000000369",
-          "name": "builtin.ddl-forbid-drop-other",
-          "description": "DROP视图/索引/触发器/存储过程/函数需阻断复核",
-          "state": "enabled",
-          "engine": "all",
-          "parameters": {},
-          "definition": {
-            "knowledge_text": "规则：DROP视图/索引/触发器/存储过程/函数需阻断复核。判定依据：ddl_drop_target为view/index/trigger/procedure/function/other时输出本发现。",
-            "max_severity": "high",
-            "version": 1
-          },
-          "config_hash": "6136a13e6cca3394aa642da8255cead3d2370d7464de15dcb9b404af1f54c6d7",
-          "version": 1,
-          "is_builtin": true,
-          "created_at": "2026-11-25T04:59:00.000Z",
-          "updated_at": "2026-11-25T04:59:00.000Z"
+          "created_at": "2026-11-25T04:55:00.000Z",
+          "updated_at": "2026-11-25T04:56:00.000Z"
         }
       ],
       "page": {

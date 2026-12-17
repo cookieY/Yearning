@@ -342,4 +342,7 @@ func TestSANReviewAndProviderStore_PGFlow(t *testing.T) {
 	if !strings.Contains(sanPrompts[len(sanPrompts)-1], "flag: retry_schema") {
 		t.Fatalf("expected flag: retry_schema on retried SAN system prompt, got:\n%s", sanPrompts[len(sanPrompts)-1])
 	}
+	if strings.Contains(sanPrompts[len(sanPrompts)-1], "flag: retry_locale") {
+		t.Fatalf("unexpected flag: retry_locale on schema-retried SAN system prompt, got:\n%s", sanPrompts[len(sanPrompts)-1])
+	}
 }

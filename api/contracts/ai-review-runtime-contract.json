@@ -126,8 +126,8 @@
       "engine_scoping": "engine column all|mysql|postgresql; per-stage injection filtered by the stage datasource engine"
     },
     "prompt_tool_finding_key": "system_derived_stable_per_row_not_user_input",
-    "prompt_tool_finding_key_injection": "derived_key_and_legacy_max_severity_compatibility_metadata_injected_with_rule_text_every_run_without_lowering_enabled_rule_hits",
-    "prompt_tool_severity_governance": "every_enabled_frozen_mandatory_rule_finding_key_exact_match_is_effective_critical_and_blocks_submission_regardless_of_model_severity_or_legacy_max_severity",
+    "prompt_tool_finding_key_injection": "derived_key_and_blocking_effective_severity_high_or_critical_injected_with_rule_text_every_run",
+    "prompt_tool_severity_governance": "every_enabled_frozen_mandatory_rule_finding_key_exact_match_enforces_configured_blocking_severity_high_or_critical_and_blocks_submission_regardless_of_model_severity",
     "safe_explain_statement_boundary": "final adapter candidate allows only one ordinary plan-able statement head after fixed non-executing EXPLAIN options; ANALYZE/ANALYSE, nested EXPLAIN, EXECUTE, execution prefixes and statement separators are rejected before pool access"
   },
   "mandatory_rule_scope": {
@@ -155,7 +155,7 @@
     "visibility": "snapshot_shows_entry_name_purpose_and_hash_only_never_full_content"
   },
   "finding_governance": {
-    "policy_finding": "enabled_rule_key_exact_match_is_mandatory_and_effective_severity_is_critical_regardless_of_model_or_legacy_max_severity",
+    "policy_finding": "enabled_rule_key_exact_match_is_mandatory_and_enforces_configured_blocking_severity_high_or_critical_regardless_of_model_severity",
     "agent_observation": "unknown_finding_key_is_visible_but_effective_severity_is_capped_at_medium_and_cannot_block_submission",
     "proven_execution_invalid": "trusted_runtime_classification_from_complete_sql_semantics_metadata_and_batch_order_is_critical; provider_assertion_alone_is_insufficient",
     "execution_validity_unknown": "keeps_stage_partial_and_blocks_submission_without_fabricating_invalid",
@@ -163,7 +163,7 @@
     "valid_conditional_ddl": "drop_table_if_exists_missing_table_remains_valid_unless_a_separately_enabled_mandatory_rule_matches",
     "batch_semantics": "classification_preserves_statement_ordering_so_create_then_drop_is_evaluated_from_prior_state_at_each_statement_ordinal",
     "system_generated_finding": "proven_invalid_execution_creates_or_upgrades_the_matching_finding_with_evidence_in_the_frozen_output_locale_when_the_model_omitted_or_downgraded_it",
-    "max_severity_compatibility": "retained_in_v1_definition_openapi_and_stored_configuration_but_never_limits_or_authorizes_mandatory_rule_blocking",
+    "max_severity_compatibility": "prompt_tool_writes_restrict_max_severity_to_blocking_high_or_critical_and_enforce_configured_level_while_legacy_nonblocking_rows_fail_closed_to_critical",
     "deterministic_injection_is_not_deterministic_recall": true,
     "enablement_static_checks": [
       "finding_subschema",
@@ -242,14 +242,14 @@
     "safe_explain_never_mutates_target",
     "fallback_requires_identical_privacy_and_output_contracts",
     "high_critical_partial_and_incomplete_always_block_submission",
-    "every_mandatory_rule_hit_is_effective_critical",
+    "every_mandatory_rule_hit_enforces_configured_blocking_severity_high_or_critical",
     "unknown_agent_observation_is_capped_at_medium",
     "provider_cannot_self_authorize_critical_or_execution_invalidity",
     "trusted_proven_invalid_execution_is_critical_with_evidence",
     "conditional_and_ordered_valid_ddl_is_not_misclassified_invalid",
     "incomplete_execution_validity_evidence_remains_partial",
     "runtime_generated_critical_finding_uses_frozen_output_locale",
-    "legacy_max_severity_does_not_change_effective_blocking",
+    "legacy_nonblocking_skill_max_severity_fails_closed_to_critical",
     "unqualified_schema_uses_only_unique_frozen_default_and_explicit_physical_scope_is_never_rewritten",
     "reviewer_view_causes_zero_provider_calls",
     "100000_high_similarity_DML_uses_bounded_fingerprint_groups",

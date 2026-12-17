@@ -1,5 +1,6 @@
 import type {
   ExecutionWindow,
+  KnowledgeEntryDefinition,
   ReviewInputDefinition,
   SettingsValue,
 } from "@/api/generated/client/yearningV4HTTPAPI.schemas";
@@ -26,19 +27,19 @@ import {
 import { seedSiteFixture, seedVolumeFixtures } from "./seed-site";
 import { configHash, world } from "./state";
 
-const PROD_WINDOW_DEFINITION: ReviewInputDefinition = {
+const PROD_WINDOW_DEFINITION: KnowledgeEntryDefinition = {
   knowledge_text: "Production DDL is only allowed inside the announced maintenance window.",
   max_severity: "critical",
   version: 1,
 };
 
-const ORDERS_HUGE_DEFINITION: ReviewInputDefinition = {
+const ORDERS_HUGE_DEFINITION: KnowledgeEntryDefinition = {
   knowledge_text: "The orders table exceeds 500M rows; any unbounded scan is discouraged.",
   max_severity: "medium",
   version: 1,
 };
 
-const CHARSET_DEFINITION: ReviewInputDefinition = {
+const CHARSET_DEFINITION: KnowledgeEntryDefinition = {
   knowledge_text: "This datasource standardizes on UTF8; new columns must not introduce latin1.",
   max_severity: "medium",
   version: 1,
@@ -223,7 +224,7 @@ export function seedAdminFixture(): void {
     parameters: {},
     definition: {
       knowledge_text: "Every new table must declare a table comment and column comments.",
-      max_severity: "low",
+      max_severity: "high",
       version: 1,
     },
     config_hash: configHash(
@@ -231,7 +232,7 @@ export function seedAdminFixture(): void {
       "mysql",
       JSON.stringify({
         knowledge_text: "Every new table must declare a table comment and column comments.",
-        max_severity: "low",
+        max_severity: "high",
         version: 1,
       }),
       JSON.stringify({}),

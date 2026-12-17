@@ -52,10 +52,10 @@ func splitPrefixedUUIDKey(key string) (prefix string, uuidPart string, ok bool) 
 func normalizeFindingKey(
 	rawKey string,
 	stageSkills []agent.SkillInjection,
-	mandatoryKeys map[string]bool,
+	mandatorySeverities map[string]string,
 	advisoryCaps map[string]string,
 ) (string, string) {
-	if mandatoryKeys[rawKey] {
+	if _, ok := mandatorySeverities[rawKey]; ok {
 		return rawKey, ""
 	}
 	if _, ok := advisoryCaps[rawKey]; ok {
@@ -64,7 +64,7 @@ func normalizeFindingKey(
 	var nameMatch string
 	nameMatches := 0
 	for _, sk := range stageSkills {
-		if strings.EqualFold(sk.Name, rawKey) && mandatoryKeys[sk.FindingKey] {
+		if _, ok := mandatorySeverities[sk.FindingKey]; ok && strings.EqualFold(sk.Name, rawKey) {
 			nameMatch = sk.FindingKey
 			nameMatches++
 		}
@@ -76,17 +76,17 @@ func normalizeFindingKey(
 	if !ok {
 		return rawKey, ""
 	}
-	candidates := collectPrefixedUUIDKeyCandidates(prefix, mandatoryKeys, advisoryCaps)
+	candidates := collectPrefixedUUIDKeyCandidates(prefix, mandatorySeverities, advisoryCaps)
 	if len(candidates) == 0 {
 		return rawKey, ""
 	}
 	return matchCloseUUIDKey(rawKey, rawUUID, candidates)
 }
 
-func collectPrefixedUUIDKeyCandidates(prefix string, mandatoryKeys map[string]bool, advisoryCaps map[string]string) []uuidKeyCandidate {
+func collectPrefixedUUIDKeyCandidates(prefix string, mandatorySeverities map[string]string, advisoryCaps map[string]string) []uuidKeyCandidate {
 	var candidates []uuidKeyCandidate
 	if prefix == "skill." {
-		for k := range mandatoryKeys {
+		for k := range mandatorySeverities {
 			if p, u, valid := splitPrefixedUUIDKey(k); valid && p == prefix {
 				candidates = append(candidates, uuidKeyCandidate{key: k, uuid: u})
 			}
