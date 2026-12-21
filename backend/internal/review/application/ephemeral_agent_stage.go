@@ -61,7 +61,7 @@ func (r *AgentRunner) ephemeralReview(ctx context.Context, er *EphemeralRun) err
 	snapshots := append([]persistence.StageReviewSnapshotModel(nil), er.Snapshots...)
 	er.mu.RUnlock()
 	// Provider chain (fail closed; ledger still writes to DB).
-	chain, err := s.LoadProviderChainForHead(ctx, s.DB, provider.HeadAIReview, r.deps.Dial)
+	chain, err := s.providers().LoadProviderChainForHead(ctx, s.DB, provider.HeadAIReview, r.deps.Dial)
 	if err != nil {
 		if errors.Is(err, provider.ErrNoProvider) {
 			return &domain.Error{
@@ -92,7 +92,7 @@ func (r *AgentRunner) ephemeralReview(ctx context.Context, er *EphemeralRun) err
 	if err != nil {
 		return err
 	}
-	budgetSettings, err := s.LoadBudgetSettings(ctx, s.DB)
+	budgetSettings, err := s.ledger().LoadBudgetSettings(ctx, s.DB)
 	if err != nil {
 		return err
 	}

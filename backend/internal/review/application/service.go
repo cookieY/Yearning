@@ -60,7 +60,10 @@ type Services struct {
 	// path; the seam exists for fixtures without a reachable target.
 	PostgresCallableResolver PostgresCallableResolver
 	// LifecycleCtx cancels in-flight background ephemeral reviews on server shutdown; nil defaults to context.Background().
-	LifecycleCtx context.Context
+	LifecycleCtx  context.Context
+	stageMeta     stageMetadataStore
+	providerStore providerChainStore
+	budgetLedger  budgetLedgerStore
 }
 
 func (s *Services) lifecycleCtx() context.Context {

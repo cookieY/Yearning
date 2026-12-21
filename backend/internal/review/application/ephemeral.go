@@ -225,7 +225,6 @@ func (s *Services) StartEphemeralRun(ctx context.Context, actor Actor, runner *A
 		toolHash        string
 		flow            flowRow
 		flowVersionSeen int64
-		sqlHMAC         string
 	)
 	err := s.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		granted, err := s.flowGranted(ctx, tx, actor.UserID, in.FlowID)
@@ -306,6 +305,31 @@ func (s *Services) StartEphemeralRun(ctx context.Context, actor Actor, runner *A
 	if err != nil {
 		return "", err
 	}
+	er, err := s.newEphemeralRun(actor.UserID, in, targetDB, policy, flowHash, ruleHash, toolHash, flow.Version, flowVersionSeen, profile)
+	if err != nil {
+		return "", err
+	}
+	if err := s.Ephemeral.admit(er, ephemeralMaxPerUser); err != nil {
+		return "", err
+	}
+	s.Ephemeral.rememberIdem(actor.UserID, in.IdempotencyKey, er.ID)
+	s.Ephemeral.sweep()
+	go runner.ExecuteEphemeralRun(s.lifecycleCtx(), er)
+	return er.ID, nil
+}
+
+// newEphemeralRun performs synchronous syntax validation (up to ephemeralSyncSyntaxCheckMaxBytes),
+// SQL HMAC signing, and EphemeralRun struct construction shared by StartEphemeralRun and StandaloneEvalRunner.
+// Target database validation intentionally stays at each caller's entry so StartEphemeralRun error precedence is preserved.
+func (s *Services) newEphemeralRun(
+	ownerUserID string,
+	in EphemeralStartInput,
+	targetDB string,
+	policy *FrozenReviewPolicy,
+	flowHash, ruleHash, toolHash string,
+	flowVersion, flowVersionSeen int64,
+	profile fingerprint.Profile,
+) (*EphemeralRun, error) {
 	var (
 		statementCnt    int
 		syntaxValidated bool
@@ -313,30 +337,30 @@ func (s *Services) StartEphemeralRun(ctx context.Context, actor Actor, runner *A
 	if len(in.SQL) <= ephemeralSyncSyntaxCheckMaxBytes {
 		cnt, cntErr := s.countAndValidateStatements(in.SQL, profile)
 		if cntErr != nil {
-			return "", cntErr
+			return nil, cntErr
 		}
 		if cnt < 1 || cnt > 100000 {
-			return "", domain.ErrBatchTooLarge
+			return nil, domain.ErrBatchTooLarge
 		}
 		statementCnt = cnt
 		syntaxValidated = true
 	} else if len(bytes.TrimSpace(in.SQL)) == 0 {
-		return "", domain.ErrBatchTooLarge
+		return nil, domain.ErrBatchTooLarge
 	}
 	sqlHMACBytes, hmacErr := s.Crypter.HMAC(sqlHMACPurpose, in.SQL)
 	if hmacErr != nil {
-		return "", hmacErr
+		return nil, hmacErr
 	}
-	sqlHMAC = hex.EncodeToString(sqlHMACBytes)
+	sqlHMAC := hex.EncodeToString(sqlHMACBytes)
 	now := nowUTC()
 	runID := newID()
-	er := &EphemeralRun{
-		ID: runID, OwnerUserID: actor.UserID, FlowID: in.FlowID, DraftID: in.DraftID,
+	return &EphemeralRun{
+		ID: runID, OwnerUserID: ownerUserID, FlowID: in.FlowID, DraftID: in.DraftID,
 		TargetDatabase: targetDB,
 		OutputLocale:   ResolveOutputLocale(in.OutputLocale),
 		SQLPlaintext:   in.SQL, SQLHMAC: sqlHMAC,
 		Policy: policy, FlowHash: flowHash, RuleHash: ruleHash, ToolHash: toolHash,
-		FlowVersion: flow.Version, FlowVersionSeen: flowVersionSeen,
+		FlowVersion: flowVersion, FlowVersionSeen: flowVersionSeen,
 		Profile: profile, ExpectedStatementCount: statementCnt,
 		syntaxValidated: syntaxValidated,
 		bulkSQL:         len(in.SQL) > 1<<20,
@@ -352,12 +376,5 @@ func (s *Services) StartEphemeralRun(ctx context.Context, actor Actor, runner *A
 		Findings:         []ephemeralFinding{},
 		ContextEnvelopes: map[string]crypto.Envelope{},
 		CreatedAt:        now,
-	}
-	if err := s.Ephemeral.admit(er, ephemeralMaxPerUser); err != nil {
-		return "", err
-	}
-	s.Ephemeral.rememberIdem(actor.UserID, in.IdempotencyKey, er.ID)
-	s.Ephemeral.sweep()
-	go runner.ExecuteEphemeralRun(s.lifecycleCtx(), er)
-	return runID, nil
+	}, nil
 }

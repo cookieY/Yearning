@@ -31,7 +31,7 @@ var heavyGroupingSem = make(chan struct{}, 2)
 // ephemeralGrouping mirrors the analysis section of groupingPhase: streaming analysis -> in-memory model construction.
 func (r *AgentRunner) ephemeralGrouping(ctx context.Context, er *EphemeralRun) error {
 	s := r.svc
-	stages, err := s.loadFlowStages(ctx, s.DB, er.FlowID)
+	stages, err := s.stageMetadata().LoadFlowStages(ctx, s.DB, er.FlowID)
 	if err != nil {
 		return err
 	}

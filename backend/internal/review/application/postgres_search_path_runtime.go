@@ -313,8 +313,9 @@ func (s *Services) resolvePostgresRelationBaselines(
 		return map[string]PostgresRelationBaseline{}, nil
 	}
 	if s.PostgresRelationBatchResolver != nil {
+		resolverCtx := withPostgresExtraSchemas(ctx, extraSchemas)
 		values, err := s.PostgresRelationBatchResolver(
-			ctx, postgresSearchTargetOf(target), path, append([]string(nil), relations...),
+			resolverCtx, postgresSearchTargetOf(target), path, append([]string(nil), relations...),
 		)
 		if err != nil {
 			return nil, err

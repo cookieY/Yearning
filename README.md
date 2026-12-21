@@ -24,6 +24,7 @@ From zero-leak AI precheck and frozen multi-stage approvals to in-process `gh-os
 
 [![][github-release-shield]][github-release-link]
 [![][docker-ghcr-shield]][docker-ghcr-link]
+[![][vigil-4b-shield]][vigil-4b-link]
 [![][go-version-shield]][go-version-link]
 [![][react-version-shield]][react-version-link]
 [![][postgres-shield]][postgres-link]<br/>
@@ -163,6 +164,7 @@ Every DDL/DML change order must pass a deterministic + AI two-stage precheck bef
 - **Dual-Track AI Privacy Isolation**:
   - **`default` Track (Cloud OpenAI-Compatible APIs)**: 100% in-memory anonymization of SQL literals, comments, and identifiers (`schema_1`, `table_1`, `column_1`) with fail-closed zero-leak assertions and audited identifier restoration for authorized reviewers.
   - **`san` Track (Local Self-Hosted Models via vLLM / Ollama)**: Compact Raw-SQL Native prompts on internal RFC1918 LAN endpoints with SSRF protection (`addrguard`) and strict cross-profile isolation so raw payloads never fall back to public cloud providers.
+- **Official Open-Source Private Model ([`Vigil-4B`][vigil-4b-link])**: Alongside the anonymized cloud track, Yearning v4 natively pairs with [`Vigil-4B`][vigil-4b-link] (Apache 2.0, fine-tuned from `Qwen/Qwen3.5-4B`) so SQL and schemas never leave your intranet. Paired with Yearning v4, `Vigil-4B` (8.41 GB BF16) achieves **92.50%** end-to-end accuracy across the 400-case benchmark (**87.50%** on the 200-case 100%-model-invoked generalization set, comparable to `DeepSeek-Flash (1214)`), and a **4.48 GB** `Q8_0` GGUF artifact is also provided for lightweight offline deployment.
 - **Custom Prompt Skills & Enterprise Knowledge Base**: Manage built-in and custom Prompt Tools, bind `global` / `datasource` / `table`-scoped Internal Experience rules, and enforce a **Critical Submission Gate** where policy violations or runtime-proven invalid statements always block submission.
 - **Global Daily AI Cost Budget**: Multi-window `CNY` / `USD` reference pricing and a single global daily cost budget with failover across contract-compatible providers.
 
@@ -391,6 +393,11 @@ Then open **`http://<your-host-ip>:8080`** in your browser:
 >
 > For production deployments, place Yearning behind an HTTPS reverse proxy, set `YEARNING_SESSION_SECURE=true`, and use the 3-role PostgreSQL privilege separation under [`db/roles/grants.sql`](./db/roles/grants.sql).
 
+**Private Offline AI Precheck (Optional)**: For fully air-gapped SQL prechecks without external LLM APIs, follow the [`Vigil-4B Quick Start`][vigil-4b-quickstart-link] to serve `Vigil-4B` locally via **`vLLM`** (BF16) or **`llama.cpp`** (`Q8_0` GGUF). Then configure an `ai-review` provider in Yearning v4 with:
+
+- **Base URL**: `http://<host>:8000/v1`
+- **Model Name**: `vigil-4b`
+
 ### `B` Kubernetes Production Deployment
 
 Yearning v4 ships hardened, distroless, read-only-rootfs Kubernetes manifests under [`backend/deploy/k8s/`](./backend/deploy/k8s/):
@@ -562,3 +569,6 @@ This project is [AGPL-3.0-or-later](./LICENSE) licensed.
 [share-x-shield]: https://img.shields.io/badge/-share%20on%20x-black?labelColor=black&logo=x&logoColor=white&style=flat-square
 [sponsor-link]: https://next.yearning.io/zh/about/w5jt71jw/
 [sponsor-shield-badge]: https://img.shields.io/badge/❤️_Sponsor_Yearning-%E2%86%92-ff4d6d?labelColor=black&style=for-the-badge
+[vigil-4b-link]: https://huggingface.co/yearningLab/Vigil-4B
+[vigil-4b-quickstart-link]: https://huggingface.co/yearningLab/Vigil-4B#quick-start
+[vigil-4b-shield]: https://img.shields.io/badge/Hugging_Face-Vigil--4B_%28Private_Audit%29-FFD21E?labelColor=black&logo=huggingface&logoColor=FFD21E&style=flat-square

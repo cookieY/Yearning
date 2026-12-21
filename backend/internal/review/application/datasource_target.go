@@ -275,7 +275,7 @@ func (s *Services) probeFrozenDatasourceTarget(
 func (s *Services) verifyFrozenDatasourceConfig(
 	ctx context.Context, db *gorm.DB, target frozenDatasourceTarget,
 ) error {
-	row, err := loadDatasourceTargetRow(ctx, db, target.DatasourceID)
+	row, err := s.stageMetadata().LoadDatasourceTarget(ctx, db, target.DatasourceID)
 	if err != nil {
 		return err
 	}

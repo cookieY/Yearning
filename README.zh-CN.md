@@ -24,6 +24,7 @@
 
 [![][github-release-shield]][github-release-link]
 [![][docker-ghcr-shield]][docker-ghcr-link]
+[![][vigil-4b-shield]][vigil-4b-link]
 [![][go-version-shield]][go-version-link]
 [![][react-version-shield]][react-version-link]
 [![][postgres-shield]][postgres-link]<br/>
@@ -163,6 +164,7 @@ AI 负责风险识别与证据综合，结构化治理流程掌控每一次审�
 - **双轨 AI 隐私隔离架构**：
   - **`default` 轨道（公有云 OpenAI 兼容模型）**：请求级内存匿名化全部表名、列名与字面值（`schema_1`、`table_1`、`column_1`），经零泄漏断言后发出；授权阅读者在页面查看结果时由服务端自动还原真实对象名并记录审计日志。
   - **`san` 轨道（内网自部署本地模型，如 vLLM / Ollama）**：针对内网 RFC1918 地址启用精简 Raw-SQL 原生契约与 SSRF 防护（`addrguard`），严格隔离双轨边界，确保原始 SQL 绝不回退泄漏至公有云 Provider。
+- **官方开源私有化预审模型（[`Vigil-4B`][vigil-4b-link]）**：除公网模型脱敏轨道外，Yearning v4 原生配套开源 4B SQL 预审专精模型 [`Vigil-4B`][vigil-4b-link]（Apache 2.0，基于 `Qwen/Qwen3.5-4B` 微调），SQL 与 Schema 全程不出内网。与 Yearning v4 协同在 400 题端到端基准上，`Vigil-4B`（8.41 GB BF16）准确率达 **92.50%**（其中 200 题 100% 调模型泛化集为 **87.50%**，整体水平与 `DeepSeek-Flash (1214)` 相当），同时另提供 **4.48 GB** `Q8_0` GGUF 权重用于轻量离线部署。
 - **自定义审核技能与内部经验库**：自由编排内置与自定义 Prompt 技能、维护 `全局 / 数据源 / 表级` DBA 内部经验规则；任何启用的规则命中或可信运行时证明的无效执行一律归为 `Critical` 并阻断提交。
 - **全局单日 AI 费用预算**：支持按多时段 `CNY` / `USD` 参考计价配置全局单日预算及同契约主备 Provider 容灾切换。
 
@@ -391,6 +393,11 @@ docker compose up -d
 >
 > 生产环境请将 Yearning 置于 HTTPS 反向代理之后，设置 `YEARNING_SESSION_SECURE=true`，并参考 [`db/roles/grants.sql`](./db/roles/grants.sql) 启用 PostgreSQL 三角色最小权限隔离。
 
+**全离线私有化 AI 预审接入（可选）**：如需在不依赖公网大模型 API 的环境下运行全离线 SQL 预审，可参考 [`Vigil-4B Quick Start`][vigil-4b-quickstart-link] 通过 **`vLLM`**（BF16）或 **`llama.cpp`**（`Q8_0` GGUF）在本地启动推理服务，随后在 Yearning v4 的 `ai-review` 提供商配置中填入：
+
+- **Base URL**：`http://<host>:8000/v1`
+- **模型名（Model Name）**：`vigil-4b`
+
 ### `B` Kubernetes 生产级多副本部署
 
 仓库内置符合安全加固规范（Distroless、非 root、只读根文件系统）的 Kubernetes 清单（[`backend/deploy/k8s/`](./backend/deploy/k8s/)）：
@@ -562,3 +569,6 @@ Copyright © 2017–2026 [Henry Yee][profile-link]. <br />
 [share-x-shield]: https://img.shields.io/badge/-share%20on%20x-black?labelColor=black&logo=x&logoColor=white&style=flat-square
 [sponsor-link]: https://next.yearning.io/zh/about/w5jt71jw/
 [sponsor-shield-badge]: https://img.shields.io/badge/❤️_赞助_Yearning-%E2%86%92-ff4d6d?labelColor=black&style=for-the-badge
+[vigil-4b-link]: https://huggingface.co/yearningLab/Vigil-4B
+[vigil-4b-quickstart-link]: https://huggingface.co/yearningLab/Vigil-4B#quick-start
+[vigil-4b-shield]: https://img.shields.io/badge/Hugging_Face-Vigil--4B_%28Private_Audit%29-FFD21E?labelColor=black&logo=huggingface&logoColor=FFD21E&style=flat-square

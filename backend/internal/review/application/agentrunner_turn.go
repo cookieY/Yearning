@@ -257,8 +257,9 @@ type stageModelTurnOutcome struct {
 func (r *AgentRunner) invokeStageModelTurn(ctx context.Context, in stageModelTurnInput) stageModelTurnOutcome {
 	s := r.svc
 	moneyCtx := context.WithoutCancel(ctx)
-	day := s.budgetDay(nowUTC())
-	if err := s.Reserve(moneyCtx, in.db, day, in.budgetSettings.Currency, in.budgetSettings, r.budget.PerStageEstimateMinor); err != nil {
+	ledger := s.ledger()
+	day := ledger.BudgetDay(moneyCtx, in.db, nowUTC())
+	if err := ledger.Reserve(moneyCtx, in.db, day, in.budgetSettings.Currency, in.budgetSettings, r.budget.PerStageEstimateMinor); err != nil {
 		if errors.Is(err, ErrBudgetExhausted) {
 			return stageModelTurnOutcome{err: ErrBudgetExhausted}
 		}
@@ -285,7 +286,7 @@ func (r *AgentRunner) invokeStageModelTurn(ctx context.Context, in stageModelTur
 	}
 	if errors.Is(cerr, ErrPolicyPrivacy) || errors.Is(cerr, domain.ErrCoverageIncomplete) {
 		if _, _, _, attempted := provider.ChainErrorInfo(cerr); !attempted {
-			if err := s.Release(moneyCtx, in.db, day, in.budgetSettings.Currency, r.budget.PerStageEstimateMinor); err != nil {
+			if err := ledger.Release(moneyCtx, in.db, day, in.budgetSettings.Currency, r.budget.PerStageEstimateMinor); err != nil {
 				return stageModelTurnOutcome{err: err}
 			}
 			return stageModelTurnOutcome{err: coverageFailureOf(cerr)}
@@ -296,7 +297,7 @@ func (r *AgentRunner) invokeStageModelTurn(ctx context.Context, in stageModelTur
 	settleAmount := tokenBasedAmount(usage.InputTokens, usage.OutputTokens,
 		in.budgetSettings.InputPricePerMillionMinor, in.budgetSettings.OutputPricePerMillionMinor,
 		r.budget.PerStageEstimateMinor)
-	if lerr := s.Settle(moneyCtx, in.db, in.runID, lid, lmodel,
+	if lerr := ledger.Settle(moneyCtx, in.db, in.runID, lid, lmodel,
 		int16(min(callSeq, 3)), usage.InputTokens, usage.OutputTokens, settleAmount,
 		in.budgetSettings.Currency, day, ledgerOutcome(cerr)); lerr != nil {
 		return stageModelTurnOutcome{err: lerr}
@@ -307,7 +308,7 @@ func (r *AgentRunner) invokeStageModelTurn(ctx context.Context, in stageModelTur
 		refCalls = result.Calls
 	}
 	for i, cr := range refCalls {
-		if rerr := s.RecordCallUsage(moneyCtx, in.db, in.runID, in.stagePosition,
+		if rerr := ledger.RecordCallUsage(moneyCtx, in.db, in.runID, in.stagePosition,
 			callSeq, i+1, cr); rerr != nil {
 			return stageModelTurnOutcome{err: rerr}
 		}
@@ -315,7 +316,7 @@ func (r *AgentRunner) invokeStageModelTurn(ctx context.Context, in stageModelTur
 
 	if cerr != nil {
 		if rem := unreleasedReserveMinor(r.budget.PerStageEstimateMinor, settleAmount); rem > 0 {
-			if rerr := s.Release(moneyCtx, in.db, day, in.budgetSettings.Currency, rem); rerr != nil {
+			if rerr := ledger.Release(moneyCtx, in.db, day, in.budgetSettings.Currency, rem); rerr != nil {
 				return stageModelTurnOutcome{err: rerr}
 			}
 		}

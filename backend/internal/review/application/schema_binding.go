@@ -336,21 +336,8 @@ func (r *AgentRunner) frozenStageSchemasForFlow(
 	if flowID == "" {
 		return out
 	}
-	var flow flowRow
-	if err := db.WithContext(ctx).Raw(
-		`select id, flow_type, status, rule_set_id, version from flows where id = ?`, flowID).Scan(&flow).Error; err != nil {
-		return out
-	}
-	flowHash, _, _, err := r.svc.frozenHashes(ctx, db, flowID, flow)
+	_, flowHash, rows, err := r.svc.stageMetadata().LoadFrozenFlowSchemaMeta(ctx, db, flowID)
 	if err != nil || flowHash == "" || flowHash != run.FlowSnapshotHash {
-		return out
-	}
-	var rows []frozenFlowStageRow
-	if err := db.WithContext(ctx).Raw(`
-		select fs.position, d.compatibility_mode, d.database_name
-		from flow_stages fs
-		join datasources d on d.id = fs.datasource_id
-		where fs.flow_id = ? order by fs.position`, flowID).Scan(&rows).Error; err != nil {
 		return out
 	}
 	snapshotByPosition := make(map[int32]*persistence.StageReviewSnapshotModel, len(snapshots))
