@@ -60,75 +60,7 @@ func postgresStatementPathUnsafe(statementSQL string) bool {
 	if err != nil {
 		return true
 	}
-	return postgresStatementPathUnsafeFromTokens(lexed.Tokens)
-}
-
-func postgresStatementPathUnsafeFromTokens(tokens []fingerprint.Token) bool {
-	if hasAdjacentUnrecognizedPostgresOperator(tokens) {
-		return true
-	}
-	word := func(index int, want string) bool {
-		return index >= 0 && index < len(tokens) && tokens[index].IsWord(want)
-	}
-	if len(tokens) == 0 {
-		return false
-	}
-	switch {
-	case tokens[0].IsWord("create"):
-		for i := 1; i < len(tokens) && tokens[i].Kind == fingerprint.TokWord; i++ {
-			switch tokens[i].Text {
-			case "global", "local", "temporary", "temp":
-				return true
-			case "or", "replace", "unlogged", "unique":
-				continue
-			default:
-				return false
-			}
-		}
-	case tokens[0].IsWord("select"):
-		for i := 1; i+1 < len(tokens); i++ {
-			if tokens[i].IsWord("into") || tokens[i].IsWord("set_config") {
-				return true
-			}
-			if word(i, "pg_catalog") && i+2 < len(tokens) &&
-				tokens[i+1].IsPunct(".") && tokens[i+2].IsWord("set_config") {
-				return true
-			}
-		}
-	case tokens[0].IsWord("set"):
-		index := 1
-		if word(index, "session") || word(index, "local") {
-			index++
-		}
-		if word(index, "search_path") || word(index, "role") ||
-			word(index, "session") || word(index, "authorization") {
-			return true
-		}
-	case tokens[0].IsWord("reset"):
-		return word(1, "search_path") || word(1, "all")
-	case tokens[0].IsWord("discard"):
-		return word(1, "all") || word(1, "temp") || word(1, "temporary")
-	}
-	return false
-}
-
-// hasAdjacentUnrecognizedPostgresOperator rejects operator spellings that the
-// shared tokenizer split into adjacent punctuation. PostgreSQL permits custom
-// operator names such as @@; treating two @ tokens as syntax would otherwise
-// mark the statement semantically complete without resolving the operator.
-func hasAdjacentUnrecognizedPostgresOperator(tokens []fingerprint.Token) bool {
-	const postgresOperatorChars = "+-*/<>=~!@#%^&|`?"
-	for i := 1; i < len(tokens); i++ {
-		left, right := tokens[i-1], tokens[i]
-		if left.Kind != fingerprint.TokPunct || right.Kind != fingerprint.TokPunct ||
-			left.End != right.Start || len(left.Text) != 1 || len(right.Text) != 1 ||
-			!strings.ContainsRune(postgresOperatorChars, rune(left.Text[0])) ||
-			!strings.ContainsRune(postgresOperatorChars, rune(right.Text[0])) {
-			continue
-		}
-		return true
-	}
-	return false
+	return fingerprint.IsPostgresStatementPathUnsafe([]byte(statementSQL), lexed)
 }
 
 func frozenPostgresPathFromDatabase(path database.PostgresSearchPath) FrozenPostgresSearchPath {

@@ -1,11 +1,15 @@
 package application
 
 import (
+	"context"
 	"strings"
 	"testing"
 
 	"github.com/cookieY/YearningX/backend/internal/review/domain"
 	"github.com/cookieY/YearningX/backend/internal/review/fingerprint"
+	"github.com/cookieY/YearningX/backend/internal/review/privacy"
+	"github.com/cookieY/YearningX/backend/internal/review/provider"
+	"github.com/cookieY/YearningX/backend/internal/review/tool"
 )
 
 func TestExecutionValidityFindingLocalizedAndEvidenceBound(t *testing.T) {
@@ -37,5 +41,85 @@ func TestExecutionValidityFindingLocalizedAndEvidenceBound(t *testing.T) {
 		if v.EvidenceIDs[0] != "fact-1" {
 			t.Fatal("finding mutated input proof")
 		}
+	}
+}
+
+func TestEvaluateValidityProgram_PGUpdateBoolCurrentTimestampAndTimestamptz(t *testing.T) {
+	t.Parallel()
+	engine, err := fingerprint.NewEngine(perfTestSigner{key: []byte("0123456789abcdef0123456789abcdef")}, fingerprint.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mapper := privacy.NewRunMapper()
+	pgProfile := fingerprint.Profile{Engine: "postgresql", Mode: "postgresql"}
+	sql := `UPDATE app.orders SET record_enabled = false, updated_at = CURRENT_TIMESTAMP, created_at = TIMESTAMPTZ '2026-01-01 00:00:00+00' WHERE id = 1`
+	res, err := engine.Analyze(pgProfile, []byte(sql), mapper)
+	if err != nil {
+		t.Fatalf("Analyze: %v", err)
+	}
+	if res.Quality != fingerprint.QualityExact || !res.Validity.Complete {
+		t.Fatalf("unexpected quality=%q validity=%+v", res.Quality, res.Validity)
+	}
+	schemaTok, err := mapper.Token(privacy.KindSchema, "app")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tableTok, err := mapper.Token(privacy.KindTable, "orders")
+	if err != nil {
+		t.Fatal(err)
+	}
+	colTokens := make([]any, 0, 4)
+	for _, col := range []string{"id", "record_enabled", "updated_at", "created_at"} {
+		tok, err := mapper.Token(privacy.KindColumn, col)
+		if err != nil {
+			t.Fatal(err)
+		}
+		colTokens = append(colTokens, map[string]any{"column_name": tok})
+	}
+	binding := &stageSchemaBinding{
+		defensible: true,
+		schemas:    map[string]bool{"app": true},
+		postgres: &frozenPostgresPathBinding{
+			Version:       postgresObjectResolutionVersion,
+			Path:          testPostgresPath(),
+			Complete:      true,
+			CallablesSafe: true,
+			UniformRelations: map[string]frozenPostgresObjectBinding{
+				tableTok: {TableName: "orders", Schema: "app", Kind: "table", OID: 1001, Present: true, Explicit: true, Supported: true},
+			},
+		},
+	}
+	refs := []provider.NormalizedEvidenceRef{
+		{
+			EvidenceID: "ev-orders",
+			FactKind:   tool.NameSchemaMetadata,
+			Fact: map[string]any{
+				"schema":              schemaTok,
+				"table":               tableTok,
+				"existence":           "present",
+				"metadata_complete":   true,
+				"fact_schema_version": tool.FactSchemaVersion,
+				"columns":             colTokens,
+			},
+		},
+	}
+	result, findings, _, err := evaluateValidityProgram(
+		context.Background(),
+		ValidityProgram{
+			Complete:   true,
+			Statements: []StatementValidityAtOrdinal{{Ordinal: 1, Facts: res.Validity}},
+		},
+		map[int32]string{1: "g1"},
+		binding,
+		mapper,
+		"postgresql",
+		"en-US",
+		refs,
+	)
+	if err != nil {
+		t.Fatalf("evaluateValidityProgram: %v", err)
+	}
+	if result.Status != ValidityValid || len(findings) != 0 {
+		t.Fatalf("got status=%q findings=%+v, want valid with 0 findings", result.Status, findings)
 	}
 }

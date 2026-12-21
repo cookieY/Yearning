@@ -157,7 +157,7 @@
     "SYSTEM_CAPACITY_EXHAUSTED": "系统容量已满，请稍后重试。",
     "REVIEW_OUTDATED": "预审结果已失效，请重新运行预审。",
     "SQL_BATCH_TOO_LARGE": "SQL批量超出上限，请拆分后重试。",
-    "SQL_PARSE_FAILED": "SQL解析失败，请检查语句语法。",
+    "SQL_PARSE_FAILED": "SQL语句解析失败，请检查语句语法或确认当前解析器暂不支持该语法。",
     "SQL_FINGERPRINT_FAILED": "SQL指纹处理失败，请稍后重试。",
     "SQL_ANONYMIZATION_FAILED": "敏感信息脱敏失败，预审已阻止。",
     "TOO_MANY_FINGERPRINTS": "唯一指纹数量过多，请拆分工单。",
@@ -602,7 +602,7 @@
       "policy_privacy_conflict": "自定义审核规则或知识库文本疑似包含目标数据库对象名称或标识符与隐私映射冲突，请管理员使用标准对象引用方式修订规则文本。",
       "policy_parameter_invalid": "审核规则或知识库中的参数模板存在未定义或非法的参数占位符，请管理员在规则配置中修复后重试。",
       "rule_exceeds_context_window": "单条审核规则与基础上下文超出当前 AI 提供商的上下文窗口上限，请调大提供商 context_window 或精简规则文本。",
-      "sql_parse_failed": "SQL语法解析失败，请检查语句语法（如标识符请使用反引号而非单引号）。",
+      "sql_parse_failed": "SQL语法解析失败，请检查语句语法（如标识符请使用反引号而非单引号）或确认当前解析器暂不支持该语法。",
       "sql_analysis_failed": "SQL指纹或脱敏分析失败，请检查语句内容后重试。",
       "sql_limit_exceeded": "SQL批次大小或指纹组数量超出预审上限，请拆分后提交。",
       "generic": "预审失败。"

@@ -157,7 +157,7 @@
     "SYSTEM_CAPACITY_EXHAUSTED": "System capacity exhausted. Try again later.",
     "REVIEW_OUTDATED": "Precheck is stale. Re-run AI precheck.",
     "SQL_BATCH_TOO_LARGE": "SQL batch exceeds max size limit. Split and retry.",
-    "SQL_PARSE_FAILED": "SQL syntax error. Check statement syntax and dialect.",
+    "SQL_PARSE_FAILED": "SQL statement parsing failed. Check the syntax or confirm whether the current parser supports this syntax.",
     "SQL_FINGERPRINT_FAILED": "SQL fingerprinting failed. Retry shortly.",
     "SQL_ANONYMIZATION_FAILED": "SQL redaction failed; precheck blocked for data safety.",
     "TOO_MANY_FINGERPRINTS": "Too many distinct SQL fingerprints. Split into smaller CRs.",
@@ -602,7 +602,7 @@
       "policy_privacy_conflict": "Custom review rule or knowledge prose appears to mention a target catalog identifier or collides with anonymized tokens; revise the rule using typed references.",
       "policy_parameter_invalid": "A review rule or knowledge entry contains an undefined or invalid parameter placeholder; an admin must fix the rule definition and retry.",
       "rule_exceeds_context_window": "A single review rule plus base context exceeds the active AI provider's context_window; increase context_window or simplify the rule.",
-      "sql_parse_failed": "SQL parse error — verify syntax (use backticks for MySQL identifiers, never single quotes).",
+      "sql_parse_failed": "SQL statement parsing failed — verify syntax (use backticks for MySQL identifiers, never single quotes) or confirm whether the current parser supports this syntax.",
       "sql_analysis_failed": "SQL fingerprinting/redaction failed; verify statement text and retry.",
       "sql_limit_exceeded": "SQL size or fingerprint count hit precheck cap; split into smaller batches.",
       "generic": "Precheck failed."

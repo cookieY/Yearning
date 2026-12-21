@@ -146,7 +146,7 @@ func TestQuickSyntaxShapeAndValidateStatementWithLexParity(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Tokenize(%q): %v", tc.sql, err)
 		}
-		got := quickSyntaxShapeFromTokens(lex.Tokens)
+		got := fingerprint.QuickSyntaxShapeFromTokens(lex.Tokens)
 		if got != want {
 			t.Fatalf("quickSyntaxShapeFromTokens(%q) = %q, want %q", tc.sql, got, want)
 		}
@@ -173,5 +173,74 @@ func TestQuickSyntaxShapeAndValidateStatementWithLexParity(t *testing.T) {
 	badLex, _ := fingerprint.Tokenize(bad, pgProfile.Flags())
 	if err := v.ValidateStatementWithLex(syntaxCheckDirectLimit+2, changeset.Statement{SQL: bad}, &badLex); err == nil {
 		t.Fatal("expected late malformed statement with lex to fail")
+	}
+}
+
+func TestCountAndValidateStatements_MySQL8019RowAliasAndPG18NotNull(t *testing.T) {
+	svc := &Services{}
+	mysqlProfile, _ := fingerprint.ParseProfile("mysql/mysql")
+	pgProfile, _ := fingerprint.ParseProfile("postgresql/postgresql")
+
+	validMySQL := []string{
+		`INSERT INTO t (a, b) VALUES (1, 2) AS new_row ON DUPLICATE KEY UPDATE b = new_row.b`,
+		`INSERT INTO t (a, b) VALUES (1, 2) AS new_row(x, y) ON DUPLICATE KEY UPDATE b = new_row.y`,
+		`INSERT INTO t (a, b) VALUES (1, 2), (3, 4) AS new_row ON DUPLICATE KEY UPDATE a = new_row.a, b = new_row.b`,
+		`INSERT INTO t SET a = 1, b = 2 AS new_row ON DUPLICATE KEY UPDATE b = new_row.b`,
+	}
+	for _, sql := range validMySQL {
+		if _, err := svc.countAndValidateStatements([]byte(sql), mysqlProfile); err != nil {
+			t.Fatalf("valid MySQL 8.0.19+ row-alias rejected for %q: %v", sql, err)
+		}
+	}
+
+	invalidMySQL := []string{
+		`INSERT INTO t (a, b) VALUES (1, 2) AS ON DUPLICATE KEY UPDATE b = 1`,
+		`INSERT INTO t (a, b) VALUES (1, 2) AS new_row() ON DUPLICATE KEY UPDATE b = 1`,
+		`INSERT INTO t (a, b) VALUES (1, 2) AS new_row(x, y) extra_clause ON DUPLICATE KEY UPDATE b = new_row.y`,
+		`INSERT INTO t (a, b) VALUES (1, 2) AS new_row ON DUPLICATE KEY UPDATE`,
+		`INSERT INTO t (a, b) VALUES (1, 2) ON DUPLICATE KEY UPDATE b = 1 AS bogus`,
+		`INSERT INTO t SET a = 1 AS new_row(x) ON DUPLICATE KEY UPDATE a = 2`,
+	}
+	for _, sql := range invalidMySQL {
+		_, err := svc.countAndValidateStatements([]byte(sql), mysqlProfile)
+		var de *domain.Error
+		if !errors.As(err, &de) || de.Code != domain.CodeSQLParseFailed {
+			t.Fatalf("expected 2003 SQL_PARSE_FAILED for invalid MySQL %q, got %v", sql, err)
+		}
+	}
+
+	validPG := []string{
+		`ALTER TABLE app.orders ADD CONSTRAINT nn_email NOT NULL email NOT VALID`,
+		`ALTER TABLE app.orders ADD CONSTRAINT nn_email NOT NULL email`,
+		`ALTER TABLE app.orders ADD NOT NULL email NOT VALID`,
+		`ALTER TABLE "app"."orders" ADD CONSTRAINT "nn_email" NOT NULL "email" NO INHERIT NOT VALID`,
+		`ALTER TABLE app.orders ADD CONSTRAINT nn_email NOT NULL email NOT VALID, ADD COLUMN note TEXT`,
+		`ALTER TABLE app.orders ADD CONSTRAINT chk_amt CHECK (amount >= 0) NOT VALID`,
+	}
+	for _, sql := range validPG {
+		if _, err := svc.countAndValidateStatements([]byte(sql), pgProfile); err != nil {
+			t.Fatalf("valid PG 18 statement rejected for %q: %v", sql, err)
+		}
+	}
+	// Verify DDL AST fact extraction also handles PG 18 ADD CONSTRAINT ... NOT NULL.
+	if _, ok := extractDDLStmtFactsAST([]byte(`ALTER TABLE app.orders ADD CONSTRAINT nn_email NOT NULL email NOT VALID`), "alter"); !ok {
+		t.Fatal("expected extractDDLStmtFactsAST to succeed for PG 18 ADD CONSTRAINT ... NOT NULL")
+	}
+
+	invalidPG := []string{
+		`ALTER TABLE app.orders ALTER COLUMN email SET NOT NULL NOT VALID`,
+		`ALTER TABLE app.orders ADD CONSTRAINT nn_email NOT NULL`,
+		`ALTER TABLE app.orders ADD CONSTRAINT nn_email NOT NULL email NOT VALID trailing`,
+		`UPDATE app.orders SET status = 'done' RETURNING WITH (OLD AS o, NEW AS n) o.status, n.status`,
+	}
+	for _, sql := range invalidPG {
+		_, err := svc.countAndValidateStatements([]byte(sql), pgProfile)
+		var de *domain.Error
+		if !errors.As(err, &de) || de.Code != domain.CodeSQLParseFailed {
+			t.Fatalf("expected 2003 SQL_PARSE_FAILED for invalid PG %q, got %v", sql, err)
+		}
+		if !strings.Contains(de.Detail, "SQL parse failed") || !strings.Contains(de.Detail, "unsupported syntax") {
+			t.Fatalf("expected unsupported-syntax reminder in detail for %q, got %q", sql, de.Detail)
+		}
 	}
 }

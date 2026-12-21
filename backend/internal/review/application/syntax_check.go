@@ -6,9 +6,6 @@ import (
 	"strings"
 
 	"github.com/pingcap/tidb/pkg/parser"
-	"github.com/pingcap/tidb/pkg/parser/ast"
-	_ "github.com/pingcap/tidb/pkg/parser/test_driver"
-	pg_query "github.com/wasilibs/go-pgquery"
 
 	"github.com/cookieY/YearningX/backend/internal/review/changeset"
 	"github.com/cookieY/YearningX/backend/internal/review/domain"
@@ -60,7 +57,7 @@ func (v *statementSyntaxValidator) ValidateStatementWithLex(ordinal int, st chan
 	}
 	shapeFor := func() (string, bool) {
 		if lex != nil {
-			return quickSyntaxShapeFromTokens(lex.Tokens), true
+			return fingerprint.QuickSyntaxShapeFromTokens(lex.Tokens), true
 		}
 		return quickSyntaxShape(st.SQL, v.profile.Flags())
 	}
@@ -96,8 +93,10 @@ func (v *statementSyntaxValidator) ValidateStatementWithLex(ordinal int, st chan
 	}
 	if parseErr != nil {
 		line, col := byteOffsetToLineCol(v.rawSQL, st.Offset)
-		detail := fmt.Sprintf("line %d, col %d (offset %d, statement #%d, dialect %s): %s",
-			line, col, st.Offset, ordinal, v.profile.String(), strings.TrimSpace(parseErr.Error()))
+		detail := fmt.Sprintf(
+			"SQL parse failed (syntax error or unsupported syntax in current %s parser) at line %d, col %d (offset %d, statement #%d, dialect %s): %s",
+			v.profile.Mode, line, col, st.Offset, ordinal, v.profile.String(), strings.TrimSpace(parseErr.Error()),
+		)
 		return &domain.Error{
 			Code:   domain.CodeSQLParseFailed,
 			Name:   domain.ErrParseFailed.Name,
@@ -139,37 +138,13 @@ func (s *Services) countAndValidateStatements(sql []byte, profile fingerprint.Pr
 }
 
 func validateMySQLStatementSyntax(p *parser.Parser, stmtText string) error {
-	if p == nil {
-		p = parser.New()
-	}
-	stmts, _, err := p.ParseSQL(stmtText)
-	if err != nil {
-		return err
-	}
-	if len(stmts) == 0 {
-		return fmt.Errorf("empty statement")
-	}
-	for _, node := range stmts {
-		if ct, ok := node.(*ast.CreateTableStmt); ok {
-			// TiDB's grammar permits bare "CREATE TABLE x" without columns/LIKE/AS SELECT,
-			// whereas MySQL strictly requires at least one column definition (Error 4028).
-			if len(ct.Cols) == 0 && ct.Select == nil && ct.ReferTable == nil {
-				return fmt.Errorf("CREATE TABLE requires at least one column definition")
-			}
-		}
-	}
-	return nil
+	_, _, err := fingerprint.ParseMySQLAST(p, stmtText)
+	return err
 }
 
 func validatePostgresStatementSyntax(stmtText string) error {
-	tree, err := pg_query.Parse(stmtText)
-	if err != nil {
-		return err
-	}
-	if tree == nil || len(tree.Stmts) == 0 {
-		return fmt.Errorf("empty statement")
-	}
-	return nil
+	_, err := fingerprint.ParsePostgresAST(stmtText)
+	return err
 }
 
 // quickSyntaxShape tokenizes the statement using dialect-accurate lexical flags and normalizes
@@ -180,35 +155,5 @@ func quickSyntaxShape(stmt []byte, flags fingerprint.DialectFlags) (string, bool
 	if err != nil {
 		return "", false
 	}
-	return quickSyntaxShapeFromTokens(lex.Tokens), true
-}
-
-func quickSyntaxShapeFromTokens(tokens []fingerprint.Token) string {
-	var b strings.Builder
-	if len(tokens) > 0 {
-		b.Grow(len(tokens) * 5)
-	}
-	for i, tok := range tokens {
-		if i > 0 {
-			b.WriteByte(' ')
-		}
-		switch tok.Kind {
-		case fingerprint.TokString, fingerprint.TokDollarString:
-			if tok.Prefix != 0 {
-				b.WriteByte(tok.Prefix)
-			}
-			b.WriteString("?s")
-		case fingerprint.TokNumber:
-			b.WriteByte('#')
-		case fingerprint.TokParam:
-			b.WriteString("$?")
-		case fingerprint.TokQuotedIdent:
-			b.WriteByte('"')
-			b.WriteString(tok.Text)
-			b.WriteByte('"')
-		default:
-			b.WriteString(tok.Text)
-		}
-	}
-	return b.String()
+	return fingerprint.QuickSyntaxShapeFromTokens(lex.Tokens), true
 }

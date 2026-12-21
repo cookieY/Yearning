@@ -57,8 +57,49 @@
       "group_id": "10000000-0000-4000-8000-000000000002",
       "representative_shape": "kind=ddl op=drop where=true",
       "representative_anonymized_sql": "DROP INDEX idx_orders_status ON shop.orders",
-      "objects": [],
-      "metadata_context_complete": false,
+      "objects": [
+        {
+          "token": "shop",
+          "kind": "schema",
+          "relation": "reference",
+          "schema_token": "shop",
+          "statement_ordinal": 2,
+          "statement_ordinal_ranges": [
+            {
+              "start": 2,
+              "end": 2
+            }
+          ]
+        },
+        {
+          "token": "shop.orders",
+          "kind": "table",
+          "relation": "reference",
+          "schema_token": "shop",
+          "statement_ordinal": 2,
+          "statement_ordinal_ranges": [
+            {
+              "start": 2,
+              "end": 2
+            }
+          ]
+        },
+        {
+          "token": "idx_orders_status",
+          "kind": "index",
+          "relation": "target",
+          "schema_token": "shop",
+          "parent_token": "shop.orders",
+          "statement_ordinal": 2,
+          "statement_ordinal_ranges": [
+            {
+              "start": 2,
+              "end": 2
+            }
+          ]
+        }
+      ],
+      "metadata_context_complete": true,
       "statement_count": 1,
       "statement_ordinal": 2,
       "statement_ordinal_ranges": [

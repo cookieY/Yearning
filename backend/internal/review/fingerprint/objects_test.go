@@ -136,7 +136,7 @@ func TestUpdatePreservesAliasTokensAndRelations(t *testing.T) {
 }
 
 func TestDeleteFilterColumnIsLinked(t *testing.T) {
-	res := analyzeObjects(t, "DELETE FROM app.orders WHERE id = ?", privacy.NewRunMapper())
+	res := analyzeObjects(t, "DELETE FROM app.orders WHERE id = $1", privacy.NewRunMapper())
 	table, ok := findObject(res, "table", RelationTarget)
 	if !ok {
 		t.Fatalf("missing target table: %+v", res.Objects)

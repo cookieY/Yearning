@@ -36,21 +36,15 @@ func analyzeValidityWithEngine(t *testing.T, engine, sql string) (Result, Statem
 
 func extractValidityFromParser(t *testing.T, sql string) StatementValidity {
 	t.Helper()
-	lex, err := Tokenize([]byte(sql), Profile{Engine: "postgresql", Mode: "postgresql"}.Flags())
-	if err != nil {
-		t.Fatalf("tokenize %q: %v", sql, err)
-	}
-	walk := walkStatement(lex.Tokens)
-	facts, err := extractStatementValidity(
-		lex.Tokens,
-		walk,
+	res, err := testEngine(t).Analyze(
+		Profile{Engine: "postgresql", Mode: "postgresql"},
+		[]byte(sql),
 		privacy.NewRunMapper(),
-		"postgresql",
 	)
 	if err != nil {
 		t.Fatalf("extract validity for %q: %v", sql, err)
 	}
-	return facts
+	return res.Validity
 }
 
 func objectByKindRelation(t *testing.T, res Result, kind string, relation Relation) ObjectReference {
@@ -449,13 +443,21 @@ func TestValidityDMLRequiresPhysicalTablesPresent(t *testing.T) {
 func TestValidityUnsupportedMergeIsParserFallback(t *testing.T) {
 	res, facts := analyzeValidity(
 		t,
-		"MERGE INTO app.orders o USING app.incoming i ON o.id = i.id WHEN MATCHED THEN UPDATE SET id = i.id",
+		"MERGE INTO app.orders o USING app.incoming i ON o.id = i.id WHEN MATCHED THEN UNKNOWN_ACTION",
 	)
 	if res.Quality != QualityLexer {
-		t.Fatalf("MERGE quality = %q, want lexer fallback", res.Quality)
+		t.Fatalf("unsupported MERGE quality = %q, want lexer fallback", res.Quality)
 	}
 	if facts.Complete || facts.Unsupported != "parser_fallback" {
-		t.Fatalf("MERGE validity = %+v, want an explicit parser fallback", facts)
+		t.Fatalf("unsupported MERGE validity = %+v, want an explicit parser fallback", facts)
+	}
+
+	okRes, okFacts := analyzeValidity(
+		t,
+		"MERGE INTO app.orders o USING app.incoming i ON o.id = i.id WHEN MATCHED THEN UPDATE SET id = i.id",
+	)
+	if okRes.Quality != QualityExact || !okFacts.Complete {
+		t.Fatalf("implicit-alias MERGE quality=%q validity=%+v, want exact/complete", okRes.Quality, okFacts)
 	}
 }
 
@@ -629,7 +631,7 @@ func TestValidityEngineSpecificConditionalDDL(t *testing.T) {
 		{
 			name:       "mysql drop index conditional",
 			engine:     "mysql",
-			sql:        "DROP INDEX IF EXISTS idx_quantity",
+			sql:        "DROP INDEX IF EXISTS idx_quantity ON app.orders",
 			wantReason: "engine_unsupported_conditional_ddl",
 		},
 		{
@@ -708,30 +710,46 @@ func TestValidityEngineSpecificConditionalDDL(t *testing.T) {
 
 func TestValidityRenameUsesPairedEffects(t *testing.T) {
 	tests := []struct {
-		name string
-		sql  string
-		kind ValidityObjectKind
+		name   string
+		engine string
+		sql    string
+		kind   ValidityObjectKind
 	}{
 		{
-			name: "table",
-			sql:  "ALTER TABLE app.orders RENAME TO app.archived_orders",
-			kind: ValidityObjectTable,
+			name:   "table",
+			engine: "postgresql",
+			sql:    "ALTER TABLE app.orders RENAME TO archived_orders",
+			kind:   ValidityObjectTable,
 		},
 		{
-			name: "column",
-			sql:  "ALTER TABLE app.orders RENAME COLUMN old_name TO new_name",
-			kind: ValidityObjectColumn,
+			name:   "column",
+			engine: "postgresql",
+			sql:    "ALTER TABLE app.orders RENAME COLUMN old_name TO new_name",
+			kind:   ValidityObjectColumn,
 		},
 		{
-			name: "index",
-			sql:  "ALTER TABLE app.orders RENAME INDEX old_idx TO new_idx",
-			kind: ValidityObjectIndex,
+			name:   "index",
+			engine: "postgresql",
+			sql:    "ALTER INDEX app.old_idx RENAME TO new_idx",
+			kind:   ValidityObjectIndex,
+		},
+		{
+			name:   "mysql_table",
+			engine: "mysql",
+			sql:    "ALTER TABLE app.orders RENAME TO app.archived_orders",
+			kind:   ValidityObjectTable,
+		},
+		{
+			name:   "mysql_index",
+			engine: "mysql",
+			sql:    "ALTER TABLE app.orders RENAME INDEX old_idx TO new_idx",
+			kind:   ValidityObjectIndex,
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			_, facts := analyzeValidity(t, tt.sql)
+			_, facts := analyzeValidityWithEngine(t, tt.engine, tt.sql)
 			if !facts.Complete {
 				t.Fatalf("rename validity must be complete: %+v", facts)
 			}

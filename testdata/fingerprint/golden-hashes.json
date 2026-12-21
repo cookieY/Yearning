@@ -78,10 +78,10 @@
     "shape": "96af260c66dbe1d8660aa48c5b2221785bd87c46b5caf51417141813a2381e9f"
   },
   "mysql_version_comment": {
-    "anonymized": "select column_1 * from table_1",
-    "canonical": "4f89bb7a171dd5627a548d4fcb99c232c93f7b13a856e9dbf3aabe35e0df2f1a",
-    "dialect": "d42381bfd9b722bf83987aba0c33f443f8d87b11dd4e7a257672f3fdb303af6f",
-    "shape": "1f067735c4bc8537e30d1408d223f3867f1f620facec15b37f14f98f89c12346"
+    "anonymized": "select ident_1 * from table_1",
+    "canonical": "060a1d9a0f9d749446fb596917a61f7372801790727dbdecc6724d5e1adbcc0b",
+    "dialect": "d67568ec0a4bd996d7ad5f5eeb429b572d70e9067f92d0973e61cfb865c57cc3",
+    "shape": "3cba988a900c556b59550b06c2d9515f400974f632acaa1989ca649d4c49b8d0"
   },
   "mysql_where_int": {
     "anonymized": "select column_1 from table_1 where column_2 = :int",
@@ -121,9 +121,9 @@
   },
   "pg_cte_join_alias": {
     "anonymized": "with cte_1 as ( select column_1 from table_1 where column_2 \u003e :date ) select alias_1 . column_1 from cte_1 alias_1 join table_2 alias_2 on alias_2 . column_1 = alias_1 . column_1",
-    "canonical": "a72dfab562cd9ed46f9092d05299ee1fdbc25263469df0cff6548e7b5fb8d856",
-    "dialect": "2b34af383640d6b5307514bbb6a9a7d197d3930ef9c45ca27725884b954eaabf",
-    "shape": "fc4c0e80f8b8c97d9092ce6664aab5e2f97f14a6f7ed225d9e5ab812922958ac"
+    "canonical": "44039b771358a7ef75c82fdda1d6ca386e103a003989a671d16e8094cda84f4d",
+    "dialect": "389ab5a17e65d8e638cfb5e59b2a143db02545c0597afbd44444717ff1d0869a",
+    "shape": "fb16bd0670b9f7056d7ad1e7be16c597eef9895734205fa81b2308e50b939667"
   },
   "pg_dollar_quote_semicolon": {
     "anonymized": "select column_1 from table_1 where column_1 = :string",

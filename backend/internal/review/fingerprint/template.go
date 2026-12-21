@@ -8,6 +8,41 @@ import (
 	"github.com/cookieY/YearningX/backend/internal/review/privacy"
 )
 
+// idRole records the mapper-independent identifier role of a token.
+type idRole struct {
+	kind      privacy.IdentifierKind
+	name      string
+	quoted    bool
+	namespace string
+}
+
+// specialKind is a structural collapse instruction recorded by AST projection.
+type specialKind uint8
+
+const (
+	specialInList       specialKind = iota // IN (literal list) collapse
+	specialValuesTuples                    // VALUES multi-tuple collapse
+	specialLimitComma                      // MySQL LIMIT off,cnt -> canonicalized as limit cnt offset off
+)
+
+type specialSpan struct {
+	kind     specialKind
+	tokStart int // apply collapse within token interval [start,end)
+	tokEnd   int
+	count    int // element/tuple count
+}
+
+// renderPlan holds the immutable AST-derived rendering annotations for a token stream.
+type renderPlan struct {
+	roles      []idRole
+	keepRaw    []bool
+	specials   []specialSpan
+	kind       string
+	features   []string
+	inSizes    []int
+	tupleCount int
+}
+
 // kindShort is the short name of a role in the fingerprint sequence.
 var kindShort = map[privacy.IdentifierKind]string{
 	privacy.KindDatabase:   "db",
@@ -36,13 +71,17 @@ type renderState struct {
 	seq map[string]int
 }
 
-func newRenderState(toks []Token, res walkResult) *renderState {
-	st := &renderState{toks: toks, roles: res.roles, keepRaw: res.keepRaw, specials: res.specials}
-	if st.roles == nil {
-		st.roles = make([]idRole, len(toks))
+func newRenderState(toks []Token, plan renderPlan) *renderState {
+	st := &renderState{toks: toks, roles: plan.roles, keepRaw: plan.keepRaw, specials: plan.specials}
+	if len(st.roles) < len(toks) {
+		roles := make([]idRole, len(toks))
+		copy(roles, st.roles)
+		st.roles = roles
 	}
-	if st.keepRaw == nil {
-		st.keepRaw = make([]bool, len(toks))
+	if len(st.keepRaw) < len(toks) {
+		keep := make([]bool, len(toks))
+		copy(keep, st.keepRaw)
+		st.keepRaw = keep
 	}
 	st.seq = map[string]int{}
 	return st
@@ -97,9 +136,11 @@ func (st *renderState) CanonicalSequence() []string {
 			case specialLimitComma:
 				// LIMIT off, cnt -> canonicalized as limit cnt offset off;
 				// k:limit was already emitted by the regular token path, so only the count/offset sequence is appended here.
-				out = append(out, st.literalEvent(s.tokStart+2))
-				out = append(out, "k:offset")
-				out = append(out, st.literalEvent(s.tokStart))
+				if s.tokStart+2 < len(st.toks) {
+					out = append(out, st.literalEvent(s.tokStart+2))
+					out = append(out, "k:offset")
+					out = append(out, st.literalEvent(s.tokStart))
+				}
 				skipUntil = s.tokEnd
 				continue
 			}
@@ -146,15 +187,8 @@ func (st *renderState) literalEvent(i int) string {
 // canonicalEvent outputs the canonical event at position i.
 func (st *renderState) canonicalEvent(i int) string {
 	t := st.toks[i]
-	if r := st.roles[i]; r.kind != "" || r.canonicalKind != "" {
-		if r.canonicalWord {
-			return "k:" + t.Text
-		}
-		kind, name := r.kind, r.name
-		if r.canonicalKind != "" {
-			kind, name = r.canonicalKind, r.canonicalName
-		}
-		return fmt.Sprintf("r:%s:%d", kindShort[kind], st.roleOrdinal(kind, name))
+	if r := st.roles[i]; r.kind != "" {
+		return fmt.Sprintf("r:%s:%d", kindShort[r.kind], st.roleOrdinal(r.kind, r.name))
 	}
 	switch t.Kind {
 	case TokString, TokNumber, TokDollarString, TokParam:
@@ -169,9 +203,6 @@ func (st *renderState) canonicalEvent(i int) string {
 		return fmt.Sprintf("r:%s:%d", kindShort[privacy.KindGeneric], st.roleOrdinal(privacy.KindGeneric, t.Text))
 	case TokPunct:
 		if folded, ok := foldPunct[t.Text]; ok {
-			if folded == "and" {
-				return "k:and"
-			}
 			return "k:" + folded
 		}
 		return "k:" + t.Text
@@ -180,7 +211,6 @@ func (st *renderState) canonicalEvent(i int) string {
 }
 
 // DialectSequence outputs the dialect fingerprint input: canonical sequence + profile + dialect features + Hint categories.
-// Literal types are included in the canonical sequence, so differing types necessarily produce different dialect fingerprints.
 func (st *renderState) DialectSequence(profile Profile, kind string, features, hints []string) string {
 	var b strings.Builder
 	b.WriteString(AlgorithmVersion)
@@ -205,7 +235,6 @@ func (st *renderState) DialectSequence(profile Profile, kind string, features, h
 
 // ExecutionShapeSequence outputs the execution shape fingerprint input:
 // canonical structure + cardinality buckets (total parameters, VALUES tuple count, element count per IN list).
-// Exact counts do not enter the fingerprint (contract: record_cardinality_outside_structural_fingerprint).
 func (st *renderState) ExecutionShapeSequence(kind string, paramCount, tupleCount int, inSizes []int) string {
 	var b strings.Builder
 	b.WriteString(AlgorithmVersion)
@@ -233,22 +262,9 @@ func (st *renderState) ExecutionShapeSequence(kind string, paramCount, tupleCoun
 
 // RenderAnonymized renders anonymized SQL (the model-visible form).
 // Roles -> Run-scoped stable tokens; literals -> typed placeholders; IN/VALUES collapsed to [n];
-// comments and full Hint text are omitted; mapping failures (including mapping-delimiter identifiers) propagate errors.
-func RenderAnonymized(toks []Token, res walkResult, mapper *privacy.RunMapper, profile Profile) (string, error) {
-	sql, _, err := RenderAnonymizedDetailed(toks, res, mapper, profile)
-	return sql, err
-}
-
-// RenderAnonymizedDetailed uses the exact same token path as RenderAnonymized
-// while also returning structured anonymous object relationships. Object references never rescan or re-parse SQL text.
-func RenderAnonymizedDetailed(
-	toks []Token,
-	res walkResult,
-	mapper *privacy.RunMapper,
-	profile Profile,
-) (string, []ObjectReference, error) {
-	st := newRenderState(toks, res)
-	collector := newObjectCollector(mapper)
+// comments and full Hint text are omitted; mapping failures propagate errors fail-closed.
+func RenderAnonymized(toks []Token, plan renderPlan, mapper *privacy.RunMapper) (string, error) {
+	st := newRenderState(toks, plan)
 	var parts []string
 	skipUntil := -1
 	for i := 0; i < len(toks); i++ {
@@ -256,57 +272,59 @@ func RenderAnonymizedDetailed(
 			continue
 		}
 		if s := st.specialAt(i); s != nil {
-			switch s.kind {
-			case specialInList:
-				lt := "param"
-				for j := s.tokStart; j < s.tokEnd; j++ {
-					if l, ok := LiteralTypeOf(toks[j]); ok {
-						lt = string(l)
-						break
-					}
-				}
-				parts = append(parts, "(", ":"+lt+fmt.Sprintf("[%d]", s.count), ")")
-				skipUntil = s.tokEnd
-				continue
-			case specialValuesTuples:
-				// Render only the first tuple and collapse the rest into an [n] marker.
-				inner, _, err := st.renderTupleInsideAnon(i, mapper, collector)
-				if err != nil {
-					return "", nil, err
-				}
-				parts = append(parts, "(")
-				parts = append(parts, inner...)
-				parts = append(parts, ")", fmt.Sprintf("[%d]", s.count))
-				skipUntil = s.tokEnd
-				continue
-			case specialLimitComma:
-				// Anonymized output preserves surface order (limit :int , :int); canonical folding applies only to canonical.
-				for j := s.tokStart; j < s.tokEnd; j++ {
-					ev, err := st.anonEvent(j, mapper, collector)
-					if err != nil {
-						return "", nil, err
-					}
-					parts = append(parts, ev)
-				}
-				skipUntil = s.tokEnd
-				continue
+			emitted, next, err := st.renderSpecialAnon(s, i, mapper)
+			if err != nil {
+				return "", err
 			}
+			parts = append(parts, emitted...)
+			skipUntil = next
+			continue
 		}
-		ev, err := st.anonEvent(i, mapper, collector)
+		ev, err := st.anonEvent(i, mapper)
 		if err != nil {
-			return "", nil, err
+			return "", err
 		}
 		parts = append(parts, ev)
 	}
-	return strings.Join(parts, " "), collector.objects, nil
+	return strings.Join(parts, " "), nil
+}
+
+func (st *renderState) renderSpecialAnon(s *specialSpan, i int, mapper *privacy.RunMapper) ([]string, int, error) {
+	switch s.kind {
+	case specialInList:
+		lt := "param"
+		for j := s.tokStart; j < s.tokEnd && j < len(st.toks); j++ {
+			if l, ok := LiteralTypeOf(st.toks[j]); ok {
+				lt = string(l)
+				break
+			}
+		}
+		return []string{"(", ":" + lt + fmt.Sprintf("[%d]", s.count), ")"}, s.tokEnd, nil
+	case specialValuesTuples:
+		inner, _, err := st.renderTupleInsideAnon(i, mapper)
+		if err != nil {
+			return nil, 0, err
+		}
+		out := make([]string, 0, len(inner)+3)
+		out = append(out, "(")
+		out = append(out, inner...)
+		out = append(out, ")", fmt.Sprintf("[%d]", s.count))
+		return out, s.tokEnd, nil
+	default:
+		out := make([]string, 0, s.tokEnd-s.tokStart)
+		for j := s.tokStart; j < s.tokEnd && j < len(st.toks); j++ {
+			ev, err := st.anonEvent(j, mapper)
+			if err != nil {
+				return nil, 0, err
+			}
+			out = append(out, ev)
+		}
+		return out, s.tokEnd, nil
+	}
 }
 
 // renderTupleInsideAnon renders anonymous tokens inside the first VALUES tuple; returns the position of the matching ')'.
-func (st *renderState) renderTupleInsideAnon(
-	openIdx int,
-	mapper *privacy.RunMapper,
-	collector *objectCollector,
-) ([]string, int, error) {
+func (st *renderState) renderTupleInsideAnon(openIdx int, mapper *privacy.RunMapper) ([]string, int, error) {
 	var out []string
 	depth := 0
 	for i := openIdx; i < len(st.toks); i++ {
@@ -326,7 +344,7 @@ func (st *renderState) renderTupleInsideAnon(
 			out = append(out, ")")
 			continue
 		}
-		ev, err := st.anonEvent(i, mapper, collector)
+		ev, err := st.anonEvent(i, mapper)
 		if err != nil {
 			return nil, 0, err
 		}
@@ -336,7 +354,7 @@ func (st *renderState) renderTupleInsideAnon(
 }
 
 // anonEvent outputs the anonymous token text at position i; returns an error on mapping failure.
-func (st *renderState) anonEvent(i int, mapper *privacy.RunMapper, collector *objectCollector) (string, error) {
+func (st *renderState) anonEvent(i int, mapper *privacy.RunMapper) (string, error) {
 	t := st.toks[i]
 	if t.Kind == TokWord {
 		if lt, ok := ClassifyWordLiteral(t.Text); ok {
@@ -346,10 +364,6 @@ func (st *renderState) anonEvent(i int, mapper *privacy.RunMapper, collector *ob
 	if r := st.roles[i]; r.kind != "" {
 		tok, err := roleToken(mapper, r)
 		if err != nil {
-			// Mapping failure: propagate fail-closed, never outputting raw text or silently losing reversibility.
-			return "", err
-		}
-		if err := collector.addRole(r, tok); err != nil {
 			return "", err
 		}
 		return tok, nil
@@ -359,13 +373,9 @@ func (st *renderState) anonEvent(i int, mapper *privacy.RunMapper, collector *ob
 		lt, _ := LiteralTypeOf(t)
 		return ":" + string(lt), nil
 	case TokWord:
-		if lt, ok := ClassifyWordLiteral(t.Text); ok {
-			return ":" + string(lt), nil
-		}
 		if st.keepRaw[i] || isReserved(t.Text) || st.isControlledFunctionPosition(i) {
 			return t.Text, nil
 		}
-		// Defensive path: unclassified bare words are always anonymized.
 		tok, err := mapper.Token(privacy.KindGeneric, t.Literal)
 		if err != nil {
 			return "", err
@@ -383,70 +393,8 @@ func (st *renderState) anonEvent(i int, mapper *privacy.RunMapper, collector *ob
 	return t.Text, nil
 }
 
-type objectCollector struct {
-	mapper  *privacy.RunMapper
-	seen    map[string]bool
-	objects []ObjectReference
-}
-
-func newObjectCollector(mapper *privacy.RunMapper) *objectCollector {
-	return &objectCollector{mapper: mapper, seen: map[string]bool{}, objects: []ObjectReference{}}
-}
-
-func (c *objectCollector) addRole(role idRole, token string) error {
-	object := ObjectReference{
-		Token:    token,
-		Kind:     string(role.kind),
-		Relation: role.relation,
-	}
-	if object.Relation == "" {
-		object.Relation = RelationReference
-	}
-	if role.table.schema.name != "" {
-		schema, err := identityToken(c.mapper, role.table.schema)
-		if err != nil {
-			return err
-		}
-		object.SchemaToken = schema
-	}
-	if role.parent.name != "" {
-		parent, err := tableToken(c.mapper, role.parent)
-		if err != nil {
-			return err
-		}
-		object.ParentToken = parent
-	}
-	if object.SchemaToken == "" && role.parent.schema.name != "" {
-		schema, err := identityToken(c.mapper, role.parent.schema)
-		if err != nil {
-			return err
-		}
-		object.SchemaToken = schema
-	}
-	key := object.Token + "\x00" + object.Kind + "\x00" + string(object.Relation) +
-		"\x00" + object.SchemaToken + "\x00" + object.ParentToken
-	if c.seen[key] {
-		return nil
-	}
-	c.seen[key] = true
-	c.objects = append(c.objects, object)
-	return nil
-}
-
 func roleToken(mapper *privacy.RunMapper, role idRole) (string, error) {
 	return mapper.ScopedToken(role.kind, roleScope(role.namespace, role.quoted), role.name)
-}
-
-func tableToken(mapper *privacy.RunMapper, table tableIdentity) (string, error) {
-	kind := privacy.KindTable
-	if table.namespace == "cte" {
-		kind = privacy.KindCTE
-	}
-	return mapper.ScopedToken(kind, roleScope(table.namespace, table.quoted), table.name)
-}
-
-func identityToken(mapper *privacy.RunMapper, identity identifierIdentity) (string, error) {
-	return mapper.ScopedToken(privacy.KindSchema, roleScope("", identity.quoted), identity.name)
 }
 
 func roleScope(namespace string, quoted bool) string {
@@ -479,7 +427,7 @@ func (st *renderState) isControlledFunctionPosition(i int) bool {
 // reserved words and controlled built-in function names are preserved, while all other words / quoted identifiers
 // are anonymized as generic ident_N; literals remain typed, comments and full Hint text are omitted, and mapping failures propagate errors.
 func RenderFallbackAnonymized(lex LexOutput, mapper *privacy.RunMapper) (string, error) {
-	st := newRenderState(lex.Tokens, walkResult{})
+	st := newRenderState(lex.Tokens, renderPlan{})
 	var parts []string
 	for i := 0; i < len(lex.Tokens); i++ {
 		t := lex.Tokens[i]
@@ -517,7 +465,7 @@ func RenderFallbackAnonymized(lex LexOutput, mapper *privacy.RunMapper) (string,
 // FallbackCanonicalSequence outputs the fallback canonical sequence:
 // words / quoted identifiers -> generic identifier events (ordinals deduplicated by lowercase name); all else follows canonical rules.
 func FallbackCanonicalSequence(lex LexOutput) []string {
-	st := newRenderState(lex.Tokens, walkResult{})
+	st := newRenderState(lex.Tokens, renderPlan{})
 	out := make([]string, 0, len(lex.Tokens))
 	for i := 0; i < len(lex.Tokens); i++ {
 		t := lex.Tokens[i]

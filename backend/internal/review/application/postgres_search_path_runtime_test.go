@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"testing"
 
+	"github.com/cookieY/YearningX/backend/internal/database"
 	"github.com/cookieY/YearningX/backend/internal/review/fingerprint"
 	"github.com/cookieY/YearningX/backend/internal/review/privacy"
 	"github.com/cookieY/YearningX/backend/internal/review/provider"
@@ -1046,5 +1047,149 @@ func TestPostgresPresenceAndSchemaOrderingHelpers(t *testing.T) {
 		got, []string{"app", "public"},
 	) {
 		t.Fatalf("allPostgresSchemas=%v", got)
+	}
+}
+
+func TestFreezePostgresStageBinding_PGOnlineDDLAndModernSyntax(t *testing.T) {
+	t.Parallel()
+	path := testPostgresPath()
+	pgProfile := fingerprint.Profile{Engine: "postgresql", Mode: "postgresql"}
+	fpEngine, err := fingerprint.NewEngine(perfTestSigner{key: []byte("0123456789abcdef0123456789abcdef")}, fingerprint.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	analyzeBatch := func(t *testing.T, sqls []string) ([]postgresAnalyzedStatement, *privacy.RunMapper) {
+		t.Helper()
+		mapper := privacy.NewRunMapper()
+		out := make([]postgresAnalyzedStatement, 0, len(sqls))
+		for _, s := range sqls {
+			lex, err := fingerprint.Tokenize([]byte(s), pgProfile.Flags())
+			if err != nil {
+				t.Fatalf("Tokenize(%q): %v", s, err)
+			}
+			res, err := fpEngine.AnalyzeLexed(pgProfile, []byte(s), lex, mapper)
+			if err != nil {
+				t.Fatalf("AnalyzeLexed(%q): %v", s, err)
+			}
+			callables, callablesOK := postgresCallableRefsFromTokens(lex.Tokens)
+			out = append(out, postgresAnalyzedStatement{
+				result:      fingerprint.Result{Validity: res.Validity},
+				objects:     objectsAtStatementOrdinal(res.Objects, int32(len(out)+1)),
+				pathUnsafe:  res.PostgresPathUnsafe,
+				callables:   callables,
+				callablesOK: callablesOK,
+			})
+		}
+		return out, mapper
+	}
+	newSvc := func() *Services {
+		return &Services{
+			PostgresPathProbe: func(context.Context, PostgresSearchTarget) (FrozenPostgresSearchPath, error) {
+				return path, nil
+			},
+			PostgresRelationBatchResolver: func(_ context.Context, _ PostgresSearchTarget, _ FrozenPostgresSearchPath, rels []string) ([]PostgresRelationBaseline, error) {
+				out := make([]PostgresRelationBaseline, 0, len(rels))
+				for _, rel := range rels {
+					out = append(out, PostgresRelationBaseline{
+						TableName:       rel,
+						PresentBySchema: map[string]string{"app": "table"},
+						OIDBySchema:     map[string]uint32{"app": testPostgresOID(rel)},
+					})
+				}
+				return out, nil
+			},
+			PostgresCallableResolver: func(_ context.Context, _ PostgresSearchTarget, _ FrozenPostgresSearchPath, reqs []database.PostgresCallableRequest) ([]database.PostgresCallableResolution, error) {
+				out := make([]database.PostgresCallableResolution, 0, len(reqs))
+				for _, req := range reqs {
+					out = append(out, database.PostgresCallableResolution{
+						Request: req,
+						Winners: []database.PostgresCallableWinner{{
+							Schema:     "pg_catalog",
+							Signature:  req.Name + "()",
+							ResultType: "bool",
+							OID:        2001,
+							PgCatalog:  true,
+						}},
+					})
+				}
+				return out, nil
+			},
+		}
+	}
+
+	completeBatches := []struct {
+		name string
+		sqls []string
+	}{
+		{
+			name: "tx_set_local_lock_timeout_check_not_valid",
+			sqls: []string{
+				`BEGIN`,
+				`SET LOCAL lock_timeout = '3s'`,
+				`ALTER TABLE app.orders ADD CONSTRAINT chk_amt CHECK (amount >= 0) NOT VALID`,
+				`COMMIT`,
+			},
+		},
+		{
+			name: "merge_using_values",
+			sqls: []string{
+				`MERGE INTO app.orders AS t USING (VALUES (1, 'paid')) AS s(id, status) ON t.id = s.id WHEN MATCHED THEN UPDATE SET status = s.status`,
+			},
+		},
+		{
+			name: "json_table_query",
+			sqls: []string{
+				`SELECT o.id, jt.sku FROM app.orders o, JSON_TABLE(o.payload, '$.items[*]' COLUMNS (sku TEXT PATH '$.sku')) AS jt`,
+			},
+		},
+		{
+			name: "pg18_add_constraint_not_null_not_valid",
+			sqls: []string{
+				`ALTER TABLE app.orders ADD CONSTRAINT nn_email NOT NULL email NOT VALID`,
+			},
+		},
+	}
+
+	for _, tc := range completeBatches {
+		tc := tc
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			stmts, mapper := analyzeBatch(t, tc.sqls)
+			binding, err := newSvc().freezePostgresStageBinding(
+				context.Background(),
+				frozenDatasourceTarget{CompatibilityMode: "postgresql"},
+				stmts,
+				mapper,
+			)
+			if err != nil {
+				t.Fatalf("freezePostgresStageBinding: %v", err)
+			}
+			if !binding.Complete || !binding.CallablesSafe {
+				t.Fatalf("got Complete=%v CallablesSafe=%v, want true/true", binding.Complete, binding.CallablesSafe)
+			}
+		})
+	}
+
+	for _, unsafeSQL := range []string{
+		`SET LOCAL search_path = 'evil'`,
+		`SET LOCAL "search_path" = 'evil'`,
+	} {
+		unsafeSQL := unsafeSQL
+		t.Run("unsafe_"+unsafeSQL, func(t *testing.T) {
+			t.Parallel()
+			stmts, mapper := analyzeBatch(t, []string{unsafeSQL})
+			binding, err := newSvc().freezePostgresStageBinding(
+				context.Background(),
+				frozenDatasourceTarget{CompatibilityMode: "postgresql"},
+				stmts,
+				mapper,
+			)
+			if err != nil {
+				t.Fatalf("freezePostgresStageBinding: %v", err)
+			}
+			if binding.Complete {
+				t.Fatalf("unsafe statement %q produced Complete=true, want fail-closed false", unsafeSQL)
+			}
+		})
 	}
 }

@@ -89,6 +89,7 @@ type Result struct {
 	AnonymizedSQL            string
 	Objects                  []ObjectReference
 	MetadataContextComplete  bool
+	PostgresPathUnsafe       bool
 	Validity                 StatementValidity
 	LiteralTypeCounts        map[string]int
 	TupleCount               int
@@ -103,8 +104,9 @@ type Result struct {
 
 // Engine executes lexing -> classification -> normalization -> dual fingerprinting -> anonymization for a single statement.
 type Engine struct {
-	signer Signer
-	opts   Options
+	signer   Signer
+	opts     Options
+	astCache *astBlueprintCache
 }
 
 // NewEngine constructs an engine; fails closed if signer is nil.
@@ -118,7 +120,7 @@ func NewEngine(signer Signer, opts Options) (*Engine, error) {
 	if opts.MaxStatementBytes <= 0 {
 		opts.MaxStatementBytes = DefaultStatementBytes
 	}
-	return &Engine{signer: signer, opts: opts}, nil
+	return &Engine{signer: signer, opts: opts, astCache: newASTBlueprintCache()}, nil
 }
 
 // Analyze analyzes a single statement (without trailing semicolon).
@@ -164,89 +166,108 @@ func (e *Engine) AnalyzeLexed(profile Profile, sql []byte, lex LexOutput, mapper
 		Warnings:          []string{},
 	}
 
-	walk := walkStatement(lex.Tokens)
-	kind := walk.kind
-	if walk.fail || kind == "" {
-		kind = fallbackKind(lex.Tokens)
-		res.Quality = QualityLexer
-		res.Warnings = append(res.Warnings, "role_walk_incomplete")
-		res.DialectFeatures = dedupSorted(append(lex.Features, walk.features...))
-		// Fallback mode does not use partial walker statistics: statement structure is unproven, so cardinalities are untrusted.
-		res.InListSizes = []int{}
-		res.TupleCount = 0
-	} else {
-		res.Quality = QualityExact
-		res.DialectFeatures = dedupSorted(append(lex.Features, walk.features...))
+	bp, astOK := e.extractASTBlueprint(profile, sql, lex)
+	if strings.EqualFold(profile.Mode, "postgresql") {
+		res.PostgresPathUnsafe = HasAdjacentUnrecognizedPostgresOperator(lex.Tokens) || !astOK || bp.PathUnsafe
 	}
-	res.StatementKind = kind
 
-	st := newRenderState(lex.Tokens, walk)
+	var plan renderPlan
+	var kind string
 	var canonical []string
-	if res.Quality == QualityExact {
-		canonical = st.CanonicalSequence()
-		for _, s := range walk.specials {
-			if s.kind == specialValuesTuples {
-				res.TupleCount += s.count
-			}
-		}
-		res.InListSizes = walk.inSizes
-	} else {
-		canonical = FallbackCanonicalSequence(lex)
-	}
 	res.ParameterCount, res.LiteralTypeCounts = countParams(lex.Tokens)
 
-	canonHMAC, err := e.sign(AlgorithmVersion + "|canon|" + kind + "|" + strings.Join(canonical, "|"))
-	if err != nil {
-		return Result{}, &Failure{Code: ErrNameFingerFailed, Detail: "canonical hmac failed"}
-	}
-	res.CanonicalFingerprintHMAC = canonHMAC
-
-	var dialectSeq string
-	if res.Quality == QualityExact {
-		dialectSeq = st.DialectSequence(profile, kind, res.DialectFeatures, res.OptimizerHints)
-	} else {
-		dialectSeq = fallbackDialectSequence(profile, kind, canonical, res.DialectFeatures, res.OptimizerHints)
-	}
-	dialectHMAC, err := e.sign(dialectSeq)
-	if err != nil {
-		return Result{}, &Failure{Code: ErrNameFingerFailed, Detail: "dialect hmac failed"}
-	}
-	res.DialectFingerprintHMAC = dialectHMAC
-
-	var shapeSeq string
-	if res.Quality == QualityExact {
-		shapeSeq = st.ExecutionShapeSequence(kind, res.ParameterCount, res.TupleCount, res.InListSizes)
-	} else {
-		shapeSeq = AlgorithmVersion + "|kind=" + kind + "|lexer|" + strings.Join(canonical, "|")
-	}
-	shapeHMAC, err := e.sign(shapeSeq)
-	if err != nil {
-		return Result{}, &Failure{Code: ErrNameFingerFailed, Detail: "execution shape hmac failed"}
-	}
-	res.ExecutionShapeHMAC = shapeHMAC
-
-	var anonymized string
-	var objects []ObjectReference
-	if res.Quality == QualityExact {
-		anonymized, objects, err = RenderAnonymizedDetailed(lex.Tokens, walk, mapper, profile)
-		res.MetadataContextComplete = !walk.metadataIncomplete
-		if err == nil {
-			res.Validity, err = extractStatementValidity(lex.Tokens, walk, mapper, profile.Engine)
+	if astOK && bp.Supported {
+		plan = bp.toRenderPlan()
+		kind = plan.kind
+		if kind == "" {
+			kind = fallbackKind(lex.Tokens)
 		}
+		res.Quality = QualityExact
+		res.StatementKind = kind
+		feats := make([]string, 0, len(lex.Features)+len(plan.features))
+		feats = append(feats, lex.Features...)
+		feats = append(feats, plan.features...)
+		res.DialectFeatures = dedupSorted(feats)
+		res.TupleCount = plan.tupleCount
+		res.InListSizes = append([]int(nil), plan.inSizes...)
+
+		st := newRenderState(lex.Tokens, plan)
+		canonical = st.CanonicalSequence()
+		canonHMAC, err := e.sign(AlgorithmVersion + "|canon|" + kind + "|" + strings.Join(canonical, "|"))
+		if err != nil {
+			return Result{}, &Failure{Code: ErrNameFingerFailed, Detail: "canonical hmac failed"}
+		}
+		res.CanonicalFingerprintHMAC = canonHMAC
+
+		dialectHMAC, err := e.sign(st.DialectSequence(profile, kind, res.DialectFeatures, res.OptimizerHints))
+		if err != nil {
+			return Result{}, &Failure{Code: ErrNameFingerFailed, Detail: "dialect hmac failed"}
+		}
+		res.DialectFingerprintHMAC = dialectHMAC
+
+		shapeHMAC, err := e.sign(st.ExecutionShapeSequence(kind, res.ParameterCount, res.TupleCount, res.InListSizes))
+		if err != nil {
+			return Result{}, &Failure{Code: ErrNameFingerFailed, Detail: "execution shape hmac failed"}
+		}
+		res.ExecutionShapeHMAC = shapeHMAC
+
+		anonymized, anonErr := RenderAnonymized(lex.Tokens, plan, mapper)
+		if anonErr != nil {
+			return Result{}, &Failure{Code: ErrNameAnonFailed, Detail: "anonymization mapping failed (fail closed)"}
+		}
+		objects, val, matErr := materializeBlueprint(bp, mapper, profile.Engine)
+		if matErr != nil {
+			return Result{}, &Failure{Code: ErrNameAnonFailed, Detail: "anonymization mapping failed (fail closed)"}
+		}
+		res.AnonymizedSQL = anonymized
+		res.Objects = objects
+		res.Validity = val
+		res.MetadataContextComplete = bp.MetadataComplete
 	} else {
-		anonymized, err = RenderFallbackAnonymized(lex, mapper)
+		kind = fallbackKind(lex.Tokens)
+		res.StatementKind = kind
+		res.Quality = QualityLexer
+		res.Warnings = append(res.Warnings, "role_walk_incomplete")
+		res.DialectFeatures = dedupSorted(lex.Features)
+		res.InListSizes = []int{}
+		res.TupleCount = 0
+
+		canonical = FallbackCanonicalSequence(lex)
+		canonHMAC, err := e.sign(AlgorithmVersion + "|canon|" + kind + "|" + strings.Join(canonical, "|"))
+		if err != nil {
+			return Result{}, &Failure{Code: ErrNameFingerFailed, Detail: "canonical hmac failed"}
+		}
+		res.CanonicalFingerprintHMAC = canonHMAC
+
+		dialectHMAC, err := e.sign(fallbackDialectSequence(profile, kind, canonical, res.DialectFeatures, res.OptimizerHints))
+		if err != nil {
+			return Result{}, &Failure{Code: ErrNameFingerFailed, Detail: "dialect hmac failed"}
+		}
+		res.DialectFingerprintHMAC = dialectHMAC
+
+		shapeSeq := AlgorithmVersion + "|kind=" + kind + "|lexer|" + strings.Join(canonical, "|")
+		shapeHMAC, err := e.sign(shapeSeq)
+		if err != nil {
+			return Result{}, &Failure{Code: ErrNameFingerFailed, Detail: "execution shape hmac failed"}
+		}
+		res.ExecutionShapeHMAC = shapeHMAC
+
+		anonymized, anonErr := RenderFallbackAnonymized(lex, mapper)
+		if anonErr != nil {
+			return Result{}, &Failure{Code: ErrNameAnonFailed, Detail: "anonymization mapping failed (fail closed)"}
+		}
+		res.AnonymizedSQL = anonymized
 		res.MetadataContextComplete = false
-		objects = []ObjectReference{}
-		res.Validity = StatementValidity{Unsupported: "parser_fallback"}
+		res.Objects = []ObjectReference{}
+		reason := "parser_fallback"
+		if astOK && bp.Unsupported != "" {
+			reason = bp.Unsupported
+		}
+		res.Validity = StatementValidity{Unsupported: reason}
 	}
-	if err != nil {
-		return Result{}, &Failure{Code: ErrNameAnonFailed, Detail: "anonymization mapping failed (fail closed)"}
-	}
-	res.AnonymizedSQL = anonymized
-	res.Objects = objects
 
 	// Leak assertion: forbidden set = role names + literals + comment content; fails closed on any match.
-	if err := privacy.AssertNoLeak(anonymized, forbiddenSet(lex, walk)); err != nil {
+	if err := privacy.AssertNoLeak(res.AnonymizedSQL, forbiddenSet(lex, plan)); err != nil {
 		return Result{}, &Failure{Code: ErrNameAnonFailed, Detail: "leak assertion failed"}
 	}
 	return res, nil
@@ -274,7 +295,7 @@ func countParams(toks []Token) (int, map[string]int) {
 }
 
 // forbiddenSet collects the leak forbidden set: identifier role names + literal contents + full comment text.
-func forbiddenSet(lex LexOutput, walk walkResult) []privacy.Forbidden {
+func forbiddenSet(lex LexOutput, plan renderPlan) []privacy.Forbidden {
 	var out []privacy.Forbidden
 	seen := map[string]struct{}{}
 	add := func(val, what string) {
@@ -288,14 +309,14 @@ func forbiddenSet(lex LexOutput, walk walkResult) []privacy.Forbidden {
 		seen[key] = struct{}{}
 		out = append(out, privacy.Forbidden{Value: val, What: what})
 	}
-	for i, r := range walk.roles {
+	for i, r := range plan.roles {
 		if r.kind != "" && i < len(lex.Tokens) {
 			add(r.name, "identifier:"+string(r.kind))
 		}
 	}
-	st := newRenderState(lex.Tokens, walk)
+	st := newRenderState(lex.Tokens, plan)
 	for i, t := range lex.Tokens {
-		if i < len(walk.roles) && walk.roles[i].kind != "" {
+		if i < len(plan.roles) && plan.roles[i].kind != "" {
 			continue
 		}
 		switch t.Kind {

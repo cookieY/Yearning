@@ -1,24 +1,24 @@
 package fingerprint
 
-import (
-	"github.com/cookieY/YearningX/backend/internal/review/privacy"
-)
+import "strings"
 
 // ValidityOperation is the parser-confirmed statement operation used by the
 // deterministic execution-precondition evaluator.
 type ValidityOperation string
 
 const (
-	ValidityOperationSelect   ValidityOperation = "select"
-	ValidityOperationInsert   ValidityOperation = "insert"
-	ValidityOperationUpdate   ValidityOperation = "update"
-	ValidityOperationDelete   ValidityOperation = "delete"
-	ValidityOperationMerge    ValidityOperation = "merge"
-	ValidityOperationCreate   ValidityOperation = "create"
-	ValidityOperationAlter    ValidityOperation = "alter"
-	ValidityOperationDrop     ValidityOperation = "drop"
-	ValidityOperationTruncate ValidityOperation = "truncate"
-	ValidityOperationComment  ValidityOperation = "comment"
+	ValidityOperationSelect      ValidityOperation = "select"
+	ValidityOperationInsert      ValidityOperation = "insert"
+	ValidityOperationUpdate      ValidityOperation = "update"
+	ValidityOperationDelete      ValidityOperation = "delete"
+	ValidityOperationMerge       ValidityOperation = "merge"
+	ValidityOperationCreate      ValidityOperation = "create"
+	ValidityOperationAlter       ValidityOperation = "alter"
+	ValidityOperationDrop        ValidityOperation = "drop"
+	ValidityOperationTruncate    ValidityOperation = "truncate"
+	ValidityOperationComment     ValidityOperation = "comment"
+	ValidityOperationSet         ValidityOperation = "set"
+	ValidityOperationTransaction ValidityOperation = "transaction"
 )
 
 // ValidityObjectKind is one of the object classes covered by the bounded
@@ -67,6 +67,23 @@ type ValidityObject struct {
 	Token       string             `json:"token"`
 	SchemaToken string             `json:"schema_token,omitempty"`
 	ParentToken string             `json:"parent_token,omitempty"`
+}
+
+// String renders a stable display key for diagnostics and tests.
+func (o ValidityObject) String() string {
+	var b strings.Builder
+	b.WriteString(string(o.Kind))
+	b.WriteByte(':')
+	if o.SchemaToken != "" {
+		b.WriteString(o.SchemaToken)
+		b.WriteByte('.')
+	}
+	if o.ParentToken != "" {
+		b.WriteString(o.ParentToken)
+		b.WriteByte('.')
+	}
+	b.WriteString(o.Token)
+	return b.String()
 }
 
 // ValidityRequirement is a parser-confirmed existence predicate.
@@ -126,317 +143,51 @@ func (v StatementValidity) IsUnmodeledSyntax() bool {
 	}
 }
 
-type validityBuilder struct {
-	toks   []Token
-	walk   walkResult
-	mapper *privacy.RunMapper
-	out    StatementValidity
-}
-
-// addCreateTableObjectRequirements keeps only objects that must already exist.
-// Columns and indexes mentioned by in-table constraints are declarations
-// against the target being created, not metadata rows from the pre-statement
-// catalog. A REFERENCES clause is the one exception: its external table and
-// referenced columns are real preconditions.
-func (b *validityBuilder) addCreateTableObjectRequirements(
-	start, end int,
-	target ValidityObject,
-) {
-	declaredColumns := map[ValidityObject]bool{}
-	for pos := start; pos < end; pos++ {
-		role := b.walk.roles[pos]
-		if role.kind != privacy.KindColumn || role.relation != RelationDefine {
-			continue
-		}
-		if object, ok := b.objectAt(pos); ok {
-			declaredColumns[object] = true
+// ValidityConditionSupported reports whether the bounded conditional-DDL
+// grammar is known to be supported across every contracted version of the
+// actual engine. An empty engine is reserved for pure model tests. Vendor
+// engines remain unknown until their full supported version range is proven.
+func ValidityConditionSupported(
+	engine string,
+	operation ValidityOperation,
+	objectKind ValidityObjectKind,
+	condition ValidityCondition,
+) bool {
+	if condition == ValidityConditionNone {
+		return true
+	}
+	if engine == "" {
+		return true
+	}
+	engine = strings.ToLower(strings.TrimSpace(engine))
+	switch engine {
+	case "mysql":
+		return operation == ValidityOperationCreate &&
+			objectKind == ValidityObjectTable &&
+			condition == ValidityConditionIfNotExists ||
+			operation == ValidityOperationDrop &&
+				objectKind == ValidityObjectTable &&
+				condition == ValidityConditionIfExists
+	case "postgresql":
+		switch objectKind {
+		case ValidityObjectTable:
+			return operation == ValidityOperationCreate &&
+				condition == ValidityConditionIfNotExists ||
+				operation == ValidityOperationDrop &&
+					condition == ValidityConditionIfExists
+		case ValidityObjectIndex:
+			return operation == ValidityOperationCreate &&
+				condition == ValidityConditionIfNotExists ||
+				operation == ValidityOperationDrop &&
+					condition == ValidityConditionIfExists
+		case ValidityObjectColumn:
+			return operation == ValidityOperationAlter &&
+				(condition == ValidityConditionIfNotExists ||
+					condition == ValidityConditionIfExists)
+		case ValidityObjectConstraint:
+			return operation == ValidityOperationAlter &&
+				condition == ValidityConditionIfExists
 		}
 	}
-
-	referencedColumns := map[int]bool{}
-	for pos := start; pos < end; pos++ {
-		if b.toks[pos].Kind != TokWord || b.toks[pos].Text != "references" {
-			continue
-		}
-		tablePos := -1
-		for next := pos + 1; next < end; next++ {
-			if b.walk.roles[next].kind == privacy.KindTable {
-				tablePos = next
-				break
-			}
-		}
-		if tablePos < 0 {
-			continue
-		}
-		referencedTable, ok := b.objectAt(tablePos)
-		if !ok {
-			b.invalidate("unmapped_create_table_reference")
-			continue
-		}
-		for next := tablePos + 1; next < end; next++ {
-			if b.toks[next].IsPunct(",") {
-				break
-			}
-			if !b.toks[next].IsPunct("(") {
-				continue
-			}
-			closePos := matchingParenPosition(b.toks, next)
-			if closePos < 0 {
-				break
-			}
-			for columnPos := next + 1; columnPos < closePos; columnPos++ {
-				role := b.walk.roles[columnPos]
-				if role.kind != privacy.KindColumn ||
-					role.relation != RelationReference {
-					continue
-				}
-				column, mapped := b.objectAt(columnPos)
-				if !mapped {
-					b.invalidate("unmapped_create_table_reference")
-					continue
-				}
-				if referencedTable == target {
-					if declaredColumns[column] {
-						// A self-referencing FK binds to a column created by
-						// this same statement. It is not a catalog
-						// precondition.
-						continue
-					}
-					b.invalidate("unresolved_create_table_self_reference")
-					continue
-				}
-				referencedColumns[columnPos] = true
-			}
-			break
-		}
-	}
-
-	for pos := start; pos < end; pos++ {
-		role := b.walk.roles[pos]
-		switch role.kind {
-		case privacy.KindTable:
-			if role.relation == RelationDefine {
-				continue
-			}
-			object, ok := b.objectAt(pos)
-			if ok && object != target {
-				b.addRequirement(ValidityRequirement{
-					Object: object, State: ValidityRequirementPresent,
-					Condition: ValidityConditionNone,
-				})
-			}
-		case privacy.KindColumn:
-			if !referencedColumns[pos] {
-				continue
-			}
-			object, ok := b.objectAt(pos)
-			if ok {
-				b.addRequirement(ValidityRequirement{
-					Object: object, State: ValidityRequirementPresent,
-					Condition: ValidityConditionNone,
-				})
-			}
-		case privacy.KindIndex:
-			if role.relation == RelationDefine {
-				continue
-			}
-			object, ok := b.objectAt(pos)
-			if ok {
-				b.addRequirement(ValidityRequirement{
-					Object: object, State: ValidityRequirementPresent,
-					Condition: ValidityConditionNone,
-				})
-			}
-		}
-	}
-}
-
-type tokenSpan struct {
-	start int
-	end   int
-}
-
-func (b *validityBuilder) parseAlterAction(
-	table ValidityObject,
-	start, end int,
-) error {
-	first := firstWord(b.toks, start, end)
-	if first < 0 {
-		return nil
-	}
-	switch b.toks[first].Text {
-	case "add":
-		p := first + 1
-		skipWords(b.toks, &p, end, "column")
-		condition := conditionFromSpan(b.toks, p, end)
-		if columns := b.rolePositions(p, end, privacy.KindColumn, RelationDefine); len(columns) > 0 {
-			object, ok := b.objectAt(columns[0])
-			if !ok {
-				b.invalidate("unmapped_add_column")
-				return nil
-			}
-			b.addRequirement(ValidityRequirement{
-				Object: object, State: ValidityRequirementAbsent, Condition: condition,
-			})
-			b.out.Effects = append(b.out.Effects, ValidityEffect{
-				Action: ValidityEffectCreate, Object: object, Condition: condition,
-			})
-			b.addObjectRequirements(p, end, true)
-			return nil
-		}
-		skipWords(b.toks, &p, end, "index", "key")
-		condition = conditionFromSpan(b.toks, p, end)
-		if indexes := b.rolePositions(first+1, end, privacy.KindIndex, RelationDefine); len(indexes) > 0 {
-			object, ok := b.objectAt(indexes[0])
-			if !ok {
-				b.invalidate("unmapped_add_index")
-				return nil
-			}
-			b.addRequirement(ValidityRequirement{
-				Object: object, State: ValidityRequirementAbsent, Condition: condition,
-			})
-			b.out.Effects = append(b.out.Effects, ValidityEffect{
-				Action: ValidityEffectCreate, Object: object, Condition: condition,
-			})
-			b.addObjectRequirements(first+1, end, true)
-			return nil
-		}
-		if hasAnyWord(b.toks, first+1, end, "primary", "unique", "foreign", "check", "constraint") {
-			cond := conditionFromSpan(b.toks, first+1, end)
-			if constraints := b.rolePositions(first+1, end, privacy.KindConstraint, RelationDefine); len(constraints) > 0 {
-				object, ok := b.objectAt(constraints[0])
-				if !ok {
-					b.invalidate("unmapped_add_constraint")
-					return nil
-				}
-				b.addRequirement(ValidityRequirement{
-					Object: object, State: ValidityRequirementAbsent, Condition: cond,
-				})
-				b.out.Effects = append(b.out.Effects, ValidityEffect{
-					Action: ValidityEffectCreate, Object: object, Condition: cond,
-				})
-			}
-			b.addObjectRequirements(first+1, end, true)
-			return nil
-		}
-		b.invalidate("unsupported_add_action")
-	case "drop":
-		p := first + 1
-		skipWords(b.toks, &p, end, "column")
-		condition := conditionFromSpan(b.toks, p, end)
-		if indexes := b.rolePositions(p, end, privacy.KindIndex, RelationTarget); len(indexes) > 0 {
-			object, ok := b.objectAt(indexes[0])
-			if !ok {
-				b.invalidate("unmapped_drop_index")
-				return nil
-			}
-			b.addRequirement(ValidityRequirement{
-				Object: object, State: ValidityRequirementPresent, Condition: condition,
-			})
-			b.out.Effects = append(b.out.Effects, ValidityEffect{
-				Action: ValidityEffectDrop, Object: object, Condition: condition,
-			})
-			return nil
-		}
-		p = first + 1
-		skipWords(b.toks, &p, end, "column")
-		condition = conditionFromSpan(b.toks, p, end)
-		if columns := b.rolePositions(p, end, privacy.KindColumn, RelationTarget); len(columns) > 0 {
-			object, ok := b.objectAt(columns[0])
-			if !ok {
-				b.invalidate("unmapped_drop_column")
-				return nil
-			}
-			b.addRequirement(ValidityRequirement{
-				Object: object, State: ValidityRequirementPresent, Condition: condition,
-			})
-			b.out.Effects = append(b.out.Effects, ValidityEffect{
-				Action: ValidityEffectDrop, Object: object, Condition: condition,
-			})
-			return nil
-		}
-		if constraints := b.rolePositions(first+1, end, privacy.KindConstraint, RelationTarget); len(constraints) > 0 {
-			condition = conditionFromSpan(b.toks, first+1, end)
-			object, ok := b.objectAt(constraints[0])
-			if !ok {
-				b.invalidate("unmapped_drop_constraint")
-				return nil
-			}
-			b.addRequirement(ValidityRequirement{
-				Object: object, State: ValidityRequirementPresent, Condition: condition,
-			})
-			b.out.Effects = append(b.out.Effects, ValidityEffect{
-				Action: ValidityEffectDrop, Object: object, Condition: condition,
-			})
-			return nil
-		}
-		if hasAnyWord(b.toks, first+1, end, "primary", "foreign", "constraint", "check") {
-			b.invalidate("unsupported_alter_constraint")
-			return nil
-		}
-		b.invalidate("unsupported_drop_action")
-	case "rename":
-		return b.parseAlterRename(table, first+1, end)
-	case "modify":
-		columns := b.rolePositions(first+1, end, privacy.KindColumn, RelationTarget)
-		if len(columns) == 0 {
-			b.invalidate("unsupported_modify_action")
-			return nil
-		}
-		object, ok := b.objectAt(columns[0])
-		if !ok {
-			b.invalidate("unmapped_modify_column")
-			return nil
-		}
-		b.addRequirement(ValidityRequirement{
-			Object: object, State: ValidityRequirementPresent,
-			Condition: ValidityConditionNone,
-		})
-	case "change":
-		oldCols := b.rolePositions(first+1, end, privacy.KindColumn, RelationTarget)
-		newCols := b.rolePositions(first+1, end, privacy.KindColumn, RelationDefine)
-		if len(oldCols) == 0 || len(newCols) == 0 {
-			b.invalidate("unsupported_change_action")
-			return nil
-		}
-		oldObj, oldOK := b.objectAt(oldCols[0])
-		newObj, newOK := b.objectAt(newCols[0])
-		if !oldOK || !newOK {
-			b.invalidate("unmapped_change_column")
-			return nil
-		}
-		if oldObj == newObj {
-			b.addRequirement(ValidityRequirement{
-				Object: oldObj, State: ValidityRequirementPresent, Condition: ValidityConditionNone,
-			})
-		} else {
-			b.addRename(table, oldObj, newObj)
-		}
-		b.addObjectRequirements(first+1, end, true)
-	case "alter":
-		columns := b.rolePositions(first+1, end, privacy.KindColumn, "")
-		if len(columns) == 0 {
-			b.invalidate("unsupported_alter_column_action")
-			return nil
-		}
-		object, ok := b.objectAt(columns[0])
-		if !ok {
-			b.invalidate("unmapped_alter_column")
-			return nil
-		}
-		b.addRequirement(ValidityRequirement{
-			Object: object, State: ValidityRequirementPresent,
-			Condition: ValidityConditionNone,
-		})
-	case "convert", "enable", "disable", "validate", "owner", "cluster",
-		"set", "attach", "detach", "replica",
-		"engine", "comment", "auto_increment", "character", "charset", "default",
-		"collate", "algorithm", "lock", "row_format", "key_block_size", "checksum",
-		"delay_key_write", "stats_persistent", "stats_auto_recalc", "stats_sample_pages",
-		"pack_keys", "insert_method", "compression", "tablespace", "force":
-		b.addObjectRequirements(first+1, end, true)
-	default:
-		b.invalidate("unsupported_alter_action")
-	}
-	return nil
+	return false
 }

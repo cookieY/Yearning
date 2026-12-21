@@ -96,6 +96,9 @@ func postgresFixedCallableSyntax(tokens []fingerprint.Token, i int) int {
 	if word(0, "any") || word(0, "all") || word(0, "some") {
 		return 1
 	}
+	if word(0, "json_table") && i+1 < len(tokens) && tokens[i+1].IsPunct("(") {
+		return 1
+	}
 	return 0
 }
 

@@ -4,11 +4,12 @@ import (
 	"strings"
 
 	pgnode "github.com/pganalyze/pg_query_go/v6"
-	pg_query "github.com/wasilibs/go-pgquery"
+
+	"github.com/cookieY/YearningX/backend/internal/review/fingerprint"
 )
 
 func parsePGSingleStmt(sql string) (*pgnode.Node, bool) {
-	tree, err := pg_query.Parse(sql)
+	tree, err := fingerprint.ParsePostgresAST(sql)
 	if err != nil || tree == nil || len(tree.Stmts) != 1 || tree.Stmts[0] == nil || tree.Stmts[0].Stmt == nil {
 		return nil, false
 	}

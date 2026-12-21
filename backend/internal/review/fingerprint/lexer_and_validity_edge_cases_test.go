@@ -613,234 +613,36 @@ func TestCoverageBoostInternalValidityAndWalkerBranches(t *testing.T) {
 		t.Fatal("expected unknown engine condition unsupported")
 	}
 
-	// Direct extractStatementValidity edge cases
+	// Direct materializeBlueprint and RenderAnonymized edge cases.
 	lex, _ := Tokenize([]byte("SELECT a FROM t1"), mysqlFlags)
-	walk := walkStatement(lex.Tokens)
-	if v, err := extractStatementValidity(lex.Tokens, walk, nil, "mysql"); err != nil || v.Unsupported != "mapper_unavailable" {
-		t.Fatalf("expected mapper_unavailable, got %+v, %v", v, err)
+	if _, val, err := materializeBlueprint(astSemanticBlueprint{Supported: true}, nil, "mysql"); err != nil || val.Unsupported != "mapper_unavailable" {
+		t.Fatalf("expected mapper_unavailable with nil error, got %+v, %v", val, err)
 	}
-	walkUnknown := walk
-	walkUnknown.kind = "other"
-	if v, err := extractStatementValidity(lex.Tokens, walkUnknown, mapper, "mysql"); err != nil || v.Unsupported != "parser_fallback" {
-		t.Fatalf("expected parser_fallback, got %+v, %v", v, err)
+	if _, val, err := materializeBlueprint(astSemanticBlueprint{Supported: false}, mapper, "mysql"); err != nil || val.Unsupported != "parser_fallback" {
+		t.Fatalf("expected parser_fallback, got %+v, %v", val, err)
 	}
 
-	// Exercise validityBuilder methods on synthetic token/role slices for defensive branches
-	b := &validityBuilder{
-		toks:   lex.Tokens,
-		walk:   walk,
-		mapper: mapper,
-		out:    StatementValidity{Complete: true, DefinitionsComplete: true, Operation: ValidityOperationAlter},
+	// tokenAnnotator defensive bounds checks.
+	ann := newTokenAnnotator(lex.Tokens, 0)
+	ann.setRole(-1, idRole{kind: privacy.KindTable, name: "t1"})
+	ann.setRole(999, idRole{kind: privacy.KindTable, name: "t1"})
+	ann.pinKeepRawAt(-1)
+	ann.pinKeepRawAt(999)
+	if idx := ann.pinIdentAt(-1, astIdent{Name: "a"}, privacy.KindColumn, ""); idx != -1 {
+		t.Fatalf("expected -1 from pinIdentAt(-1), got %d", idx)
 	}
-	if _, ok := b.objectAt(-1); ok {
-		t.Fatal("expected objectAt(-1) false")
+	if idx := ann.findWordFrom(len(lex.Tokens), "from"); idx != -1 {
+		t.Fatalf("expected -1 from findWordFrom at EOF, got %d", idx)
 	}
-	if _, ok := b.objectAt(999); ok {
-		t.Fatal("expected objectAt(999) false")
-	}
-	if pos := b.rolePositions(-1, 999, privacy.KindTable, ""); len(pos) == 0 {
-		t.Fatalf("expected clamped rolePositions on [-1, 999), got empty")
-	}
-	if pos := b.rolePositions(999, 1000, privacy.KindTable, ""); len(pos) != 0 {
-		t.Fatalf("expected empty rolePositions on out-of-bounds range, got %v", pos)
-	}
-	if b.physicalParentIsCTE(-1) {
-		t.Fatal("expected physicalParentIsCTE(-1) false")
-	}
-	b.addRequirement(ValidityRequirement{}) // empty token no-op
-
-	// Exercise validityBuilder.parseCreate, parseDrop, parseAlter defensive & unmapped branches
-	if _, err := extractStatementValidity(lex.Tokens, walk, mapper, ""); err != nil {
-		t.Fatalf("extractStatementValidity empty engine: %v", err)
-	}
-	for _, sql := range []string{
-		"CREATE UNKNOWN_OBJ x",
-		"CREATE TABLE x (id INT, parent_id INT REFERENCES x (id))",
-		"CREATE TABLE x AS SELECT 1",
-		"CREATE INDEX idx ON x (id)",
-		"DROP TABLE x",
-		"ALTER VIEW v RENAME TO v2",
-		"ALTER TABLE x ADD COLUMN c INT",
-		"ALTER TABLE x ADD INDEX idx (c)",
-		"ALTER TABLE x ADD UNKNOWN_ITEM",
-		"ALTER TABLE x DROP INDEX idx",
-		"ALTER TABLE x DROP COLUMN c",
-		"ALTER TABLE x DROP UNKNOWN_ITEM",
-		"ALTER TABLE x MODIFY COLUMN c INT",
-		"ALTER TABLE x CHANGE COLUMN c c2 INT",
-		"ALTER TABLE x ALTER COLUMN c DROP DEFAULT",
-		"ALTER TABLE x UNKNOWN_ALTER_ACT",
-		"ALTER TABLE x RENAME COLUMN c TO c2",
-		"ALTER TABLE x RENAME INDEX i1 TO i2",
-		"ALTER TABLE x RENAME TO x2",
-	} {
-		lx, _ := Tokenize([]byte(sql), mysqlFlags)
-		wk := walkStatement(lx.Tokens)
-		wk.fail = false
-		if wk.kind == "" {
-			wk.kind = fallbackKind(lx.Tokens)
-		}
-		// 1) Normal run with x marked as KindTable Define/Target
-		wkTarget := wk
-		wkTarget.roles = make([]idRole, len(lx.Tokens))
-		copy(wkTarget.roles, wk.roles)
-		for i := range lx.Tokens {
-			if lx.Tokens[i].IsWord("x") && wkTarget.roles[i].kind == "" {
-				rel := RelationTarget
-				if wkTarget.kind == "create" {
-					rel = RelationDefine
-				}
-				wkTarget.roles[i] = idRole{kind: privacy.KindTable, name: "x", relation: rel}
-			}
-		}
-		if _, err := extractStatementValidity(lx.Tokens, wkTarget, mapper, "mysql"); err != nil {
-			t.Fatalf("extractStatementValidity target %q: %v", sql, err)
-		}
-
-		// 2) Run with non-table roles corrupted to "bad\nname" so objectAt fails on column/index/newTable
-		wkBadChild := wkTarget
-		wkBadChild.roles = make([]idRole, len(lx.Tokens))
-		copy(wkBadChild.roles, wkTarget.roles)
-		for i := range wkBadChild.roles {
-			if wkBadChild.roles[i].kind != "" && !lx.Tokens[i].IsWord("x") {
-				wkBadChild.roles[i].name = "bad\nname"
-			}
-		}
-		if _, err := extractStatementValidity(lx.Tokens, wkBadChild, mapper, "mysql"); err != nil {
-			t.Fatalf("extractStatementValidity badChild %q: %v", sql, err)
-		}
-
-		// 3) Run with ALL roles (including table x) corrupted to "bad\nname" so objectAt fails on table target
-		wkBadAll := wkTarget
-		wkBadAll.roles = make([]idRole, len(lx.Tokens))
-		copy(wkBadAll.roles, wkTarget.roles)
-		for i := range wkBadAll.roles {
-			if wkBadAll.roles[i].kind != "" {
-				wkBadAll.roles[i].name = "bad\nname"
-			}
-		}
-		if _, err := extractStatementValidity(lx.Tokens, wkBadAll, mapper, "mysql"); err != nil {
-			t.Fatalf("extractStatementValidity badAll %q: %v", sql, err)
-		}
-
-		// 4) Run with cleared non-table roles to hit missing/incomplete target branches in validityBuilder
-		wkEmpty := wkTarget
-		wkEmpty.roles = make([]idRole, len(lx.Tokens))
-		for i := range lx.Tokens {
-			if lx.Tokens[i].IsWord("x") {
-				wkEmpty.roles[i] = idRole{kind: privacy.KindTable, name: "x", relation: RelationTarget}
-			}
-		}
-		if _, err := extractStatementValidity(lx.Tokens, wkEmpty, mapper, "mysql"); err != nil {
-			t.Fatalf("extractStatementValidity empty %q: %v", sql, err)
-		}
-
-		// 5) Run with completely empty roles (even no table target)
-		wkNoTarget := wkTarget
-		wkNoTarget.roles = make([]idRole, len(lx.Tokens))
-		if _, err := extractStatementValidity(lx.Tokens, wkNoTarget, mapper, "mysql"); err != nil {
-			t.Fatalf("extractStatementValidity noTarget %q: %v", sql, err)
-		}
+	if got := matchingParen(lex.Tokens, -1); got != -1 {
+		t.Fatalf("expected -1 from matchingParen(-1), got %d", got)
 	}
 
-	// Test objectAt error branches (bad schema, bad parent, bad parent schema, index reference requirement)
-	bCustom := &validityBuilder{
-		toks: []Token{
-			{Kind: TokWord, Text: "t1"},
-			{Kind: TokWord, Text: "c1"},
-			{Kind: TokWord, Text: "c2"},
-			{Kind: TokWord, Text: "idx1"},
-		},
-		walk: walkResult{
-			roles: []idRole{
-				{kind: privacy.KindTable, name: "t1", table: tableIdentity{name: "t1", schema: identifierIdentity{name: "bad\nschema"}}},
-				{kind: privacy.KindColumn, name: "c1", parent: tableIdentity{name: "bad\nparent"}},
-				{kind: privacy.KindColumn, name: "c2", parent: tableIdentity{name: "t1", schema: identifierIdentity{name: "bad\nschema"}}},
-				{kind: privacy.KindIndex, name: "idx1", relation: RelationReference},
-			},
-		},
-		mapper: mapper,
-	}
-	if _, ok := bCustom.objectAt(0); ok {
-		t.Fatal("expected objectAt(0) false for bad schema")
-	}
-	if _, ok := bCustom.objectAt(1); ok {
-		t.Fatal("expected objectAt(1) false for bad parent")
-	}
-	if _, ok := bCustom.objectAt(2); ok {
-		t.Fatal("expected objectAt(2) false for bad parent schema")
-	}
-	bCustom.addObjectRequirements(0, 4, false)
-	bCustom.addCreateTableObjectRequirements(0, 4, ValidityObject{Kind: ValidityObjectTable, Token: "tbl_1"})
-
-	// Direct walker helper calls for defensive branches across classify*.go walker files
-	w := &walker{
-		toks:     lex.Tokens,
-		maxDepth: 32,
-		aliases:  map[string]tableIdentity{"u\x00a": {name: "t1"}},
-		tables:   map[string]tableIdentity{"u\x00t1": {name: "t1"}},
-		ctes:     map[string]tableIdentity{},
-		res:      walkResult{roles: make([]idRole, len(lex.Tokens)), keepRaw: make([]bool, len(lex.Tokens))},
-	}
-	w.pos = len(w.toks)
-	if w.markRole(privacy.KindTable, "x") {
-		t.Fatal("expected markRole at EOF false")
-	}
-	if w.markRoleWithRelation(privacy.KindTable, "x", RelationReference) {
-		t.Fatal("expected markRoleWithRelation at EOF false")
-	}
-	w.parseExprAtom(false)
-	w.popSelectScope(999)
-	if _, ok := identifierPartAt(lex.Tokens, -1); ok {
-		t.Fatal("expected identifierPartAt(-1) false")
-	}
-	w.pos = 0
-	if w.parseParenSubquery() {
-		t.Fatal("expected parseParenSubquery false on SELECT token")
-	}
-	if w.consumeClose() {
-		t.Fatal("expected consumeClose false on SELECT token")
-	}
-	if w.parseColumnListParen() {
-		t.Fatal("expected parseColumnListParen false on SELECT token")
-	}
-	if w.markQualifiedRef(0, []identifierPart{{name: "*"}}) {
-		t.Fatal("expected markQualifiedRef wildcard false")
-	}
-	if w.markQualifiedRef(0, []identifierPart{{name: "a"}, {name: "b"}, {name: "c"}, {name: "d"}}) {
-		t.Fatal("expected 4-part qualified ref unsupported (false)")
-	}
-	if _, ok := w.lookupAlias(identifierPart{name: "a"}); !ok {
-		t.Fatal("expected lookupAlias true")
-	}
-	if _, ok := w.lookupTable(identifierPart{name: "t1"}); !ok {
-		t.Fatal("expected lookupTable true")
-	}
-	if indexParenIsPrefixLength(lex.Tokens, -1) {
-		t.Fatal("expected indexParenIsPrefixLength(-1) false")
-	}
-	if toLowerName("ABC") != "abc" {
-		t.Fatal("toLowerName mismatch")
-	}
-
-	// Direct parseOrderItems call with COLLATE variants
-	for _, ordSQL := range []string{
-		"ASC COLLATE utf8mb4_bin ASC NULLS FIRST, ASC COLLATE custom_coll DESC NULLS LAST, ASC COLLATE 'str_coll'",
-		"ASC COLLATE 123",
-	} {
-		ordLex, _ := Tokenize([]byte(ordSQL), mysqlFlags)
-		ow := &walker{
-			toks: ordLex.Tokens,
-			res:  walkResult{roles: make([]idRole, len(ordLex.Tokens)), keepRaw: make([]bool, len(ordLex.Tokens))},
-		}
-		ow.parseOrderItems()
-	}
-
-	// Template rendering direct & error paths
-	if rendered, err := RenderAnonymized(lex.Tokens, walk, mapper, Profile{Engine: "mysql", Mode: "mysql"}); err != nil || rendered == "" {
+	// Template rendering direct & fail-closed error paths.
+	if rendered, err := RenderAnonymized(lex.Tokens, renderPlan{}, mapper); err != nil || rendered == "" {
 		t.Fatalf("RenderAnonymized unexpected result: %q err=%v", rendered, err)
 	}
-	if rs := newRenderState(lex.Tokens, walkResult{}); rs == nil {
+	if rs := newRenderState(lex.Tokens, renderPlan{}); rs == nil {
 		t.Fatal("newRenderState returned nil")
 	}
 
@@ -848,33 +650,26 @@ func TestCoverageBoostInternalValidityAndWalkerBranches(t *testing.T) {
 		{Kind: TokWord, Text: "bad\nword", Literal: "bad\nword"},
 		{Kind: TokQuotedIdent, Text: "bad\nquoted", Literal: "bad\nquoted"},
 	}
-	for _, wr := range []walkResult{
-		{roles: []idRole{{kind: privacy.KindTable, name: "bad\nrole"}}},
-		{roles: []idRole{{kind: privacy.KindTable, name: "ok_tbl", table: tableIdentity{name: "ok_tbl", schema: identifierIdentity{name: "bad\nschema"}}}}},
-		{roles: []idRole{{kind: privacy.KindColumn, name: "ok_col", parent: tableIdentity{name: "bad\nparent"}}}},
-		{roles: []idRole{{kind: privacy.KindColumn, name: "ok_col", parent: tableIdentity{name: "ok_parent", schema: identifierIdentity{name: "bad\nschema"}}}}},
-		{},
-	} {
-		if _, _, err := RenderAnonymizedDetailed(badToks[:1], wr, mapper, Profile{Engine: "mysql", Mode: "mysql"}); err == nil {
-			t.Fatalf("expected RenderAnonymizedDetailed error for invalid identifier in %+v", wr)
-		}
+	if _, err := RenderAnonymized(badToks[:1], renderPlan{roles: []idRole{{kind: privacy.KindTable, name: "bad\nrole"}}}, mapper); err == nil {
+		t.Fatal("expected RenderAnonymized error for invalid role identifier")
 	}
-	if _, _, err := RenderAnonymizedDetailed(badToks[1:], walkResult{}, mapper, Profile{Engine: "mysql", Mode: "mysql"}); err == nil {
-		t.Fatal("expected error for bad quoted token")
+	if _, err := RenderAnonymized(badToks[:1], renderPlan{}, mapper); err == nil {
+		t.Fatal("expected RenderAnonymized error for invalid bare word")
 	}
-	if _, _, err := RenderAnonymizedDetailed(
+	if _, err := RenderAnonymized(badToks[1:], renderPlan{}, mapper); err == nil {
+		t.Fatal("expected RenderAnonymized error for invalid quoted identifier")
+	}
+	if _, err := RenderAnonymized(
 		[]Token{{Kind: TokPunct, Text: "("}, {Kind: TokWord, Text: "bad\nw", Literal: "bad\nw"}, {Kind: TokPunct, Text: ")"}},
-		walkResult{specials: []specialSpan{{kind: specialValuesTuples, tokStart: 0, tokEnd: 3, count: 1}}},
+		renderPlan{specials: []specialSpan{{kind: specialValuesTuples, tokStart: 0, tokEnd: 3, count: 1}}},
 		mapper,
-		Profile{Engine: "mysql", Mode: "mysql"},
 	); err == nil {
 		t.Fatal("expected error for bad tuple token")
 	}
-	if _, _, err := RenderAnonymizedDetailed(
+	if _, err := RenderAnonymized(
 		[]Token{{Kind: TokWord, Text: "bad\nw", Literal: "bad\nw"}},
-		walkResult{specials: []specialSpan{{kind: specialLimitComma, tokStart: 0, tokEnd: 1}}},
+		renderPlan{specials: []specialSpan{{kind: specialLimitComma, tokStart: 0, tokEnd: 1}}},
 		mapper,
-		Profile{Engine: "mysql", Mode: "mysql"},
 	); err == nil {
 		t.Fatal("expected error for bad limit token")
 	}
@@ -885,59 +680,12 @@ func TestCoverageBoostInternalValidityAndWalkerBranches(t *testing.T) {
 		t.Fatal("expected RenderFallbackAnonymized error for bad quoted ident")
 	}
 
-	// CREATE INDEX with metadataIncomplete = true
-	lxIdx, _ := Tokenize([]byte("CREATE INDEX idx ON x (id)"), mysqlFlags)
-	wkIdx := walkStatement(lxIdx.Tokens)
-	wkIdx.metadataIncomplete = true
-	if v, err := extractStatementValidity(lxIdx.Tokens, wkIdx, mapper, "postgresql"); err != nil || v.Unsupported == "" {
-		t.Fatalf("expected unsupported validity when metadataIncomplete=true, got %+v err=%v", v, err)
-	}
-
-	// Token helper bounds in validityfacts_tokens.go
-	if conditionFromPosition(lex.Tokens, -1) != ValidityConditionNone {
-		t.Fatal("expected ValidityConditionNone")
-	}
-	if conditionFromSpan(lex.Tokens, -1, 999) != ValidityConditionNone {
-		t.Fatal("expected ValidityConditionNone")
-	}
-	if wordPosition(lex.Tokens, "missing", -1) != -1 {
-		t.Fatal("expected -1")
-	}
-	if firstWord(lex.Tokens, -1, 0) != -1 {
-		t.Fatal("expected -1 from firstWord")
-	}
-	if hasAnyWord(lex.Tokens, -1, 999, "missing") {
-		t.Fatal("expected false")
-	}
-	if len(topLevelSpans(lex.Tokens, -1)) == 0 {
-		t.Fatal("expected clamped topLevelSpans on start=-1 to return spans")
-	}
-	if len(topLevelSpans(lex.Tokens, len(lex.Tokens))) != 0 {
-		t.Fatal("expected empty topLevelSpans at EOF")
-	}
-	if matchingParenPosition(lex.Tokens, -1) != -1 {
-		t.Fatal("expected -1")
-	}
+	// ValidityObject.String formatting check.
 	if got := (ValidityObject{Kind: ValidityObjectColumn, SchemaToken: "s", ParentToken: "p", Token: "c"}).String(); got == "" {
 		t.Fatal("expected non-empty ValidityObject.String()")
 	}
-	if canonicalValidityReason("  trimmed ") != "trimmed" {
-		t.Fatal("canonicalValidityReason mismatch")
-	}
-	if validityOperationOf("replace") != ValidityOperationInsert || validityOperationOf("unknown") != "" {
-		t.Fatal("validityOperationOf mismatch")
-	}
-	if sub, _ := createSubtype([]Token{{Kind: TokWord, Text: "create"}, {Kind: TokWord, Text: "unique"}, {Kind: TokWord, Text: "table"}}); sub != "" {
-		t.Fatalf("createSubtype(unique table) = %q, want empty", sub)
-	}
-	if sub, _ := createSubtype([]Token{{Kind: TokWord, Text: "create"}, {Kind: TokWord, Text: "unique"}, {Kind: TokWord, Text: "index"}}); sub != "index" {
-		t.Fatalf("createSubtype(unique index) = %q, want index", sub)
-	}
-	if sub, _ := dropSubtype([]Token{{Kind: TokWord, Text: "drop"}}); sub != "" {
-		t.Fatalf("dropSubtype = %q", sub)
-	}
 
-	// fallbackKind edge cases
+	// fallbackKind edge cases.
 	if got := fallbackKind([]Token{{Kind: TokNumber, Text: "1"}}); got != "other" {
 		t.Fatalf("expected fallbackKind(number) = other, got %q", got)
 	}
@@ -945,19 +693,19 @@ func TestCoverageBoostInternalValidityAndWalkerBranches(t *testing.T) {
 		t.Fatalf("expected fallbackKind(quoted+punct) = other, got %q", got)
 	}
 
-	// Deep subquery recursion exceeding maxDepth
-	deepSQL := "SELECT " + strings.Repeat("(SELECT ", 35) + "1" + strings.Repeat(")", 35)
-	lxDeep, _ := Tokenize([]byte(deepSQL), mysqlFlags)
-	if wkDeep := walkStatement(lxDeep.Tokens); !wkDeep.fail {
-		t.Fatal("expected walkStatement fail on deep subquery recursion")
+	// Deep subquery recursion exceeding maxASTWalkDepth degrades cleanly.
+	deepSQL := "SELECT " + strings.Repeat("(SELECT ", maxASTWalkDepth+5) + "1" + strings.Repeat(")", maxASTWalkDepth+5)
+	deepRes, deepErr := testEngine(t).Analyze(Profile{Engine: "mysql", Mode: "mysql"}, []byte(deepSQL), privacy.NewRunMapper())
+	if deepErr == nil && deepRes.Quality != QualityLexer {
+		t.Fatalf("expected lexer fallback or error on deep subquery recursion, got quality=%q", deepRes.Quality)
 	}
 
-	// RenderState defensive paths
-	st := newRenderState(lex.Tokens, walkResult{})
+	// RenderState defensive paths.
+	st := newRenderState(lex.Tokens, renderPlan{})
 	if st.literalEvent(0) != "l:?" {
 		t.Fatalf("expected l:?, got %q", st.literalEvent(0))
 	}
-	stWithQuoted := newRenderState([]Token{{Kind: TokQuotedIdent, Text: "unclassified_q"}}, walkResult{})
+	stWithQuoted := newRenderState([]Token{{Kind: TokQuotedIdent, Text: "unclassified_q"}}, renderPlan{})
 	if len(stWithQuoted.CanonicalSequence()) == 0 {
 		t.Fatal("expected non-empty CanonicalSequence")
 	}

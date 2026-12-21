@@ -16,7 +16,7 @@
 # the image-layer dist copy and OCI label binding remain unchanged.
 # Base images are pinned by digest (supply-chain hardening); update digests when upgrading Go.
 # Formal Release image Digest/SBOM/multi-arch Index are produced by the Release pipeline (release-manifest contract).
-FROM --platform=$BUILDPLATFORM golang:1.26.11@sha256:7af425da11f4fc1a9308eb704369e3f6d1c44e35bac0f874a59ade3f20fdc07e AS builder
+FROM --platform=$BUILDPLATFORM golang:1.26.12@sha256:32e4116251cf38ec753a68834050bf4c973d3fd6678ffc02a0d932d1bcd4b0f3 AS builder
 WORKDIR /src
 COPY backend/go.mod backend/go.sum ./
 RUN go mod download

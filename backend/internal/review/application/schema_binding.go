@@ -244,7 +244,7 @@ func resolvePostgresStageBinding(
 		if binding != nil && binding.CallablesSafe &&
 			binding.Path.Validate() == nil && !binding.Path.HasTemporarySchema() &&
 			!isBlockingPostgresContextStatus(reason) {
-			ps := make(map[string]bool, len(binding.Path.Explicit)+len(binding.ExplicitSchemas))
+			ps := make(map[string]bool)
 			for _, schema := range binding.Path.Explicit {
 				ps[schema] = true
 			}

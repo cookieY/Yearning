@@ -559,7 +559,7 @@ func analyzeRunStatementsStreaming(opts streamingAnalysisOptions) (*streamedRunA
 			postgresStatements = append(postgresStatements, postgresAnalyzedStatement{
 				result:      fingerprint.Result{Validity: res.Validity},
 				objects:     statementObjects,
-				pathUnsafe:  postgresStatementPathUnsafeFromTokens(lex.Tokens),
+				pathUnsafe:  res.PostgresPathUnsafe,
 				callables:   callables,
 				callablesOK: callablesOK,
 			})
@@ -629,7 +629,7 @@ func analyzeRunStatements(split *changeset.Splitter, profile fingerprint.Profile
 		stmts = append(stmts, analyzedStatement{
 			res: res, operation: op, class: class,
 			noWhere: (op == "update" || op == "delete") && !hasWhereClause(st.SQL),
-			objects: statementObjects, pathUnsafe: postgresStatementPathUnsafeFromTokens(lex.Tokens),
+			objects: statementObjects, pathUnsafe: res.PostgresPathUnsafe,
 			callables: callables, callableOK: callablesOK,
 		})
 		key := res.CanonicalFingerprintHMAC + "\x00" + res.DialectFingerprintHMAC

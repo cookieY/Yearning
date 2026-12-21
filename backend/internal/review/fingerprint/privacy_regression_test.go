@@ -266,7 +266,7 @@ func TestModelVisibleSQLAllowsCommonDDLOptionsAndPGConstructs(t *testing.T) {
 			sql: `CREATE TABLE orders_v2 (
 				id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT COMMENT 'pk',
 				code VARCHAR(64) NOT NULL DEFAULT '' COMMENT 'order code',
-				shadow_flag TINYINT NOT NULL DEFAULT 0 INVISIBLE,
+				shadow_flag TINYINT NOT NULL DEFAULT 0,
 				PRIMARY KEY (id),
 				KEY idx_code (code) COMMENT 'lookup by code' VISIBLE,
 				KEY idx_shadow (shadow_flag) INVISIBLE
@@ -350,6 +350,16 @@ func TestModelVisibleSQLAllowsCommonDDLOptionsAndPGConstructs(t *testing.T) {
 	// Privacy guard: option keywords used as SELECT column names must stay anonymized.
 	sel := analyzePrivacySQL(t, mysql, `SELECT row_format, algorithm, lock, key_block_size, timestamptz, inet FROM secret_tbl`)
 	assertAnonymizedDoesNotContain(t, sel, "row_format", "algorithm", "lock", "key_block_size", "timestamptz", "inet", "secret_tbl")
+
+	// Column-level INVISIBLE (MySQL 8.0.23+) is not yet supported by TiDB's parser;
+	// assert explicit fail-closed lexer fallback with zero identifier leakage.
+	colInvisible := analyzePrivacySQL(t, mysql,
+		`CREATE TABLE secret_tbl (id BIGINT PRIMARY KEY, shadow_flag TINYINT NOT NULL DEFAULT 0 INVISIBLE) ENGINE=InnoDB`)
+	if colInvisible.Quality != QualityLexer || colInvisible.MetadataContextComplete {
+		t.Fatalf("column-level INVISIBLE must fail closed to compatible_lexer: quality=%q complete=%v sql=%s",
+			colInvisible.Quality, colInvisible.MetadataContextComplete, colInvisible.AnonymizedSQL)
+	}
+	assertAnonymizedDoesNotContain(t, colInvisible, "secret_tbl", "shadow_flag")
 
 	// Unknown ROW_FORMAT value must fail closed on metadata completeness and never leak,
 	// even when repeated after a valid ROW_FORMAT option in the same statement.
