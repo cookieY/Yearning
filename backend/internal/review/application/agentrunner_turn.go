@@ -380,6 +380,20 @@ func (r *AgentRunner) executeValidatedToolCall(
 
 	res.NormalizedFact = cloneValidityFact(res.NormalizedFact)
 	res.NormalizedFact["fact_schema_version"] = res.FactSchemaVersion
+	// Attach group_id after AssertNoLeakValues so UUID hex segments never collide
+	// with SQL aliases while keeping distinct groups' plans unambiguous and unmerged.
+	if toolName == tool.NameSafeExplain {
+		if gid, ok := tokenArgs["group_id"].(string); ok && gid != "" {
+			if _, exists := res.NormalizedFact["group_id"]; !exists {
+				res.NormalizedFact["group_id"] = gid
+			}
+			if sanFact != nil {
+				if _, exists := sanFact["group_id"]; !exists {
+					sanFact["group_id"] = gid
+				}
+			}
+		}
+	}
 	metadataIncomplete := !metadataFactCompleteWithOptions(res.NormalizedFact, false)
 	rowEstimateIncomplete := !metadataIncomplete && !metadataFactComplete(res.NormalizedFact)
 	factID := newID()
@@ -399,49 +413,6 @@ func (r *AgentRunner) executeValidatedToolCall(
 		res: res, sanFact: sanFact, factID: factID, factJSON: factJSON, rawFact: raw, env: env, mac: mac,
 		metadataIncomplete: metadataIncomplete, rowEstimateIncomplete: rowEstimateIncomplete,
 	}, nil
-}
-
-type singleBatchStageInput struct {
-	db             *gorm.DB
-	run            *persistence.ReviewRunModel
-	snap           *persistence.StageReviewSnapshotModel
-	chain          *provider.Chain
-	target         frozenDatasourceTarget
-	targetContext  string
-	groups         []provider.AnonymizedGroup
-	stageSkills    []agent.SkillInjection
-	stageKnowledge []*knowledge.Entry
-	stageLegend    []agent.TokenLegendEntry
-	budgetSettings BudgetSettings
-	runMapper      *privacy.RunMapper
-	binding        *stageSchemaBinding
-	outputLocale   string
-	rb             agent.RuntimeBudget
-	deadline       time.Time
-	precompiled    compiledPolicy
-	hasPrecompiled bool
-	validity       stageValidityFunc
-}
-
-type singleBatchStageState struct {
-	out                       *stageOutcome
-	objectScope               metadataScope
-	policyObjects             []provider.AnonymizedObjectReference
-	evidenceRefs              []provider.NormalizedEvidenceRef
-	sanEvidenceRefs           []provider.NormalizedEvidenceRef
-	cachedSANGroups           *[]provider.AnonymizedGroup
-	explainRowsByGroup        map[string]int64
-	factByHash                map[string]string
-	executedCalls             map[string]string
-	seenStoredCalls           map[string]bool
-	prehydratedBySig          map[string]cachedEvidenceEntry
-	toolCalls                 int
-	modelCalls                int
-	localeFailures            int
-	schemaRetries             int
-	lastResult                *provider.Result
-	lastResp                  *provider.Response
-	provenInvalidShortCircuit bool
 }
 
 // buildStageEndpointRequest delegates request formatting to either the SAN

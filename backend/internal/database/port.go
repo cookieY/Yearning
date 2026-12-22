@@ -230,8 +230,10 @@ type StatementResult struct {
 
 // QueryColumn describes a cursor result column (stable ordinal; duplicate column names are distinguished by ordinal).
 type QueryColumn struct {
-	Name    string
-	Ordinal int
+	Name         string
+	Ordinal      int
+	Type         string // Semantic JSON column type: "string" | "number" | "boolean" | "" (unknown)
+	DatabaseType string // Uppercased driver-reported SQL type name (e.g. "VARCHAR", "INT", "BIGINT", "DECIMAL")
 }
 
 // QueryValue is a sanitized cell value.

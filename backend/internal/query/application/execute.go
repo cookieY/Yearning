@@ -234,8 +234,8 @@ func (s *Services) ExecuteSelect(ctx context.Context, in ExecuteSelectInput) (*Q
 		page.NextCursor = ""
 	}
 	rows := maskRows(page.Rows, maskFlags)
-	// Column types: inferred from the first row of the first page (defaults to "string" for empty results or nil values).
-	colTypes := inferColumnTypes(columnNames, page.Rows)
+	// Column types: prefer authoritative driver column metadata, falling back to first non-null row values.
+	colTypes := resolveColumnTypes(page.Columns, page.Rows)
 	var nextToken string
 	var rowID string
 	if page.HasMore {

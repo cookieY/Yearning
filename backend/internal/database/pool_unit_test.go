@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"database/sql/driver"
 	"errors"
+	"io"
+	"math"
 	"os"
 	"strings"
 	"testing"
@@ -129,33 +131,149 @@ func TestValidateCursorStatement(t *testing.T) {
 	}
 }
 
+func normalizeValue(v any, col QueryColumn) QueryValue {
+	_, mode := classifyColumnType(col.DatabaseType)
+	return normalizeValueWithMode(v, mode)
+}
+
 func TestNormalizeValueKinds(t *testing.T) {
-	if v := normalizeValue(nil); v.Kind != "null" {
+	varcharCol := QueryColumn{Name: "code", Ordinal: 1, DatabaseType: "VARCHAR"}
+	charCol := QueryColumn{Name: "tag", Ordinal: 2, DatabaseType: "CHAR(16)"}
+	textCol := QueryColumn{Name: "note", Ordinal: 3, DatabaseType: "TEXT"}
+	intCol := QueryColumn{Name: "id", Ordinal: 4, DatabaseType: "INT"}
+	int4Col := QueryColumn{Name: "id4", Ordinal: 5, DatabaseType: "INT4"}
+	uintCol := QueryColumn{Name: "uid", Ordinal: 6, DatabaseType: "INT UNSIGNED"}
+	mysqlUIntCol := QueryColumn{Name: "muid", Ordinal: 6, DatabaseType: "UNSIGNED INT"}
+	bigintCol := QueryColumn{Name: "big", Ordinal: 7, DatabaseType: "BIGINT"}
+	ubigintCol := QueryColumn{Name: "ubig", Ordinal: 8, DatabaseType: "BIGINT UNSIGNED"}
+	mysqlUBigintCol := QueryColumn{Name: "mubig", Ordinal: 8, DatabaseType: "UNSIGNED BIGINT"}
+	int8Col := QueryColumn{Name: "pg_big", Ordinal: 9, DatabaseType: "INT8"}
+	decCol := QueryColumn{Name: "amt", Ordinal: 10, DatabaseType: "DECIMAL"}
+	newDecCol := QueryColumn{Name: "new_amt", Ordinal: 11, DatabaseType: "NEWDECIMAL"}
+	numCol := QueryColumn{Name: "pg_amt", Ordinal: 12, DatabaseType: "NUMERIC"}
+	floatCol := QueryColumn{Name: "ratio", Ordinal: 13, DatabaseType: "DOUBLE"}
+	boolCol := QueryColumn{Name: "flag", Ordinal: 14, DatabaseType: "BOOL"}
+	emptyCol := QueryColumn{Name: "expr", Ordinal: 15}
+
+	if v := normalizeValue(nil, intCol); v.Kind != "null" {
 		t.Fatal("null kind")
 	}
-	if v := normalizeValue(true); v.Kind != "bool" || v.Text != "true" {
-		t.Fatal("bool kind")
+
+	// VARCHAR / CHAR / TEXT must never undergo numeric coercion.
+	for _, tc := range []struct {
+		col QueryColumn
+		raw string
+	}{
+		{varcharCol, "9007199254740993"},
+		{varcharCol, "0012345678"},
+		{varcharCol, "1e3"},
+		{varcharCol, "nan"},
+		{varcharCol, "inf"},
+		{varcharCol, "-inf"},
+		{charCol, "42"},
+		{textCol, "1.5"},
+	} {
+		v := normalizeValue([]byte(tc.raw), tc.col)
+		if v.Kind != "string" || v.Text != tc.raw {
+			t.Fatalf("%s(%q) = %+v, want string %q", tc.col.DatabaseType, tc.raw, v, tc.raw)
+		}
 	}
-	if v := normalizeValue(int64(42)); v.Kind != "int" || v.Text != "42" {
-		t.Fatal("int kind")
+
+	// Safe integer types stay JSON numbers.
+	for _, col := range []QueryColumn{intCol, int4Col, uintCol, mysqlUIntCol} {
+		if v := normalizeValue([]byte("42"), col); v.Kind != "int" || v.Text != "42" {
+			t.Fatalf("%s bytes int got %+v", col.DatabaseType, v)
+		}
+		if v := normalizeValue(int64(42), col); v.Kind != "int" || v.Text != "42" {
+			t.Fatalf("%s int64 got %+v", col.DatabaseType, v)
+		}
 	}
-	if v := normalizeValue([]byte("42")); v.Kind != "int" || v.Text != "42" {
-		t.Fatalf("mysql text-protocol int must normalize to int kind, got %+v", v)
+
+	// PostgreSQL array / JSONB / BYTEA / NULL types stay strings without numeric coercion.
+	for _, dbType := range []string{"_INT4", "JSONB", "BYTEA", "NULL"} {
+		sem, _ := classifyColumnType(dbType)
+		if sem != "string" {
+			t.Fatalf("classifyColumnType(%q) = %q, want string", dbType, sem)
+		}
+		if v := normalizeValue("001234", QueryColumn{DatabaseType: dbType}); v.Kind != "string" || v.Text != "001234" {
+			t.Fatalf("%s string coerced: %+v", dbType, v)
+		}
 	}
-	if v := normalizeValue([]byte("1.5")); v.Kind != "float" || v.Text != "1.5" {
-		t.Fatalf("float kind: %+v", v)
+
+	// BIGINT / UNSIGNED BIGINT / DECIMAL / NUMERIC keep exact string values while retaining semantic type "number".
+	for _, tc := range []struct {
+		col  QueryColumn
+		val  any
+		want string
+	}{
+		{bigintCol, []byte("9007199254740993"), "9007199254740993"},
+		{bigintCol, int64(9007199254740993), "9007199254740993"},
+		{ubigintCol, []byte("18446744073709551615"), "18446744073709551615"},
+		{mysqlUBigintCol, []byte("18446744073709551615"), "18446744073709551615"},
+		{int8Col, int64(-9007199254740993), "-9007199254740993"},
+		{decCol, []byte("10.00"), "10.00"},
+		{newDecCol, []byte("12345678901234567890.12345"), "12345678901234567890.12345"},
+		{numCol, []byte("0.0010"), "0.0010"},
+	} {
+		sem, _ := classifyColumnType(tc.col.DatabaseType)
+		if sem != "number" {
+			t.Fatalf("classifyColumnType(%q) = %q, want number", tc.col.DatabaseType, sem)
+		}
+		v := normalizeValue(tc.val, tc.col)
+		if v.Kind != "string" || v.Text != tc.want {
+			t.Fatalf("%s(%v) = %+v, want string %q", tc.col.DatabaseType, tc.val, v, tc.want)
+		}
 	}
-	if v := normalizeValue([]byte("hello")); v.Kind != "string" || v.Text != "hello" {
-		t.Fatal("string kind")
+
+	// Finite floats stay float (float32 keeps 32-bit shortest representation); NaN/Inf fall back to string.
+	if v := normalizeValue([]byte("1.5"), floatCol); v.Kind != "float" || v.Text != "1.5" {
+		t.Fatalf("finite float got %+v", v)
 	}
+	if v := normalizeValue(float32(0.1), floatCol); v.Kind != "float" || v.Text != "0.1" {
+		t.Fatalf("float32(0.1) got %+v, want 0.1", v)
+	}
+	for _, nf := range []any{math.NaN(), math.Inf(1), math.Inf(-1), []byte("NaN"), []byte("Infinity"), []byte("-inf")} {
+		if v := normalizeValue(nf, floatCol); v.Kind != "string" {
+			t.Fatalf("non-finite float %v must normalize to string, got %+v", nf, v)
+		}
+	}
+
+	// Booleans.
+	if v := normalizeValue(true, boolCol); v.Kind != "bool" || v.Text != "true" {
+		t.Fatalf("bool true got %+v", v)
+	}
+	if v := normalizeValue(int64(1), boolCol); v.Kind != "bool" || v.Text != "true" {
+		t.Fatalf("bool int64(1) got %+v", v)
+	}
+	if v := normalizeValue(int64(0), boolCol); v.Kind != "bool" || v.Text != "false" {
+		t.Fatalf("bool int64(0) got %+v", v)
+	}
+	if v := normalizeValue([]byte("t"), boolCol); v.Kind != "bool" || v.Text != "true" {
+		t.Fatalf("bool text got %+v", v)
+	}
+	if v := normalizeValue([]byte("f"), boolCol); v.Kind != "bool" || v.Text != "false" {
+		t.Fatalf("bool text false got %+v", v)
+	}
+
+	// Fallback (no DB type metadata): never coerce text to numbers; guard unsafe int64.
+	if v := normalizeValue([]byte("001234"), emptyCol); v.Kind != "string" || v.Text != "001234" {
+		t.Fatalf("fallback bytes must stay string, got %+v", v)
+	}
+	if v := normalizeValue(int64(9007199254740993), emptyCol); v.Kind != "string" || v.Text != "9007199254740993" {
+		t.Fatalf("fallback unsafe int64 must become string, got %+v", v)
+	}
+	if v := normalizeValue(int64(42), emptyCol); v.Kind != "int" || v.Text != "42" {
+		t.Fatalf("fallback safe int64 got %+v", v)
+	}
+
 	big := make([]byte, maxCellBytes+1)
 	for i := range big {
 		big[i] = 'a'
 	}
-	if v := normalizeValue(big); v.Kind != "bytes_placeholder" || v.Text != cellPlaceholder {
+	if v := normalizeValue(big, varcharCol); v.Kind != "bytes_placeholder" || v.Text != cellPlaceholder {
 		t.Fatal("oversize cell must be placeholder")
 	}
-	if v := normalizeValue([]byte{0xff, 0xfe}); v.Kind != "bytes_placeholder" {
+	if v := normalizeValue([]byte{0xff, 0xfe}, varcharCol); v.Kind != "bytes_placeholder" {
 		t.Fatal("non-utf8 cell must be placeholder")
 	}
 }
@@ -314,5 +432,111 @@ func TestInspectTableRollbackMetadataFailsClosedOnSchemaErrors(t *testing.T) {
 	}
 	if _, err := InspectTableRollbackMetadata(context.Background(), mysqlPool, nil, "app_db", "orders"); err == nil {
 		t.Fatal("expected MySQL USE schema failure to fail closed")
+	}
+}
+
+type fakeTypedConnector struct {
+	cols    []string
+	dbTypes []string
+	rows    [][]driver.Value
+}
+
+func (c *fakeTypedConnector) Connect(context.Context) (driver.Conn, error) {
+	return &fakeTypedConn{connector: c}, nil
+}
+func (c *fakeTypedConnector) Driver() driver.Driver { return nil }
+
+type fakeTypedConn struct{ connector *fakeTypedConnector }
+
+func (c *fakeTypedConn) Prepare(string) (driver.Stmt, error) { return nil, errors.New("unused") }
+func (c *fakeTypedConn) Close() error                        { return nil }
+func (c *fakeTypedConn) Begin() (driver.Tx, error)           { return nil, errors.New("unused") }
+func (c *fakeTypedConn) ExecContext(context.Context, string, []driver.NamedValue) (driver.Result, error) {
+	return nil, nil
+}
+func (c *fakeTypedConn) QueryContext(context.Context, string, []driver.NamedValue) (driver.Rows, error) {
+	return &fakeTypedRows{
+		cols:    c.connector.cols,
+		dbTypes: c.connector.dbTypes,
+		rows:    c.connector.rows,
+	}, nil
+}
+
+type fakeTypedRows struct {
+	cols    []string
+	dbTypes []string
+	rows    [][]driver.Value
+	idx     int
+}
+
+func (r *fakeTypedRows) Columns() []string                       { return r.cols }
+func (r *fakeTypedRows) Close() error                            { return nil }
+func (r *fakeTypedRows) ColumnTypeDatabaseTypeName(i int) string { return r.dbTypes[i] }
+func (r *fakeTypedRows) Next(dest []driver.Value) error {
+	if r.idx >= len(r.rows) {
+		return io.EOF
+	}
+	copy(dest, r.rows[r.idx])
+	r.idx++
+	return nil
+}
+
+func TestOpenSelectCursorUsesColumnTypes(t *testing.T) {
+	sqlDB := sql.OpenDB(&fakeTypedConnector{
+		cols:    []string{"code", "uid", "big_id", "amount", "ratio", "flag"},
+		dbTypes: []string{"VARCHAR", "UNSIGNED INT", "UNSIGNED BIGINT", "DECIMAL", "DOUBLE", "BOOL"},
+		rows: [][]driver.Value{
+			{[]byte("0012345678"), []byte("42"), []byte("9007199254740993"), []byte("10.00"), []byte("1.5"), true},
+		},
+	})
+	t.Cleanup(func() { _ = sqlDB.Close() })
+
+	pool := &PurposePool{engine: "mysql", purpose: PurposeQuery, db: sqlDB, cursors: map[string]*liveCursor{}}
+	adapter := &baseAdapter{}
+	cur, err := adapter.OpenSelectCursor(context.Background(), pool, OpenCursorOptions{
+		StatementSQL: "SELECT code, uid, big_id, amount, ratio, flag FROM t",
+		SchemaName:   "app_db",
+		PageSize:     10,
+	})
+	if err != nil {
+		t.Fatalf("OpenSelectCursor: %v", err)
+	}
+	page, err := adapter.FetchCursorPage(context.Background(), pool, cur, 10)
+	if err != nil {
+		t.Fatalf("FetchCursorPage: %v", err)
+	}
+
+	wantCols := []QueryColumn{
+		{Name: "code", Ordinal: 1, Type: "string", DatabaseType: "VARCHAR"},
+		{Name: "uid", Ordinal: 2, Type: "number", DatabaseType: "UNSIGNED INT"},
+		{Name: "big_id", Ordinal: 3, Type: "number", DatabaseType: "UNSIGNED BIGINT"},
+		{Name: "amount", Ordinal: 4, Type: "number", DatabaseType: "DECIMAL"},
+		{Name: "ratio", Ordinal: 5, Type: "number", DatabaseType: "DOUBLE"},
+		{Name: "flag", Ordinal: 6, Type: "boolean", DatabaseType: "BOOL"},
+	}
+	if len(page.Columns) != len(wantCols) {
+		t.Fatalf("columns len = %d, want %d", len(page.Columns), len(wantCols))
+	}
+	for i, w := range wantCols {
+		if page.Columns[i] != w {
+			t.Fatalf("column[%d] = %+v, want %+v", i, page.Columns[i], w)
+		}
+	}
+
+	wantRow := []QueryValue{
+		{Kind: "string", Text: "0012345678"},
+		{Kind: "int", Text: "42"},
+		{Kind: "string", Text: "9007199254740993"},
+		{Kind: "string", Text: "10.00"},
+		{Kind: "float", Text: "1.5"},
+		{Kind: "bool", Text: "true"},
+	}
+	if len(page.Rows) != 1 || len(page.Rows[0]) != len(wantRow) {
+		t.Fatalf("unexpected rows shape: %+v", page.Rows)
+	}
+	for i, w := range wantRow {
+		if page.Rows[0][i] != w {
+			t.Fatalf("row[0][%d] = %+v, want %+v", i, page.Rows[0][i], w)
+		}
 	}
 }

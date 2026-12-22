@@ -142,6 +142,15 @@ func (r *AgentRunner) reviewStageCore(ctx context.Context, db *gorm.DB, run *per
 			explainRowsByGroup[gid] = rows
 		}
 	}
+	failedExplainGroups := planRes.failedExplainGroups
+	if failedExplainGroups == nil {
+		failedExplainGroups = map[string]bool{}
+	}
+	for gid, failed := range preRes.failedExplainGroups {
+		if failed {
+			failedExplainGroups[gid] = true
+		}
+	}
 	lastResult := planRes.lastResult
 	lastResp := planRes.lastResp
 	provenInvalidShortCircuit := false
@@ -152,23 +161,24 @@ func (r *AgentRunner) reviewStageCore(ctx context.Context, db *gorm.DB, run *per
 		var prehydratedBySig map[string]cachedEvidenceEntry
 		if planRes.prehydratedStore != nil {
 			evidenceRefs, sanEvidenceRefs, prehydratedBySig = applySingleBatchPrehydrateHandoff(
-				planRes.prehydratedStore.singleBatchHandoff(), out, factByHash, seenStoredCalls,
+				planRes.prehydratedStore.singleBatchHandoff(), out, factByHash, seenStoredCalls, explainRowsByGroup, failedExplainGroups,
 			)
 		}
 		evidenceRefs = append(evidenceRefs, preRes.addedEvidence...)
 		sanEvidenceRefs = append(sanEvidenceRefs, preRes.addedSANEvidence...)
 		singleState := &singleBatchStageState{
-			out:                out,
-			objectScope:        objectScope,
-			policyObjects:      policyObjects,
-			evidenceRefs:       evidenceRefs,
-			sanEvidenceRefs:    sanEvidenceRefs,
-			cachedSANGroups:    &cachedSANGroups,
-			explainRowsByGroup: explainRowsByGroup,
-			factByHash:         factByHash,
-			executedCalls:      map[string]string{},
-			seenStoredCalls:    seenStoredCalls,
-			prehydratedBySig:   prehydratedBySig,
+			out:                 out,
+			objectScope:         objectScope,
+			policyObjects:       policyObjects,
+			evidenceRefs:        evidenceRefs,
+			sanEvidenceRefs:     sanEvidenceRefs,
+			cachedSANGroups:     &cachedSANGroups,
+			explainRowsByGroup:  explainRowsByGroup,
+			failedExplainGroups: failedExplainGroups,
+			factByHash:          factByHash,
+			executedCalls:       map[string]string{},
+			seenStoredCalls:     seenStoredCalls,
+			prehydratedBySig:    prehydratedBySig,
 		}
 		baseInput.precompiled = planRes.precompiled
 		baseInput.hasPrecompiled = planRes.hasPrecompiled
@@ -247,7 +257,7 @@ func (r *AgentRunner) reviewStageCore(ctx context.Context, db *gorm.DB, run *per
 	r.backfillSafeExplainForMaxAffectRows(
 		ctx, out, run, snap, target, binding, runMapper, objectScope,
 		stageSkills, groups, guardGroups, guardEvidence,
-		&evidenceRefs, &sanEvidenceRefs, explainRowsByGroup,
+		&evidenceRefs, &sanEvidenceRefs, explainRowsByGroup, failedExplainGroups,
 	)
 	_, guardEvidence = selectGuardGroupsAndEvidence(groups, cachedSANGroups, evidenceRefs, sanEvidenceRefs)
 	pruned := pruneDeterministicBuiltinFalsePositivesWithExplain(out, stageSkills, guardGroups, guardEvidence, stageEngine, explainRowsByGroup)
@@ -292,35 +302,6 @@ func (r *AgentRunner) reviewStageCore(ctx context.Context, db *gorm.DB, run *per
 		"execution_validity":   validityProof,
 	}
 	return out.outcome, commit(ctx, out)
-}
-
-func applySingleBatchPrehydrateHandoff(
-	h singleBatchPrehydrateHandoff,
-	out *stageOutcome,
-	factByHash map[string]string,
-	seenStoredCalls map[string]bool,
-) ([]provider.NormalizedEvidenceRef, []provider.NormalizedEvidenceRef, map[string]cachedEvidenceEntry) {
-	out.evidence = append(out.evidence, h.evidence...)
-	out.toolCalls = append(out.toolCalls, h.toolCalls...)
-	for k, v := range h.factByHash {
-		factByHash[k] = v
-	}
-	for k, v := range h.seenStoredCalls {
-		seenStoredCalls[k] = v
-	}
-	if h.evidenceIncomplete {
-		out.evidenceIncomplete = true
-		if h.hardEvidenceIncomplete {
-			out.hardEvidenceIncomplete = true
-		}
-		if h.toolExecHardIncomplete {
-			out.toolExecHardIncomplete = true
-		}
-		if out.incompleteReason == "" && h.incompleteReason != "" {
-			out.incompleteReason = h.incompleteReason
-		}
-	}
-	return h.evidenceRefs, h.sanEvidenceRefs, h.bySig
 }
 
 func mapGovernedStageFindings(
@@ -648,57 +629,6 @@ func (r *AgentRunner) collectSingleBatchLiveToolCalls(
 	return liveCalls
 }
 
-func hitPrehydratedSingleBatchCall(
-	st *singleBatchStageState,
-	toolCallID, toolName, signature string,
-	callArgs map[string]any,
-	translationOK bool,
-) bool {
-	if !translationOK || len(st.prehydratedBySig) == 0 {
-		return false
-	}
-	canonicalSig, err := toolRequestSignature(provider.ToolRequest{ToolName: toolName, Arguments: callArgs})
-	if err != nil {
-		return false
-	}
-	cached, ok := st.prehydratedBySig[canonicalSig]
-	if !ok {
-		return false
-	}
-	st.executedCalls[toolCallID] = signature
-	if !cached.success {
-		st.out.evidenceIncomplete = true
-		if cached.toolExecFailure && !cached.hardFailure {
-			st.out.toolExecHardIncomplete = true
-		} else {
-			st.out.hardEvidenceIncomplete = true
-		}
-		setIncompleteReason(st.out, "tool_execution_failed")
-	}
-	return true
-}
-
-func recordRejectedSingleBatchToolCall(
-	in singleBatchStageInput,
-	st *singleBatchStageState,
-	storedID, toolName string,
-	checkSeen bool,
-) {
-	if checkSeen {
-		if st.seenStoredCalls[storedID] {
-			return
-		}
-		st.seenStoredCalls[storedID] = true
-		st.toolCalls++
-	}
-	now := time.Now().UTC()
-	st.out.toolCalls = append(st.out.toolCalls, persistence.ReviewToolCallModel{
-		ID: storedID, ReviewRunID: in.run.ID, StageReviewID: &in.snap.ID,
-		ToolKind: string(tool.KindBuiltinDatabaseFact), ToolName: toolName,
-		Success: false, ErrorCode: factErrCodePtr(2012), StartedAt: now, FinishedAt: now,
-	})
-}
-
 func (r *AgentRunner) executeSingleBatchLiveToolCalls(
 	ctx context.Context,
 	in singleBatchStageInput,
@@ -738,6 +668,11 @@ func (r *AgentRunner) executeSingleBatchLiveToolCalls(
 			StartedAt: execOut.res.StartedAt, FinishedAt: execOut.res.FinishedAt,
 		})
 		if !execOut.res.Success {
+			if bc.req.ToolName == tool.NameSafeExplain && st.failedExplainGroups != nil {
+				if groupID, _ := bc.req.Arguments["group_id"].(string); groupID != "" {
+					st.failedExplainGroups[groupID] = true
+				}
+			}
 			st.out.evidenceIncomplete = true
 			st.out.toolExecHardIncomplete = true
 			setIncompleteReason(st.out, "tool_execution_failed")

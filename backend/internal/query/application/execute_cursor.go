@@ -29,23 +29,27 @@ type sealedCursorState struct {
 	DatasourceID string `json:"datasource_id"`
 }
 
-// inferColumnTypes infers column types from the first row values (L6: no longer hardcodes "string").
-func inferColumnTypes(names []string, rows [][]database.QueryValue) []string {
-	out := make([]string, len(names))
-	for i := range out {
-		out[i] = "string"
-	}
-	if len(rows) == 0 {
-		return out
-	}
-	for j := 0; j < len(names) && j < len(rows[0]); j++ {
-		switch rows[0][j].Kind {
-		case "int", "float":
-			out[j] = "number"
-		case "bool":
-			out[j] = "boolean"
-		case "null":
-			out[j] = "string"
+// resolveColumnTypes prefers authoritative database column types and falls back to
+// the first non-null cell value when driver column type metadata is unavailable.
+func resolveColumnTypes(cols []database.QueryColumn, rows [][]database.QueryValue) []string {
+	out := make([]string, len(cols))
+	for j, c := range cols {
+		if c.Type != "" {
+			out[j] = c.Type
+			continue
+		}
+		out[j] = "string"
+		for _, row := range rows {
+			if j >= len(row) || row[j].Kind == "null" {
+				continue
+			}
+			switch row[j].Kind {
+			case "int", "float":
+				out[j] = "number"
+			case "bool":
+				out[j] = "boolean"
+			}
+			break
 		}
 	}
 	return out
@@ -462,7 +466,9 @@ func maskRows(rows [][]database.QueryValue, flags []bool) [][]any {
 			switch v.Kind {
 			case "null":
 				mr = append(mr, nil)
-			case "bool", "int", "float":
+			case "bool":
+				mr = append(mr, v.Text == "true")
+			case "int", "float":
 				mr = append(mr, json.Number(v.Text))
 			default:
 				mr = append(mr, v.Text)

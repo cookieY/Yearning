@@ -630,6 +630,71 @@ func stageRequiresTableRowEstimate(skills []agent.SkillInjection, entries []*kno
 	return false
 }
 
+var (
+	explainTextPattern = regexp.MustCompile(`(?i)\b(?:safe_explain|access_method|filesort)\b|\b(?:full[\s_-]+table[\s_-]+scan|seq(?:uential)?[\s_-]+scan|index[\s_-]+scan|temporary[\s_-]+table|execution[\s_-]+plan)\b`)
+	explainCJKTokens   = []string{
+		"\u6267\u884c\u8ba1\u5212",
+		"\u5168\u8868\u626b\u63cf",
+		"\u7d22\u5f15\u626b\u63cf",
+		"\u6587\u4ef6\u6392\u5e8f",
+		"\u4e34\u65f6\u8868",
+	}
+)
+
+func textMentionsExplain(s string) bool {
+	if s == "" {
+		return false
+	}
+	if explainTextPattern.MatchString(s) {
+		return true
+	}
+	for _, tok := range explainCJKTokens {
+		if strings.Contains(s, tok) {
+			return true
+		}
+	}
+	return false
+}
+
+func skillI18nMentionsExplain(i18n map[string]agent.SkillLocaleCopy) bool {
+	for _, loc := range i18n {
+		if textMentionsExplain(loc.Description) || textMentionsExplain(loc.KnowledgeText) {
+			return true
+		}
+	}
+	return false
+}
+
+// stageRequiresExplain reports whether any active rule depends on safe_explain
+// plans. Only builtin.max-affect-rows is allowlisted among builtin.* skills so
+// index_metadata-only rules (e.g. builtin.dml-where-index-required, whose copy
+// mentions "full table scan") do not promote speculative explain failures.
+func stageRequiresExplain(skills []agent.SkillInjection, entries []*knowledge.Entry) bool {
+	for _, sk := range skills {
+		if sk.FindingKey == "builtin.max-affect-rows" ||
+			(sk.FindingKey == "" && sk.Name == "builtin.max-affect-rows") {
+			return true
+		}
+		if strings.HasPrefix(sk.FindingKey, "builtin.") ||
+			(sk.FindingKey == "" && strings.HasPrefix(sk.Name, "builtin.")) {
+			continue
+		}
+		if textMentionsRowEstimate(sk.Name) || textMentionsRowEstimate(sk.KnowledgeText) ||
+			skillI18nMentionsRowEstimate(sk.I18n) || mapKeysMentionRowEstimate(sk.Parameters) ||
+			textMentionsExplain(sk.Name) || textMentionsExplain(sk.KnowledgeText) ||
+			skillI18nMentionsExplain(sk.I18n) {
+			return true
+		}
+	}
+	for _, entry := range entries {
+		if entry != nil && (textMentionsRowEstimate(entry.Name) || textMentionsRowEstimate(entry.Definition.KnowledgeText) ||
+			textMentionsExplain(entry.Name) || textMentionsExplain(entry.Definition.KnowledgeText)) {
+			return true
+		}
+	}
+	return false
+}
+
 func isInScopeNonTableToolReject(
 	binding *stageSchemaBinding,
 	mapper *privacy.RunMapper,

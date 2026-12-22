@@ -259,6 +259,7 @@ func selectBackfillExplainCandidates(
 	guardGroups []provider.AnonymizedGroup,
 	guardEvidence []provider.NormalizedEvidenceRef,
 	explainRowsByGroup map[string]int64,
+	skipExplainGroups map[string]bool,
 	threshold int64,
 ) []int {
 	bySchemaTable, byTable := buildTableEstimatedRowsIndex(guardEvidence)
@@ -271,7 +272,7 @@ func selectBackfillExplainCandidates(
 		if (op != "update" && op != "delete") || groupMaxTableEstRows(guardGroups[i], bySchemaTable, byTable) <= threshold {
 			continue
 		}
-		if _, hasExplain := explainRowsByGroup[groups[i].GroupID]; hasExplain {
+		if _, hasExplain := explainRowsByGroup[groups[i].GroupID]; hasExplain || skipExplainGroups[groups[i].GroupID] {
 			continue
 		}
 		candidates = append(candidates, i)
@@ -296,6 +297,7 @@ func (r *AgentRunner) backfillSingleGroupExplain(
 	evidenceRefs *[]provider.NormalizedEvidenceRef,
 	sanEvidenceRefs *[]provider.NormalizedEvidenceRef,
 	explainRowsByGroup map[string]int64,
+	skipExplainGroups map[string]bool,
 ) {
 	schemaTok := backfillSchemaTokenForGroup(g, binding, runMapper, objectScope)
 	if schemaTok == "" {
@@ -322,6 +324,9 @@ func (r *AgentRunner) backfillSingleGroupExplain(
 		StartedAt: execOut.res.StartedAt, FinishedAt: execOut.res.FinishedAt,
 	})
 	if execErr != nil || !execOut.res.Success {
+		if skipExplainGroups != nil && g.GroupID != "" {
+			skipExplainGroups[g.GroupID] = true
+		}
 		return
 	}
 	if !existingFacts[execOut.mac] {
@@ -363,8 +368,9 @@ func (r *AgentRunner) backfillSafeExplainForMaxAffectRows(
 	evidenceRefs *[]provider.NormalizedEvidenceRef,
 	sanEvidenceRefs *[]provider.NormalizedEvidenceRef,
 	explainRowsByGroup map[string]int64,
+	skipExplainGroups map[string]bool,
 ) {
-	if r == nil || r.deps.FactSourceFor == nil || out == nil || out.evidenceIncomplete || out.provenInvalidExecution || ctx.Err() != nil {
+	if r == nil || r.deps.FactSourceFor == nil || out == nil || out.hardEvidenceIncomplete || out.provenInvalidExecution || ctx.Err() != nil {
 		return
 	}
 	skill, active := findActiveSkillByKey(stageSkills, "builtin.max-affect-rows")
@@ -372,7 +378,7 @@ func (r *AgentRunner) backfillSafeExplainForMaxAffectRows(
 		return
 	}
 	candidates := selectBackfillExplainCandidates(
-		groups, guardGroups, guardEvidence, explainRowsByGroup, paramInt(skill.Parameters, "max_affect_rows", 1000),
+		groups, guardGroups, guardEvidence, explainRowsByGroup, skipExplainGroups, paramInt(skill.Parameters, "max_affect_rows", 1000),
 	)
 	if len(candidates) == 0 {
 		return
@@ -393,7 +399,7 @@ func (r *AgentRunner) backfillSafeExplainForMaxAffectRows(
 	for _, idx := range candidates {
 		r.backfillSingleGroupExplain(
 			ctx, factSrc, run, snap, binding, runMapper, objectScope,
-			groups[idx], out, existingFacts, evidenceRefs, sanEvidenceRefs, explainRowsByGroup,
+			groups[idx], out, existingFacts, evidenceRefs, sanEvidenceRefs, explainRowsByGroup, skipExplainGroups,
 		)
 	}
 }
@@ -498,12 +504,13 @@ func appendDeterministicBuiltinFindingsWithExplain(
 }
 
 type preAIDeterministicResult struct {
-	blocked           bool
-	backfillEvidence  []evidenceDraft
-	backfillToolCalls []persistence.ReviewToolCallModel
-	addedEvidence     []provider.NormalizedEvidenceRef
-	addedSANEvidence  []provider.NormalizedEvidenceRef
-	explainRows       map[string]int64
+	blocked             bool
+	backfillEvidence    []evidenceDraft
+	backfillToolCalls   []persistence.ReviewToolCallModel
+	addedEvidence       []provider.NormalizedEvidenceRef
+	addedSANEvidence    []provider.NormalizedEvidenceRef
+	explainRows         map[string]int64
+	failedExplainGroups map[string]bool
 }
 
 func preconditionBlockedSummary(locale string) string {
@@ -548,6 +555,18 @@ func (r *AgentRunner) preAIDeterministicFailFast(
 	)
 	preOut := &stageOutcome{}
 	preExplainRows := map[string]int64{}
+	skipExplainGroups := map[string]bool{}
+	if pre.prehydratedStore != nil {
+		for gid, rows := range pre.prehydratedStore.explainRowsSnapshot() {
+			preExplainRows[gid] = rows
+		}
+		for gid, failed := range pre.prehydratedStore.failedExplainGroupsSnapshot() {
+			if failed {
+				skipExplainGroups[gid] = true
+			}
+		}
+	}
+	initialExplainRowsCount := len(preExplainRows)
 
 	var (
 		precondInvalid bool
@@ -580,13 +599,14 @@ func (r *AgentRunner) preAIDeterministicFailFast(
 	sanEvRefs := append([]provider.NormalizedEvidenceRef(nil), pre.sanEvidenceRefs...)
 	canBackfill := !stageHasBlockingFinding(preOut.findings) &&
 		len(guardEvidence) > 0 &&
-		(pre.prehydratedStore == nil || !pre.prehydratedStore.evidenceIncomplete)
+		!in.out.hardEvidenceIncomplete &&
+		(pre.prehydratedStore == nil || !pre.prehydratedStore.hasHardIncomplete())
 	if canBackfill {
 		r.backfillSafeExplainForMaxAffectRows(
 			ctx, backfillOut, in.run, in.snap, in.target, in.binding, in.runMapper, pre.objectScope,
-			in.stageSkills, in.groups, guardGroups, guardEvidence, &evRefs, &sanEvRefs, preExplainRows,
+			in.stageSkills, in.groups, guardGroups, guardEvidence, &evRefs, &sanEvRefs, preExplainRows, skipExplainGroups,
 		)
-		if len(preExplainRows) > 0 {
+		if len(preExplainRows) > initialExplainRowsCount {
 			_, guardEvidence = selectGuardGroupsAndEvidence(in.groups, pre.cachedSANGroups, evRefs, sanEvRefs)
 			appendDeterministicBuiltinFindingsWithExplain(
 				preOut, in.stageSkills, guardGroups, guardEvidence, in.target.Engine, in.outputLocale, preExplainRows,
@@ -604,12 +624,13 @@ func (r *AgentRunner) preAIDeterministicFailFast(
 
 	if !stageHasBlockingFinding(preOut.findings) {
 		return preAIDeterministicResult{
-			blocked:           false,
-			backfillEvidence:  backfillOut.evidence,
-			backfillToolCalls: backfillOut.toolCalls,
-			addedEvidence:     addedEvRefs,
-			addedSANEvidence:  addedSANEvRefs,
-			explainRows:       preExplainRows,
+			blocked:             false,
+			backfillEvidence:    backfillOut.evidence,
+			backfillToolCalls:   backfillOut.toolCalls,
+			addedEvidence:       addedEvRefs,
+			addedSANEvidence:    addedSANEvRefs,
+			explainRows:         preExplainRows,
+			failedExplainGroups: skipExplainGroups,
 		}, nil
 	}
 

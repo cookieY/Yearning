@@ -27,10 +27,22 @@ const (
 	// maxPrehydrateCalls caps total upfront FactSource queries during stage
 	// prehydration, prioritizing schema_metadata across tables first.
 	maxPrehydrateCalls = maxPrehydrateTables * 3
+
+	// maxPrehydrateExplainGroups caps upfront non-executing safe_explain calls
+	// during SAN prehydration so large batches do not stall Turn 1.
+	maxPrehydrateExplainGroups = 8
+
+	// defaultPrehydrateExplainSubBudget bounds Phase-2 speculative safe_explain
+	// latency so lock contention on the target database never exhausts the stage LLM budget.
+	defaultPrehydrateExplainSubBudget = 8 * time.Second
 )
+
+var errPrehydrateExplainSubBudget = errors.New("review: prehydrate safe_explain sub-budget exhausted")
 
 // prehydrate collects core scoped table and index metadata once on a single
 // target connection before concurrent rule batches or SAN Turn 1 start.
+// On SAN primary stages, it follows up with bounded non-executing safe_explain
+// calls on the same FactSource connection.
 func (st *stageEvidenceStore) prehydrate(ctx context.Context, deadline time.Time) error {
 	if st.runner == nil || st.runner.deps.FactSourceFor == nil {
 		return nil
@@ -58,7 +70,17 @@ func (st *stageEvidenceStore) prehydrate(ctx context.Context, deadline time.Time
 	}
 	defer closeSrc()
 	factSrc = bindSchemaFactSource(factSrc, st.binding)
-	return st.runPrehydrateItems(ctx, preCtx, factSrc, planned)
+	if err := st.runPrehydrateItems(ctx, preCtx, factSrc, planned); err != nil {
+		return err
+	}
+	if preCtx.Err() != nil {
+		return st.handlePrehydrateContextDone(ctx)
+	}
+	explainPlanned := st.buildPrehydrateExplainPlan()
+	if len(explainPlanned) == 0 {
+		return nil
+	}
+	return st.runPrehydrateExplainItems(ctx, preCtx, factSrc, explainPlanned)
 }
 
 func (st *stageEvidenceStore) handlePrehydrateContextDone(outerCtx context.Context) error {
@@ -167,6 +189,71 @@ func (st *stageEvidenceStore) buildPrehydratePlan() []prehydratePlanItem {
 	return planned
 }
 
+func (st *stageEvidenceStore) recordSuccessfulToolOutcomeLocked(
+	execOut validatedToolCallOutcome,
+	tokenArgs map[string]any,
+	sig string,
+	storedID string,
+	chargeQuota bool,
+) cachedEvidenceEntry {
+	if !st.seenStoredCalls[storedID] {
+		st.seenStoredCalls[storedID] = true
+		if chargeQuota {
+			st.toolCallCount++
+		}
+		st.toolCalls = append(st.toolCalls, persistence.ReviewToolCallModel{
+			ID: execOut.res.ToolCallID, ReviewRunID: st.runID, StageReviewID: &st.snap.ID,
+			ToolKind: string(execOut.res.ToolKind), ToolName: execOut.res.ToolName,
+			Success: execOut.res.Success, ErrorCode: execOut.res.ErrorCode,
+			StartedAt: execOut.res.StartedAt, FinishedAt: execOut.res.FinishedAt,
+		})
+	}
+	if execOut.metadataIncomplete {
+		st.evidenceIncomplete = true
+		st.hardEvidenceIncomplete = true
+		if st.incompleteReason == "" {
+			st.incompleteReason = "coverage_incomplete"
+		}
+	} else if execOut.rowEstimateIncomplete && st.requireRowEstimate {
+		st.evidenceIncomplete = true
+		st.hardEvidenceIncomplete = true
+		if st.incompleteReason == "" {
+			st.incompleteReason = "table_statistics_unknown"
+		}
+	}
+	groupID := ""
+	if execOut.res.ToolName == tool.NameSafeExplain {
+		groupID, _ = tokenArgs["group_id"].(string)
+		recordExplainRowsMap(st.explainRowsByGroup, groupID, execOut.res.NormalizedFact)
+	}
+	schemaTok, _ := tokenArgs["schema"].(string)
+	tableTok, _ := tokenArgs["table"].(string)
+	if priorFactID, ok := st.factByHash[execOut.mac]; ok {
+		ref := provider.NormalizedEvidenceRef{EvidenceID: priorFactID, FactKind: execOut.res.ToolName, Fact: execOut.res.NormalizedFact}
+		sanRef := provider.NormalizedEvidenceRef{EvidenceID: priorFactID, FactKind: execOut.res.ToolName, Fact: execOut.sanFact}
+		st.appendScopedRefLocked(scopedEvidenceEntry{
+			schemaTok: schemaTok, tableTok: tableTok, groupID: groupID, ref: ref, sanRef: sanRef,
+		})
+		entry := cachedEvidenceEntry{success: true, ref: ref, sanRef: sanRef}
+		st.bySig[sig] = entry
+		return entry
+	}
+	st.factByHash[execOut.mac] = execOut.factID
+	st.evidence = append(st.evidence, evidenceDraft{
+		factID: execOut.factID, source: "tool_call/" + execOut.res.ToolCallID, env: execOut.env, mac: execOut.mac, raw: execOut.rawFact,
+	})
+	ref := provider.NormalizedEvidenceRef{EvidenceID: execOut.factID, FactKind: execOut.res.ToolName, Fact: execOut.res.NormalizedFact}
+	sanRef := provider.NormalizedEvidenceRef{EvidenceID: execOut.factID, FactKind: execOut.res.ToolName, Fact: execOut.sanFact}
+	st.evidenceRefs = append(st.evidenceRefs, ref)
+	st.sanEvidenceRefs = append(st.sanEvidenceRefs, sanRef)
+	st.appendScopedRefLocked(scopedEvidenceEntry{
+		schemaTok: schemaTok, tableTok: tableTok, groupID: groupID, ref: ref, sanRef: sanRef,
+	})
+	entry := cachedEvidenceEntry{success: true, ref: ref, sanRef: sanRef}
+	st.bySig[sig] = entry
+	return entry
+}
+
 func (st *stageEvidenceStore) executeSingleAgainstSource(
 	ctx context.Context,
 	factSrc tool.FactSource,
@@ -210,19 +297,24 @@ func (st *stageEvidenceStore) executeSingleAgainstSource(
 	st.mu.Lock()
 	defer st.mu.Unlock()
 
-	if !st.seenStoredCalls[storedID] {
-		st.seenStoredCalls[storedID] = true
-		if chargeQuota {
-			st.toolCallCount++
-		}
-		st.toolCalls = append(st.toolCalls, persistence.ReviewToolCallModel{
-			ID: execOut.res.ToolCallID, ReviewRunID: st.runID, StageReviewID: &st.snap.ID,
-			ToolKind: string(execOut.res.ToolKind), ToolName: execOut.res.ToolName,
-			Success: execOut.res.Success, ErrorCode: execOut.res.ErrorCode,
-			StartedAt: execOut.res.StartedAt, FinishedAt: execOut.res.FinishedAt,
-		})
-	}
 	if !execOut.res.Success {
+		if toolName == tool.NameSafeExplain {
+			if groupID, _ := tokenArgs["group_id"].(string); groupID != "" {
+				st.failedExplainGroups[groupID] = true
+			}
+		}
+		if !st.seenStoredCalls[storedID] {
+			st.seenStoredCalls[storedID] = true
+			if chargeQuota {
+				st.toolCallCount++
+			}
+			st.toolCalls = append(st.toolCalls, persistence.ReviewToolCallModel{
+				ID: execOut.res.ToolCallID, ReviewRunID: st.runID, StageReviewID: &st.snap.ID,
+				ToolKind: string(execOut.res.ToolKind), ToolName: execOut.res.ToolName,
+				Success: execOut.res.Success, ErrorCode: execOut.res.ErrorCode,
+				StartedAt: execOut.res.StartedAt, FinishedAt: execOut.res.FinishedAt,
+			})
+		}
 		st.evidenceIncomplete = true
 		st.toolExecHardIncomplete = true
 		if st.incompleteReason == "" && ctx.Err() == nil {
@@ -233,57 +325,28 @@ func (st *stageEvidenceStore) executeSingleAgainstSource(
 		return entry, nil
 	}
 	if execErr != nil {
+		if !st.seenStoredCalls[storedID] {
+			st.seenStoredCalls[storedID] = true
+			if chargeQuota {
+				st.toolCallCount++
+			}
+			st.toolCalls = append(st.toolCalls, persistence.ReviewToolCallModel{
+				ID: execOut.res.ToolCallID, ReviewRunID: st.runID, StageReviewID: &st.snap.ID,
+				ToolKind: string(execOut.res.ToolKind), ToolName: execOut.res.ToolName,
+				Success: execOut.res.Success, ErrorCode: execOut.res.ErrorCode,
+				StartedAt: execOut.res.StartedAt, FinishedAt: execOut.res.FinishedAt,
+			})
+		}
 		return cachedEvidenceEntry{}, execErr
 	}
-	if execOut.metadataIncomplete {
-		st.evidenceIncomplete = true
-		st.hardEvidenceIncomplete = true
-		if st.incompleteReason == "" {
-			st.incompleteReason = "coverage_incomplete"
-		}
-	} else if execOut.rowEstimateIncomplete && st.requireRowEstimate {
-		st.evidenceIncomplete = true
-		st.hardEvidenceIncomplete = true
-		if st.incompleteReason == "" {
-			st.incompleteReason = "table_statistics_unknown"
-		}
-	}
-	if execOut.res.ToolName == "safe_explain" {
-		groupID, _ := tokenArgs["group_id"].(string)
-		recordExplainRowsMap(st.explainRowsByGroup, groupID, execOut.res.NormalizedFact)
-	}
-	schemaTok, _ := tokenArgs["schema"].(string)
-	tableTok, _ := tokenArgs["table"].(string)
-	if priorFactID, ok := st.factByHash[execOut.mac]; ok {
-		ref := provider.NormalizedEvidenceRef{EvidenceID: priorFactID, FactKind: execOut.res.ToolName, Fact: execOut.res.NormalizedFact}
-		sanRef := provider.NormalizedEvidenceRef{EvidenceID: priorFactID, FactKind: execOut.res.ToolName, Fact: execOut.sanFact}
-		st.appendScopedRefLocked(scopedEvidenceEntry{
-			schemaTok: schemaTok, tableTok: tableTok, ref: ref, sanRef: sanRef,
-		})
-		entry := cachedEvidenceEntry{success: true, ref: ref, sanRef: sanRef}
-		st.bySig[sig] = entry
-		return entry, nil
-	}
-	st.factByHash[execOut.mac] = execOut.factID
-	st.evidence = append(st.evidence, evidenceDraft{
-		factID: execOut.factID, source: "tool_call/" + execOut.res.ToolCallID, env: execOut.env, mac: execOut.mac, raw: execOut.rawFact,
-	})
-	ref := provider.NormalizedEvidenceRef{EvidenceID: execOut.factID, FactKind: execOut.res.ToolName, Fact: execOut.res.NormalizedFact}
-	sanRef := provider.NormalizedEvidenceRef{EvidenceID: execOut.factID, FactKind: execOut.res.ToolName, Fact: execOut.sanFact}
-	st.evidenceRefs = append(st.evidenceRefs, ref)
-	st.sanEvidenceRefs = append(st.sanEvidenceRefs, sanRef)
-	st.appendScopedRefLocked(scopedEvidenceEntry{
-		schemaTok: schemaTok, tableTok: tableTok, ref: ref, sanRef: sanRef,
-	})
-	entry := cachedEvidenceEntry{success: true, ref: ref, sanRef: sanRef}
-	st.bySig[sig] = entry
-	return entry, nil
+	return st.recordSuccessfulToolOutcomeLocked(execOut, tokenArgs, sig, storedID, chargeQuota), nil
 }
 
 func (st *stageEvidenceStore) appendScopedRefLocked(cand scopedEvidenceEntry) {
 	for _, existing := range st.scopedRefs {
 		if existing.schemaTok == cand.schemaTok &&
 			existing.tableTok == cand.tableTok &&
+			existing.groupID == cand.groupID &&
 			existing.ref.EvidenceID == cand.ref.EvidenceID &&
 			existing.ref.FactKind == cand.ref.FactKind {
 			return
@@ -301,7 +364,11 @@ func (st *stageEvidenceStore) initialEvidenceSnapshot() ([]provider.NormalizedEv
 }
 
 func (st *stageEvidenceStore) evidenceSnapshotForTables(allowedTables map[[2]string]bool) ([]provider.NormalizedEvidenceRef, []provider.NormalizedEvidenceRef) {
-	if allowedTables == nil {
+	return st.evidenceSnapshotForShard(allowedTables, nil)
+}
+
+func (st *stageEvidenceStore) evidenceSnapshotForShard(allowedTables map[[2]string]bool, allowedGroups map[string]bool) ([]provider.NormalizedEvidenceRef, []provider.NormalizedEvidenceRef) {
+	if allowedTables == nil && allowedGroups == nil {
 		return st.initialEvidenceSnapshot()
 	}
 	allowedSchemas := make(map[string]bool)
@@ -316,7 +383,11 @@ func (st *stageEvidenceStore) evidenceSnapshotForTables(allowedTables map[[2]str
 	sanEv := make([]provider.NormalizedEvidenceRef, 0, len(st.scopedRefs))
 	seen := make(map[string]bool, len(st.scopedRefs))
 	for _, entry := range st.scopedRefs {
-		if entry.tableTok == "" {
+		if entry.groupID != "" {
+			if allowedGroups == nil || !allowedGroups[entry.groupID] {
+				continue
+			}
+		} else if entry.tableTok == "" {
 			if entry.schemaTok != "" && !allowedSchemas[entry.schemaTok] {
 				continue
 			}
@@ -349,6 +420,20 @@ func (st *stageEvidenceStore) singleBatchHandoff() singleBatchPrehydrateHandoff 
 	for k, v := range st.bySig {
 		bySig[k] = v
 	}
+	var explainRows map[string]int64
+	if len(st.explainRowsByGroup) > 0 {
+		explainRows = make(map[string]int64, len(st.explainRowsByGroup))
+		for k, v := range st.explainRowsByGroup {
+			explainRows[k] = v
+		}
+	}
+	var failedExplain map[string]bool
+	if len(st.failedExplainGroups) > 0 {
+		failedExplain = make(map[string]bool, len(st.failedExplainGroups))
+		for k, v := range st.failedExplainGroups {
+			failedExplain[k] = v
+		}
+	}
 	return singleBatchPrehydrateHandoff{
 		evidence:               append([]evidenceDraft(nil), st.evidence...),
 		toolCalls:              append([]persistence.ReviewToolCallModel(nil), st.toolCalls...),
@@ -357,6 +442,8 @@ func (st *stageEvidenceStore) singleBatchHandoff() singleBatchPrehydrateHandoff 
 		factByHash:             factByHash,
 		seenStoredCalls:        seenStored,
 		bySig:                  bySig,
+		explainRowsByGroup:     explainRows,
+		failedExplainGroups:    failedExplain,
 		evidenceIncomplete:     st.evidenceIncomplete,
 		hardEvidenceIncomplete: st.hardEvidenceIncomplete,
 		toolExecHardIncomplete: st.toolExecHardIncomplete,
@@ -372,6 +459,19 @@ func (st *stageEvidenceStore) explainRowsSnapshot() map[string]int64 {
 	}
 	out := make(map[string]int64, len(st.explainRowsByGroup))
 	for k, v := range st.explainRowsByGroup {
+		out[k] = v
+	}
+	return out
+}
+
+func (st *stageEvidenceStore) failedExplainGroupsSnapshot() map[string]bool {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	if len(st.failedExplainGroups) == 0 {
+		return nil
+	}
+	out := make(map[string]bool, len(st.failedExplainGroups))
+	for k, v := range st.failedExplainGroups {
 		out[k] = v
 	}
 	return out

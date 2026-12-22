@@ -14,6 +14,7 @@ import (
 	"golang.org/x/sync/singleflight"
 	"math"
 	"sync"
+	"time"
 )
 
 const (
@@ -244,16 +245,18 @@ type measuredRuleItem struct {
 // concurrent rule batches in a stage so target databases are never queried
 // redundantly for the same fact.
 type cachedEvidenceEntry struct {
-	success         bool
-	hardFailure     bool
-	toolExecFailure bool
-	ref             provider.NormalizedEvidenceRef
-	sanRef          provider.NormalizedEvidenceRef
+	success          bool
+	hardFailure      bool
+	toolExecFailure  bool
+	deferredToolCall *persistence.ReviewToolCallModel
+	ref              provider.NormalizedEvidenceRef
+	sanRef           provider.NormalizedEvidenceRef
 }
 
 type scopedEvidenceEntry struct {
 	schemaTok string
 	tableTok  string
+	groupID   string
 	ref       provider.NormalizedEvidenceRef
 	sanRef    provider.NormalizedEvidenceRef
 }
@@ -266,6 +269,8 @@ type singleBatchPrehydrateHandoff struct {
 	factByHash             map[string]string
 	seenStoredCalls        map[string]bool
 	bySig                  map[string]cachedEvidenceEntry
+	explainRowsByGroup     map[string]int64
+	failedExplainGroups    map[string]bool
 	evidenceIncomplete     bool
 	hardEvidenceIncomplete bool
 	toolExecHardIncomplete bool
@@ -282,6 +287,9 @@ type stageEvidenceStore struct {
 	scope   metadataScope
 	rb      agent.RuntimeBudget
 
+	explainSubBudget        time.Duration
+	prehydrateExplainGroups []provider.AnonymizedGroup
+
 	sf singleflight.Group
 
 	mu                     sync.Mutex
@@ -296,10 +304,12 @@ type stageEvidenceStore struct {
 	sanEvidenceRefs        []provider.NormalizedEvidenceRef
 	scopedRefs             []scopedEvidenceEntry
 	explainRowsByGroup     map[string]int64
+	failedExplainGroups    map[string]bool
 	evidenceIncomplete     bool
 	hardEvidenceIncomplete bool
 	toolExecHardIncomplete bool
 	requireRowEstimate     bool
+	requireExplain         bool
 	incompleteReason       string
 }
 
@@ -314,23 +324,24 @@ func newStageEvidenceStore(
 	rb agent.RuntimeBudget,
 ) *stageEvidenceStore {
 	return &stageEvidenceStore{
-		runner:             runner,
-		runID:              runID,
-		snap:               snap,
-		target:             target,
-		binding:            binding,
-		mapper:             mapper,
-		scope:              scope,
-		rb:                 rb,
-		bySig:              map[string]cachedEvidenceEntry{},
-		factByHash:         map[string]string{},
-		executedCalls:      map[string]string{},
-		seenStoredCalls:    map[string]bool{},
-		explainRowsByGroup: map[string]int64{},
-		evidenceRefs:       []provider.NormalizedEvidenceRef{},
-		sanEvidenceRefs:    []provider.NormalizedEvidenceRef{},
-		scopedRefs:         []scopedEvidenceEntry{},
-		requireRowEstimate: true,
+		runner:              runner,
+		runID:               runID,
+		snap:                snap,
+		target:              target,
+		binding:             binding,
+		mapper:              mapper,
+		scope:               scope,
+		rb:                  rb,
+		bySig:               map[string]cachedEvidenceEntry{},
+		factByHash:          map[string]string{},
+		executedCalls:       map[string]string{},
+		seenStoredCalls:     map[string]bool{},
+		explainRowsByGroup:  map[string]int64{},
+		failedExplainGroups: map[string]bool{},
+		evidenceRefs:        []provider.NormalizedEvidenceRef{},
+		sanEvidenceRefs:     []provider.NormalizedEvidenceRef{},
+		scopedRefs:          []scopedEvidenceEntry{},
+		requireRowEstimate:  true,
 	}
 }
 

@@ -95,6 +95,52 @@ describe("xlsx sheet writer", () => {
     expect(xml).toContain("<c r=\"F3\" t=\"inlineStr\"><is><t xml:space=\"preserve\">[1]</t></is></c>");
     expect(xml).not.toContain("[object Object]");
   });
+
+  it("preserves numeric-looking strings and non-finite numbers as inline strings", () => {
+    const sheet = createXlsxSheet();
+    sheet.appendPage(
+      pageOf(
+        [
+          ["0012345678", "12345", "1e3", "9007199254740993", "10.00", "nan", Number.NaN, Number.POSITIVE_INFINITY, 42, 3.5, -0.25],
+        ],
+        false,
+        null,
+      ),
+    );
+    const xml = sheetXml(sheet.finish());
+    expect(xml).toContain("<c r=\"A2\" t=\"inlineStr\"><is><t xml:space=\"preserve\">0012345678</t></is></c>");
+    expect(xml).toContain("<c r=\"B2\" t=\"inlineStr\"><is><t xml:space=\"preserve\">12345</t></is></c>");
+    expect(xml).toContain("<c r=\"C2\" t=\"inlineStr\"><is><t xml:space=\"preserve\">1e3</t></is></c>");
+    expect(xml).toContain("<c r=\"D2\" t=\"inlineStr\"><is><t xml:space=\"preserve\">9007199254740993</t></is></c>");
+    expect(xml).toContain("<c r=\"E2\" t=\"inlineStr\"><is><t xml:space=\"preserve\">10.00</t></is></c>");
+    expect(xml).toContain("<c r=\"F2\" t=\"inlineStr\"><is><t xml:space=\"preserve\">nan</t></is></c>");
+    expect(xml).toContain("<c r=\"G2\" t=\"inlineStr\"><is><t xml:space=\"preserve\">NaN</t></is></c>");
+    expect(xml).toContain("<c r=\"H2\" t=\"inlineStr\"><is><t xml:space=\"preserve\">Infinity</t></is></c>");
+    expect(xml).toContain("<c r=\"I2\" t=\"n\"><v>42</v></c>");
+    expect(xml).toContain("<c r=\"J2\" t=\"n\"><v>3.5</v></c>");
+    expect(xml).toContain("<c r=\"K2\" t=\"n\"><v>-0.25</v></c>");
+  });
+
+  it("enforces Excel's 15-digit precision boundary for both numbers and bigints", () => {
+    const sheet = createXlsxSheet();
+    sheet.appendPage(
+      pageOf(
+        [
+          [999999999999999, -999999999999999, 1000000000000000, -1000000000000000, 9007199254740991, -999999999999999n, -1000000000000000n],
+        ],
+        false,
+        null,
+      ),
+    );
+    const xml = sheetXml(sheet.finish());
+    expect(xml).toContain("<c r=\"A2\" t=\"n\"><v>999999999999999</v></c>");
+    expect(xml).toContain("<c r=\"B2\" t=\"n\"><v>-999999999999999</v></c>");
+    expect(xml).toContain("<c r=\"C2\" t=\"inlineStr\"><is><t xml:space=\"preserve\">1000000000000000</t></is></c>");
+    expect(xml).toContain("<c r=\"D2\" t=\"inlineStr\"><is><t xml:space=\"preserve\">-1000000000000000</t></is></c>");
+    expect(xml).toContain("<c r=\"E2\" t=\"inlineStr\"><is><t xml:space=\"preserve\">9007199254740991</t></is></c>");
+    expect(xml).toContain("<c r=\"F2\" t=\"n\"><v>-999999999999999</v></c>");
+    expect(xml).toContain("<c r=\"G2\" t=\"inlineStr\"><is><t xml:space=\"preserve\">-1000000000000000</t></is></c>");
+  });
 });
 
 describe("export controller", () => {

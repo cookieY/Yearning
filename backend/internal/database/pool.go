@@ -15,7 +15,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-	"unicode/utf8"
 
 	gomysql "github.com/go-sql-driver/mysql"
 	"github.com/google/uuid"
@@ -83,6 +82,7 @@ type liveCursor struct {
 	tx          *sql.Tx // PG read-only transaction; nil on MySQL
 	rows        *sql.Rows
 	columns     []QueryColumn
+	colModes    []columnValueMode
 	cancel      context.CancelFunc
 	exhausted   bool
 }
@@ -646,50 +646,6 @@ func scanCursorDangerousCalls(lex fingerprint.LexOutput) error {
 		}
 	}
 	return nil
-}
-
-// normalizeValue sanitizes and normalizes a cell value.
-// []byte (MySQL text protocol) attempts numeric normalization to keep Kind consistent across engines.
-func normalizeValue(v any) QueryValue {
-	switch t := v.(type) {
-	case nil:
-		return QueryValue{Kind: "null", Text: ""}
-	case bool:
-		if t {
-			return QueryValue{Kind: "bool", Text: "true"}
-		}
-		return QueryValue{Kind: "bool", Text: "false"}
-	case int64:
-		return QueryValue{Kind: "int", Text: fmt.Sprintf("%d", t)}
-	case float64:
-		return QueryValue{Kind: "float", Text: strconv.FormatFloat(t, 'g', -1, 64)}
-	case []byte:
-		return normalizeBytes(t)
-	case string:
-		return normalizeBytes([]byte(t))
-	case time.Time:
-		return QueryValue{Kind: "string", Text: t.UTC().Format(time.RFC3339Nano)}
-	default:
-		return normalizeBytes([]byte(fmt.Sprintf("%v", t)))
-	}
-}
-
-func normalizeBytes(b []byte) QueryValue {
-	if len(b) > maxCellBytes {
-		return QueryValue{Kind: "bytes_placeholder", Text: cellPlaceholder}
-	}
-	if len(b) > 0 {
-		if n, err := strconv.ParseInt(string(b), 10, 64); err == nil {
-			return QueryValue{Kind: "int", Text: strconv.FormatInt(n, 10)}
-		}
-		if f, err := strconv.ParseFloat(string(b), 64); err == nil {
-			return QueryValue{Kind: "float", Text: strconv.FormatFloat(f, 'g', -1, 64)}
-		}
-	}
-	if !utf8.Valid(b) {
-		return QueryValue{Kind: "bytes_placeholder", Text: cellPlaceholder}
-	}
-	return QueryValue{Kind: "string", Text: string(b)}
 }
 
 // newHandle generates a random cursor handle.

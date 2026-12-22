@@ -192,7 +192,7 @@ func TestRetryPromptIsolationAcrossSingleAndWorkItemPaths(t *testing.T) {
 				})
 
 				var runErr error
-				var baseMeta, baseIdx, baseStats int64
+				var baseMeta, baseIdx, baseStats, baseExplain int64
 				if pathName == "single_batch" {
 					inj := &injections{knowledgeScopeComplete: map[string]bool{snap.ID: true}}
 					_, runErr = runner.reviewStageCore(ctx, db, &persistence.ReviewRunModel{ID: runID}, snap, chain, inj,
@@ -203,8 +203,8 @@ func TestRetryPromptIsolationAcrossSingleAndWorkItemPaths(t *testing.T) {
 						func(string) ([]provider.AnonymizedGroup, error) { return groups, nil },
 						func(context.Context, *stageOutcome) error { return nil })
 					if isSAN {
-						// SAN single-batch prehydrates one table before entering the model loop.
-						baseMeta, baseIdx, baseStats = 1, 1, 1
+						// SAN single-batch prehydrates one table and its eligible safe_explain before entering the model loop.
+						baseMeta, baseIdx, baseStats, baseExplain = 1, 1, 1, 1
 					}
 				} else {
 					scope := newMetadataScope()
@@ -232,13 +232,13 @@ func TestRetryPromptIsolationAcrossSingleAndWorkItemPaths(t *testing.T) {
 				if !errors.As(runErr, &derr) || derr.Code != 2009 || derr.Name != "REVIEW_SCHEMA_INVALID" {
 					t.Fatalf("expected 2009 REVIEW_SCHEMA_INVALID, got %v", runErr)
 				}
-				if facts.explainCalls.Load() != 0 ||
+				if facts.explainCalls.Load() != baseExplain ||
 					facts.tableMetaCalls.Load() != baseMeta ||
 					facts.indexCalls.Load() != baseIdx ||
 					facts.statsCalls.Load() != baseStats {
-					t.Fatalf("rejected locale response executed a model tool: meta=%d/%d idx=%d/%d stats=%d/%d explain=%d",
+					t.Fatalf("rejected locale response executed a model tool: meta=%d/%d idx=%d/%d stats=%d/%d explain=%d/%d",
 						facts.tableMetaCalls.Load(), baseMeta, facts.indexCalls.Load(), baseIdx,
-						facts.statsCalls.Load(), baseStats, facts.explainCalls.Load())
+						facts.statsCalls.Load(), baseStats, facts.explainCalls.Load(), baseExplain)
 				}
 				mu.Lock()
 				gotPrompts := append([]string(nil), prompts...)

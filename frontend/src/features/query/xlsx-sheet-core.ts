@@ -55,13 +55,23 @@ export function columnLetter(index: number): string {
   return letter;
 }
 
-/** Numeric cell for parseable numbers, inline-string otherwise. */
+/** Numeric cell for finite numbers and short bigints; inline-string otherwise. */
 function cellXml(value: unknown): string {
   if (value === null || value === undefined) return "";
-  const text = stringifyCell(value);
-  if (/^-?\d+(\.\d+)?$/.test(text) && text.length < 16) {
-    return `<c t="n"><v>${text}</v></c>`;
+  if (typeof value === "number" && Number.isFinite(value)) {
+    if (Number.isSafeInteger(value) && Math.abs(value) >= 1e15) {
+      return `<c t="inlineStr"><is><t xml:space="preserve">${String(value)}</t></is></c>`;
+    }
+    return `<c t="n"><v>${String(value)}</v></c>`;
   }
+  if (typeof value === "bigint") {
+    const text = String(value);
+    if (text.replace("-", "").length < 16) {
+      return `<c t="n"><v>${text}</v></c>`;
+    }
+    return `<c t="inlineStr"><is><t xml:space="preserve">${text}</t></is></c>`;
+  }
+  const text = stringifyCell(value);
   return `<c t="inlineStr"><is><t xml:space="preserve">${xmlEscape(text)}</t></is></c>`;
 }
 

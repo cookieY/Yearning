@@ -404,15 +404,29 @@ func TestSingleBatchPrehydrateSANvsDefaultIsolationAndQuota(t *testing.T) {
 		return runner, captured, facts, outcome, rerr
 	}
 
-	// 1. SAN end-to-end single-batch: reviewStageCore prehydrates BEFORE Turn 1 & budget check, injects 3 facts into Turn 1, redundant schema_metadata uses cache with 0 quota, and 2 safe_explain calls fit inside MaxToolCalls=2.
+	// 1. SAN end-to-end single-batch: reviewStageCore prehydrates 3-pack + 2 safe_explain on ONE connection BEFORE Turn 1 & budget check;
+	// redundant schema_metadata and safe_explain hit cache with 0 extra DB calls and 0 quota; follow-up uncached tool still fits inside MaxToolCalls=2.
 	t.Run("san reviewStageCore prehydrates turn1 and preserves MaxToolCalls", func(t *testing.T) {
 		var turn atomic.Int64
 		_, out, facts, outcome, err := runSingleCore(promptprofile.ProfileSAN, "san-4b", func(ep provider.Endpoint) (provider.Client, error) {
 			return provider.NewLocalFakeAdapter(ep, func(req provider.Request) ([]byte, int, error) {
 				idx := turn.Add(1)
 				if idx == 1 {
-					if len(req.NormalizedEvidence) != 3 {
-						return nil, 500, fmt.Errorf("expected 3 prehydrated facts on SAN Turn 1, got %d", len(req.NormalizedEvidence))
+					if len(req.NormalizedEvidence) != 5 {
+						return nil, 500, fmt.Errorf("expected 5 prehydrated facts (3-pack + 2 safe_explain) on SAN Turn 1, got %d", len(req.NormalizedEvidence))
+					}
+					explainCount := 0
+					seenExplainGroups := map[string]bool{}
+					for _, ev := range req.NormalizedEvidence {
+						if ev.FactKind == tool.NameSafeExplain {
+							explainCount++
+							if gid, _ := ev.Fact["group_id"].(string); gid != "" {
+								seenExplainGroups[gid] = true
+							}
+						}
+					}
+					if explainCount != 2 || len(seenExplainGroups) != 2 {
+						return nil, 500, fmt.Errorf("expected 2 distinct safe_explain facts with group_id on SAN Turn 1, got count=%d groups=%v", explainCount, seenExplainGroups)
 					}
 					raw, _ := json.Marshal(map[string]any{
 						"schema_version": 1, "review_run_id": req.ReviewRunID, "outcome": "complete", "summary": "dup check", "findings": []any{},
@@ -436,6 +450,16 @@ func TestSingleBatchPrehydrateSANvsDefaultIsolationAndQuota(t *testing.T) {
 					})
 					return raw, 200, nil
 				}
+				if idx == 3 {
+					// Uncached tool confirms prehydrated 3-pack + safe_explain consumed 0 MaxToolCalls quota.
+					raw, _ := json.Marshal(map[string]any{
+						"schema_version": 1, "review_run_id": req.ReviewRunID, "outcome": "complete", "summary": "identity", "findings": []any{},
+						"tool_requests": []map[string]any{
+							{"tool_call_id": "33333333-3333-4333-8333-333333333331", "tool_name": "datasource_identity", "arguments": map[string]any{}},
+						},
+					})
+					return raw, 200, nil
+				}
 				raw, _ := json.Marshal(map[string]any{
 					"schema_version": 1, "review_run_id": req.ReviewRunID, "outcome": "complete", "summary": "done", "findings": []any{}, "tool_requests": []any{},
 				})
@@ -446,15 +470,15 @@ func TestSingleBatchPrehydrateSANvsDefaultIsolationAndQuota(t *testing.T) {
 			t.Fatalf("expected clean complete SAN review, outcome=%q incomplete=%v err=%v", outcome, out != nil && out.evidenceIncomplete, err)
 		}
 		if facts.openCount.Load() != 2 {
-			// 1 open for upfront prehydrate + 1 open for Turn-2 safe_explain batch (zero redundant prehydrate!)
-			t.Fatalf("expected 2 FactSource opens (1 prehydrate + 1 safe_explain), got %d", facts.openCount.Load())
+			// 1 open for upfront 3-pack + safe_explain prehydrate + 1 open for Turn-3 datasource_identity (zero redundant opens!)
+			t.Fatalf("expected 2 FactSource opens (1 prehydrate + 1 uncached identity), got %d", facts.openCount.Load())
 		}
 		if facts.tableMetaCalls.Load() != 1 || facts.indexCalls.Load() != 1 || facts.statsCalls.Load() != 1 {
 			t.Fatalf("expected redundant schema_metadata NOT to hit FactSource, got table=%d idx=%d stats=%d",
 				facts.tableMetaCalls.Load(), facts.indexCalls.Load(), facts.statsCalls.Load())
 		}
 		if facts.explainCalls.Load() != 2 {
-			t.Fatalf("expected 2 safe_explain calls using preserved MaxToolCalls=2, got %d", facts.explainCalls.Load())
+			t.Fatalf("expected 2 prehydrated safe_explain calls with 0 duplicates, got %d", facts.explainCalls.Load())
 		}
 	})
 
@@ -1788,6 +1812,586 @@ func TestNonSANPostPrehydrateBudgetOverflowFallsBackToGroupSharding(t *testing.T
 			func(context.Context, *stageOutcome) error { return nil })
 		if !errors.Is(rerr, ErrRuleExceedsContextWindow) {
 			t.Fatalf("expected ErrRuleExceedsContextWindow when single rule overflows 1-group shard, got %v", rerr)
+		}
+	})
+}
+
+type configurableExplainFactSource struct {
+	mu                  sync.Mutex
+	openCount           atomic.Int64
+	tableExistence      map[string]string
+	tableRows           map[string]int64
+	rowEstimateStatus   map[string]string
+	explainErrByGroup   map[string]error
+	explainRowsByGroup  map[string]int64
+	explainDelayByGroup map[string]time.Duration
+	explainedGroups     []string
+	explainCallsByGroup map[string]int
+}
+
+func newConfigurableExplainFactSource() *configurableExplainFactSource {
+	return &configurableExplainFactSource{
+		tableExistence:      map[string]string{},
+		tableRows:           map[string]int64{},
+		rowEstimateStatus:   map[string]string{},
+		explainErrByGroup:   map[string]error{},
+		explainRowsByGroup:  map[string]int64{},
+		explainDelayByGroup: map[string]time.Duration{},
+		explainCallsByGroup: map[string]int{},
+	}
+}
+
+func (f *configurableExplainFactSource) DatasourceIdentity(context.Context) (map[string]any, error) {
+	return map[string]any{"engine": "mysql", "metadata_complete": true}, nil
+}
+
+func (f *configurableExplainFactSource) SchemaMetadata(_ context.Context, schema string) (map[string]any, error) {
+	return map[string]any{"schema": schema, "table_count": 0, "tables": []any{}, "metadata_complete": true, "truncated": false}, nil
+}
+
+func (f *configurableExplainFactSource) TableMetadata(_ context.Context, schema, table string) (map[string]any, error) {
+	f.mu.Lock()
+	ex := f.tableExistence[table]
+	f.mu.Unlock()
+	if ex == "" {
+		ex = "present"
+	}
+	cols := []any{}
+	if ex == "present" {
+		cols = []any{map[string]any{"column_name": "id", "ordinal": 1, "type_class": "integer"}}
+	}
+	return map[string]any{
+		"schema": schema, "table": table, "existence": ex,
+		"column_count": len(cols), "returned_column_count": len(cols),
+		"columns": cols, "metadata_complete": true, "truncated": false, "estimate": false,
+	}, nil
+}
+
+func (f *configurableExplainFactSource) TableStatistics(_ context.Context, schema, table string) (map[string]any, error) {
+	f.mu.Lock()
+	ex := f.tableExistence[table]
+	rows, ok := f.tableRows[table]
+	status := f.rowEstimateStatus[table]
+	f.mu.Unlock()
+	if ex == "" {
+		ex = "present"
+	}
+	if !ok {
+		rows = 100
+	}
+	if status == "" {
+		status = "observed"
+	}
+	return map[string]any{
+		"schema": schema, "table": table, "existence": ex,
+		"column_count": 1, "estimated_rows": rows, "row_estimate_status": status,
+		"estimate": true, "metadata_complete": true, "truncated": false,
+	}, nil
+}
+
+func (f *configurableExplainFactSource) IndexMetadata(_ context.Context, schema, table string) (map[string]any, error) {
+	f.mu.Lock()
+	ex := f.tableExistence[table]
+	f.mu.Unlock()
+	if ex == "" {
+		ex = "present"
+	}
+	return map[string]any{
+		"schema": schema, "table": table, "existence": ex,
+		"indexes": []map[string]any{{"index_name": "PRIMARY"}}, "metadata_complete": true, "truncated": false,
+	}, nil
+}
+
+func (f *configurableExplainFactSource) SafeExplain(ctx context.Context, schema, groupID string) (map[string]any, error) {
+	f.mu.Lock()
+	delay := f.explainDelayByGroup[groupID]
+	f.mu.Unlock()
+	if delay > 0 {
+		select {
+		case <-time.After(delay):
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	f.mu.Lock()
+	f.explainedGroups = append(f.explainedGroups, groupID)
+	f.explainCallsByGroup[groupID]++
+	err := f.explainErrByGroup[groupID]
+	rows, ok := f.explainRowsByGroup[groupID]
+	f.mu.Unlock()
+	if err != nil {
+		return nil, err
+	}
+	if !ok {
+		rows = 120
+	}
+	return map[string]any{
+		"access_method": "index_scan", "estimated_rows": rows, "estimated_cost": 1.2,
+		"index_names": []string{"PRIMARY"}, "warnings": []string{}, "estimate": true,
+	}, nil
+}
+
+func (f *configurableExplainFactSource) PolicyCatalog(_ context.Context, schemas []string) (database.PolicyCatalog, error) {
+	identifiers := make([]database.PolicyCatalogIdentifier, 0, len(schemas))
+	for _, sc := range schemas {
+		identifiers = append(identifiers, database.PolicyCatalogIdentifier{
+			Kind: database.PolicyCatalogSchema, Schema: sc, Name: sc,
+		})
+	}
+	return database.PolicyCatalog{Identifiers: identifiers, SchemaCount: len(schemas)}, nil
+}
+
+func (f *configurableExplainFactSource) explainedSet() map[string]int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := make(map[string]int, len(f.explainCallsByGroup))
+	for k, v := range f.explainCallsByGroup {
+		out[k] = v
+	}
+	return out
+}
+
+func TestSANPrehydrateSafeExplainFilteringBoundsAndPriority(t *testing.T) {
+	crypter := newTestCrypterForBatchUnit(t)
+	mapper := privacy.NewRunMapper()
+	scTok, _ := mapper.Token(privacy.KindSchema, "shop")
+	otherScTok, _ := mapper.Token(privacy.KindSchema, "other")
+
+	tok := func(schema, table string) string {
+		tbTok, _ := mapper.ScopedToken(privacy.KindTable, schema, table)
+		return tbTok
+	}
+	tSmallSel := tok("shop", "t_small_sel")
+	tSmallUpd := tok("shop", "t_small_upd")
+	tNew := tok("shop", "t_new")
+	tAltered := tok("shop", "t_altered")
+	tAbsent := tok("shop", "t_absent")
+	tView := tok("shop", "v_orders")
+	tOther := tok("other", "t_other")
+	tBigNames := make([]string, 9)
+	tBigToks := make([]string, 9)
+	for i := range tBigNames {
+		tBigNames[i] = fmt.Sprintf("t_big_%02d", i)
+		tBigToks[i] = tok("shop", tBigNames[i])
+	}
+
+	facts := newConfigurableExplainFactSource()
+	facts.tableExistence["t_absent"] = "absent"
+	facts.tableRows["t_small_sel"] = 50000
+	facts.tableRows["t_small_upd"] = 10
+	for i, name := range tBigNames {
+		facts.tableRows[name] = int64(1000 * (i + 1))
+	}
+
+	scope := newMetadataScope()
+	scope.schemas[scTok] = true
+	scope.schemas[otherScTok] = true
+	scope.objects[scTok] = map[string]bool{
+		tSmallSel: true, tSmallUpd: true, tNew: true, tAltered: true, tAbsent: true,
+	}
+	scope.objects[otherScTok] = map[string]bool{tOther: true}
+	for _, tb := range tBigToks {
+		scope.objects[scTok][tb] = true
+	}
+
+	mkGroup := func(ord int32, shape string, objs ...provider.AnonymizedObjectReference) provider.AnonymizedGroup {
+		gid := uuid.NewString()
+		scope.groups[gid] = true
+		if strings.HasPrefix(shape, "kind=ddl ") {
+			scope.ddlGroups[gid] = true
+		}
+		return provider.AnonymizedGroup{
+			GroupID: gid, RepresentativeShape: shape, RepresentativeAnonymizedSQL: shape,
+			MetadataContextComplete: true, StatementCount: 1, StatementOrdinal: ord,
+			StatementOrdinalRanges: []provider.StatementOrdinalRange{{Start: ord, End: ord}},
+			Objects:                objs,
+		}
+	}
+
+	gPreAlterUpd := mkGroup(1, "kind=dml op=update where=true", provider.AnonymizedObjectReference{Token: tAltered, Kind: "table", Relation: "target", SchemaToken: scTok})
+	gCreate := mkGroup(2, "kind=ddl op=create where=true", provider.AnonymizedObjectReference{Token: tNew, Kind: "table", Relation: "define", SchemaToken: scTok})
+	gAfterCreate := mkGroup(3, "kind=dml op=update where=true", provider.AnonymizedObjectReference{Token: tNew, Kind: "table", Relation: "target", SchemaToken: scTok})
+	gAlter := mkGroup(4, "kind=ddl op=alter where=true", provider.AnonymizedObjectReference{Token: tAltered, Kind: "table", Relation: "target", SchemaToken: scTok})
+	gAfterAlter := mkGroup(5, "kind=dml op=update where=true", provider.AnonymizedObjectReference{Token: tAltered, Kind: "table", Relation: "target", SchemaToken: scTok})
+	gInsert := mkGroup(6, "kind=dml op=insert where=true", provider.AnonymizedObjectReference{Token: tSmallUpd, Kind: "table", Relation: "target", SchemaToken: scTok})
+	gAbsent := mkGroup(7, "kind=dml op=update where=true", provider.AnonymizedObjectReference{Token: tAbsent, Kind: "table", Relation: "target", SchemaToken: scTok})
+	gView := mkGroup(8, "kind=dml op=select where=true", provider.AnonymizedObjectReference{Token: tView, Kind: "view", Relation: "read", SchemaToken: scTok})
+	gCrossSchema := mkGroup(9, "kind=dml op=update where=true",
+		provider.AnonymizedObjectReference{Token: tSmallUpd, Kind: "table", Relation: "target", SchemaToken: scTok},
+		provider.AnonymizedObjectReference{Token: tOther, Kind: "table", Relation: "read", SchemaToken: otherScTok},
+	)
+	gOutOfScope := mkGroup(10, "kind=dml op=update where=true", provider.AnonymizedObjectReference{Token: tSmallUpd, Kind: "table", Relation: "target", SchemaToken: scTok})
+	delete(scope.groups, gOutOfScope.GroupID)
+	gSmallSel := mkGroup(11, "kind=dml op=select where=true", provider.AnonymizedObjectReference{Token: tSmallSel, Kind: "table", Relation: "read", SchemaToken: scTok})
+	gSmallUpd := mkGroup(12, "kind=dml op=update where=true", provider.AnonymizedObjectReference{Token: tSmallUpd, Kind: "table", Relation: "target", SchemaToken: scTok})
+	// Big mutations placed AFTER small SELECT to verify mutation + estimated_rows prioritization.
+	bigGroups := make([]provider.AnonymizedGroup, len(tBigToks))
+	for i, tb := range tBigToks {
+		op := "update"
+		if i%2 == 1 {
+			op = "delete"
+		}
+		bigGroups[i] = mkGroup(int32(13+i), "kind=dml op="+op+" where=true", provider.AnonymizedObjectReference{Token: tb, Kind: "table", Relation: "target", SchemaToken: scTok})
+	}
+
+	allGroups := []provider.AnonymizedGroup{
+		gSmallSel, gPreAlterUpd, gCreate, gAfterCreate, gAlter, gAfterAlter,
+		gInsert, gAbsent, gView, gCrossSchema, gOutOfScope, gSmallUpd,
+	}
+	allGroups = append(allGroups, bigGroups...)
+
+	binding := &stageSchemaBinding{defensible: true, schemas: map[string]bool{"shop": true}, defaultSchemaName: "shop", defaultSchemaSet: true}
+	snap := &persistence.StageReviewSnapshotModel{ID: uuid.NewString(), DatasourceID: "ds-1", StagePosition: 1}
+	target := frozenDatasourceTarget{DatasourceID: "ds-1", Engine: "mysql", CompatibilityMode: "mysql"}
+	runner := &AgentRunner{
+		svc:      &Services{Crypter: crypter},
+		registry: tool.NewRegistry(),
+		deps: AgentDeps{
+			FactSourceFor: func(context.Context, string, FrozenDatasourceTarget, string) (tool.FactSource, func(), error) {
+				facts.openCount.Add(1)
+				return facts, func() {}, nil
+			},
+		},
+	}
+
+	store := newStageEvidenceStore(runner, "run-filter-1", snap, target, binding, mapper, scope, agent.DefaultRuntimeBudget())
+	store.prehydrateExplainGroups = allGroups
+	if err := store.prehydrate(context.Background(), time.Time{}); err != nil {
+		t.Fatalf("prehydrate failed: %v", err)
+	}
+	if facts.openCount.Load() != 1 {
+		t.Fatalf("expected single FactSource open, got %d", facts.openCount.Load())
+	}
+	seen := facts.explainedSet()
+	if len(seen) != maxPrehydrateExplainGroups {
+		t.Fatalf("expected exactly %d prehydrated safe_explain calls, got %d (%v)", maxPrehydrateExplainGroups, len(seen), seen)
+	}
+	for label, gid := range map[string]string{
+		"create": gCreate.GroupID, "after_create": gAfterCreate.GroupID, "alter": gAlter.GroupID,
+		"after_alter": gAfterAlter.GroupID, "insert": gInsert.GroupID, "absent": gAbsent.GroupID,
+		"view": gView.GroupID, "cross_schema": gCrossSchema.GroupID, "out_of_scope": gOutOfScope.GroupID,
+		"small_select_deprioritized": gSmallSel.GroupID, "small_upd_deprioritized": gSmallUpd.GroupID,
+		"pre_alter_deprioritized": gPreAlterUpd.GroupID,
+	} {
+		if seen[gid] != 0 {
+			t.Fatalf("group %s (%s) should not be prehydrated, got %d calls", label, gid, seen[gid])
+		}
+	}
+	// Top 8 largest UPDATE/DELETE groups (indices 1..8) must be selected over index 0 (1000 rows).
+	for i := 1; i < len(bigGroups); i++ {
+		if seen[bigGroups[i].GroupID] != 1 {
+			t.Fatalf("expected big mutation group[%d] (%s) prehydrated once, got %d", i, bigGroups[i].GroupID, seen[bigGroups[i].GroupID])
+		}
+	}
+	if seen[bigGroups[0].GroupID] != 0 {
+		t.Fatalf("expected smallest big group[0] to be outside top %d cap", maxPrehydrateExplainGroups)
+	}
+	// Verify pre-ALTER UPDATE IS eligible when not crowded out by larger mutations.
+	store2 := newStageEvidenceStore(runner, "run-filter-2", snap, target, binding, mapper, scope, agent.DefaultRuntimeBudget())
+	store2.prehydrateExplainGroups = []provider.AnonymizedGroup{gPreAlterUpd, gAlter, gAfterAlter, gCreate, gAfterCreate, gSmallSel}
+	facts2 := newConfigurableExplainFactSource()
+	runner.deps.FactSourceFor = func(context.Context, string, FrozenDatasourceTarget, string) (tool.FactSource, func(), error) {
+		facts2.openCount.Add(1)
+		return facts2, func() {}, nil
+	}
+	if err := store2.prehydrate(context.Background(), time.Time{}); err != nil {
+		t.Fatalf("store2 prehydrate failed: %v", err)
+	}
+	seen2 := facts2.explainedSet()
+	if seen2[gPreAlterUpd.GroupID] != 1 || seen2[gSmallSel.GroupID] != 1 || seen2[gAfterAlter.GroupID] != 0 || seen2[gAfterCreate.GroupID] != 0 {
+		t.Fatalf("unexpected pre-ALTER / SELECT filtering: %v", seen2)
+	}
+}
+
+func TestSANPrehydrateSafeExplainGroupIDAndAliasPrivacy(t *testing.T) {
+	crypter := newTestCrypterForBatchUnit(t)
+	mapper := privacy.NewRunMapper()
+	scTok, _ := mapper.Token(privacy.KindSchema, "shop")
+	tbTok, _ := mapper.ScopedToken(privacy.KindTable, "shop", "orders")
+	// Register single-letter SQL aliases that match hex segments in UUIDs below.
+	_, _ = mapper.ScopedToken(privacy.KindAlias, "alias:exact", "a")
+	_, _ = mapper.ScopedToken(privacy.KindAlias, "alias:exact", "b")
+	_, _ = mapper.ScopedToken(privacy.KindAlias, "alias:exact", "c")
+
+	g1 := "1111110a-2222-40b0-8ccc-00000000000a"
+	g2 := "2222220b-3333-40c0-8ddd-00000000000b"
+	scope := newMetadataScope()
+	scope.schemas[scTok] = true
+	scope.objects[scTok] = map[string]bool{tbTok: true}
+	scope.groups[g1] = true
+	scope.groups[g2] = true
+
+	facts := newConfigurableExplainFactSource()
+	// Both groups return identical plan metrics; group_id must prevent factByHash collapse.
+	facts.explainRowsByGroup[g1] = 42
+	facts.explainRowsByGroup[g2] = 42
+
+	runner := &AgentRunner{
+		svc:      &Services{Crypter: crypter},
+		registry: tool.NewRegistry(),
+		deps: AgentDeps{
+			FactSourceFor: func(context.Context, string, FrozenDatasourceTarget, string) (tool.FactSource, func(), error) {
+				facts.openCount.Add(1)
+				return facts, func() {}, nil
+			},
+		},
+	}
+	binding := &stageSchemaBinding{defensible: true, schemas: map[string]bool{"shop": true}, defaultSchemaName: "shop", defaultSchemaSet: true}
+	snap := &persistence.StageReviewSnapshotModel{ID: uuid.NewString(), DatasourceID: "ds-1", StagePosition: 1}
+	target := frozenDatasourceTarget{DatasourceID: "ds-1", Engine: "mysql", CompatibilityMode: "mysql"}
+	store := newStageEvidenceStore(runner, "run-gid-alias", snap, target, binding, mapper, scope, agent.DefaultRuntimeBudget())
+	store.prehydrateExplainGroups = []provider.AnonymizedGroup{
+		{
+			GroupID: g1, RepresentativeShape: "kind=dml op=update where=true", StatementOrdinal: 1,
+			StatementOrdinalRanges: []provider.StatementOrdinalRange{{Start: 1, End: 1}},
+			Objects:                []provider.AnonymizedObjectReference{{Token: tbTok, Kind: "table", Relation: "target", SchemaToken: scTok}},
+		},
+		{
+			GroupID: g2, RepresentativeShape: "kind=dml op=update where=true", StatementOrdinal: 2,
+			StatementOrdinalRanges: []provider.StatementOrdinalRange{{Start: 2, End: 2}},
+			Objects:                []provider.AnonymizedObjectReference{{Token: tbTok, Kind: "table", Relation: "target", SchemaToken: scTok}},
+		},
+	}
+	if err := store.prehydrate(context.Background(), time.Time{}); err != nil {
+		t.Fatalf("prehydrate failed: %v", err)
+	}
+	if store.evidenceIncomplete {
+		t.Fatalf("expected zero 2012 false positives with SQL aliases a/b/c and hex UUID group_ids, got reason=%q", store.incompleteReason)
+	}
+	ev, sanEv := store.initialEvidenceSnapshot()
+	var gotEvIDs, gotSanIDs []string
+	gotGroups := map[string]bool{}
+	for _, r := range ev {
+		if r.FactKind == tool.NameSafeExplain {
+			gotEvIDs = append(gotEvIDs, r.EvidenceID)
+			gid, _ := r.Fact["group_id"].(string)
+			gotGroups[gid] = true
+		}
+	}
+	for _, r := range sanEv {
+		if r.FactKind == tool.NameSafeExplain {
+			gotSanIDs = append(gotSanIDs, r.EvidenceID)
+			if gid, _ := r.Fact["group_id"].(string); gid != g1 && gid != g2 {
+				t.Fatalf("unexpected sanFact group_id %q", gid)
+			}
+		}
+	}
+	if len(gotEvIDs) != 2 || len(gotSanIDs) != 2 || !gotGroups[g1] || !gotGroups[g2] || gotEvIDs[0] == gotEvIDs[1] {
+		t.Fatalf("expected 2 distinct safe_explain facts with group_ids, got ev=%v san=%v groups=%v", gotEvIDs, gotSanIDs, gotGroups)
+	}
+	// Shard isolation: table-only snapshot excludes safe_explain; shard snapshot includes only allowed group's safe_explain.
+	tblEv, _ := store.evidenceSnapshotForTables(map[[2]string]bool{{scTok, tbTok}: true})
+	for _, r := range tblEv {
+		if r.FactKind == tool.NameSafeExplain {
+			t.Fatalf("evidenceSnapshotForTables must exclude safe_explain, got %+v", r)
+		}
+	}
+	sh1Ev, _ := store.evidenceSnapshotForShard(map[[2]string]bool{{scTok, tbTok}: true}, map[string]bool{g1: true})
+	sh1Explains := 0
+	for _, r := range sh1Ev {
+		if r.FactKind == tool.NameSafeExplain {
+			sh1Explains++
+			if r.Fact["group_id"] != g1 {
+				t.Fatalf("shard 1 leaked foreign safe_explain group_id %v", r.Fact["group_id"])
+			}
+		}
+	}
+	if sh1Explains != 1 {
+		t.Fatalf("expected exactly 1 safe_explain in shard 1, got %d", sh1Explains)
+	}
+}
+
+func TestSANPrehydrateSafeExplainDegradationSubBudgetAndMultiBatchCache(t *testing.T) {
+	crypter := newTestCrypterForBatchUnit(t)
+	newFixture := func(requireExplain, requireRows bool) (*stageEvidenceStore, *configurableExplainFactSource, string, string, string, *privacy.RunMapper) {
+		mapper := privacy.NewRunMapper()
+		scTok, _ := mapper.Token(privacy.KindSchema, "shop")
+		tbTok, _ := mapper.ScopedToken(privacy.KindTable, "shop", "orders")
+		gid := uuid.NewString()
+		scope := newMetadataScope()
+		scope.schemas[scTok] = true
+		scope.objects[scTok] = map[string]bool{tbTok: true}
+		scope.groups[gid] = true
+		facts := newConfigurableExplainFactSource()
+		runner := &AgentRunner{
+			svc:      &Services{Crypter: crypter},
+			registry: tool.NewRegistry(),
+			deps: AgentDeps{
+				FactSourceFor: func(context.Context, string, FrozenDatasourceTarget, string) (tool.FactSource, func(), error) {
+					facts.openCount.Add(1)
+					return facts, func() {}, nil
+				},
+			},
+		}
+		binding := &stageSchemaBinding{defensible: true, schemas: map[string]bool{"shop": true}, defaultSchemaName: "shop", defaultSchemaSet: true}
+		snap := &persistence.StageReviewSnapshotModel{ID: uuid.NewString(), DatasourceID: "ds-1", StagePosition: 1}
+		target := frozenDatasourceTarget{DatasourceID: "ds-1", Engine: "mysql", CompatibilityMode: "mysql"}
+		store := newStageEvidenceStore(runner, "run-deg", snap, target, binding, mapper, scope, agent.DefaultRuntimeBudget())
+		store.requireExplain = requireExplain
+		store.requireRowEstimate = requireRows
+		store.prehydrateExplainGroups = []provider.AnonymizedGroup{{
+			GroupID: gid, RepresentativeShape: "kind=dml op=update where=true", StatementOrdinal: 1,
+			StatementOrdinalRanges: []provider.StatementOrdinalRange{{Start: 1, End: 1}},
+			Objects:                []provider.AnonymizedObjectReference{{Token: tbTok, Kind: "table", Relation: "target", SchemaToken: scTok}},
+		}}
+		return store, facts, scTok, tbTok, gid, mapper
+	}
+
+	t.Run("speculative failure defers audit and upgrades fail-closed on explicit cache hit in both single-batch and multi-batch", func(t *testing.T) {
+		store, facts, scTok, _, gid, _ := newFixture(false, false)
+		facts.explainErrByGroup[gid] = errors.New("explain unsupported")
+		if err := store.prehydrate(context.Background(), time.Time{}); err != nil {
+			t.Fatalf("prehydrate failed: %v", err)
+		}
+		if store.evidenceIncomplete || store.toolExecHardIncomplete || len(store.toolCalls) != 3 {
+			t.Fatalf("speculative failure must not mark incomplete or persist 2012 row (want 3 3-pack rows), got inc=%v hard=%v calls=%d",
+				store.evidenceIncomplete, store.toolExecHardIncomplete, len(store.toolCalls))
+		}
+		if !store.failedExplainGroupsSnapshot()[gid] {
+			t.Fatalf("expected failed explain group recorded")
+		}
+
+		// Multi-batch path cache hit must upgrade toolExecHardIncomplete + append deferred audit row once.
+		added, _, inc, err := store.executeToolRequests(context.Background(), []provider.ToolRequest{{
+			ToolCallID: uuid.NewString(), ToolName: tool.NameSafeExplain,
+			Arguments: map[string]any{"schema": scTok, "group_id": gid},
+		}}, false)
+		if err != nil || !inc || len(added) != 0 || !store.evidenceIncomplete || !store.toolExecHardIncomplete || store.incompleteReason != "tool_execution_failed" {
+			t.Fatalf("multi-batch cache hit must fail closed: inc=%v err=%v storeInc=%v toolHard=%v reason=%q",
+				inc, err, store.evidenceIncomplete, store.toolExecHardIncomplete, store.incompleteReason)
+		}
+		if facts.openCount.Load() != 1 || store.toolCallCount != 0 || len(store.toolCalls) != 4 {
+			t.Fatalf("expected 0 extra DB opens, 0 quota, 1 deferred audit row appended, got opens=%d quota=%d calls=%d",
+				facts.openCount.Load(), store.toolCallCount, len(store.toolCalls))
+		}
+		// Convergence must stay partial even with a blocking finding when toolExecHardIncomplete is true.
+		out := &stageOutcome{
+			outcome: "complete", evidenceIncomplete: true, toolExecHardIncomplete: true, incompleteReason: "tool_execution_failed",
+			findings: []mappedFinding{{cause: "policy_finding", severity: domain.SeverityCritical}},
+		}
+		finalizeStageOutcomeConvergence(out)
+		if out.outcome != "partial" {
+			t.Fatalf("expected partial outcome after multi-batch toolExecHardIncomplete, got %q", out.outcome)
+		}
+
+		// Single-batch path cache hit must behave identically without charging st.toolCalls quota.
+		store2, facts2, scTok2, _, gid2, _ := newFixture(false, false)
+		facts2.explainErrByGroup[gid2] = errors.New("explain unsupported")
+		if err := store2.prehydrate(context.Background(), time.Time{}); err != nil {
+			t.Fatalf("store2 prehydrate failed: %v", err)
+		}
+		h := store2.singleBatchHandoff()
+		sbOut := &stageOutcome{}
+		seen := map[string]bool{}
+		_, _, bySig := applySingleBatchPrehydrateHandoff(h, sbOut, map[string]string{}, seen, map[string]int64{}, map[string]bool{})
+		sbState := &singleBatchStageState{
+			out: sbOut, executedCalls: map[string]string{}, seenStoredCalls: seen, prehydratedBySig: bySig,
+		}
+		baseAudit := len(sbOut.toolCalls)
+		if !hitPrehydratedSingleBatchCall(sbState, uuid.NewString(), tool.NameSafeExplain, "sig-1", map[string]any{"schema": scTok2, "group_id": gid2}, true) {
+			t.Fatalf("expected single-batch cache hit")
+		}
+		if !sbOut.evidenceIncomplete || !sbOut.toolExecHardIncomplete || sbState.toolCalls != 0 || len(sbOut.toolCalls) != baseAudit+1 {
+			t.Fatalf("single-batch cache hit mismatch: inc=%v toolHard=%v quota=%d calls=%d/%d",
+				sbOut.evidenceIncomplete, sbOut.toolExecHardIncomplete, sbState.toolCalls, len(sbOut.toolCalls), baseAudit+1)
+		}
+	})
+
+	t.Run("requireExplain preserves table_statistics_unknown and fails closed on explain error", func(t *testing.T) {
+		store, facts, _, _, gid, _ := newFixture(true, true)
+		facts.rowEstimateStatus["orders"] = "unknown"
+		facts.explainErrByGroup[gid] = errors.New("explain failed")
+		if err := store.prehydrate(context.Background(), time.Time{}); err != nil {
+			t.Fatalf("prehydrate failed: %v", err)
+		}
+		if !store.evidenceIncomplete || !store.hardEvidenceIncomplete || !store.toolExecHardIncomplete || store.incompleteReason != "table_statistics_unknown" {
+			t.Fatalf("expected table_statistics_unknown preserved with hard+tool incomplete, got inc=%v hard=%v toolHard=%v reason=%q",
+				store.evidenceIncomplete, store.hardEvidenceIncomplete, store.toolExecHardIncomplete, store.incompleteReason)
+		}
+		if _, exists := store.explainRowsSnapshot()[gid]; exists {
+			t.Fatalf("failed explain must never record 0 estimated_rows")
+		}
+	})
+
+	t.Run("Phase-2 sub-budget timeout leaves cache and stage clean for later retry", func(t *testing.T) {
+		store, facts, scTok, _, gid, _ := newFixture(true, true)
+		store.explainSubBudget = 30 * time.Millisecond
+		facts.explainDelayByGroup[gid] = 250 * time.Millisecond
+		if err := store.prehydrate(context.Background(), time.Now().Add(5*time.Second)); err != nil {
+			t.Fatalf("expected graceful sub-budget stop, got err=%v", err)
+		}
+		if store.evidenceIncomplete || store.hardEvidenceIncomplete || store.toolExecHardIncomplete || store.incompleteReason != "" {
+			t.Fatalf("sub-budget timeout must not poison stage flags, got inc=%v hard=%v toolHard=%v reason=%q",
+				store.evidenceIncomplete, store.hardEvidenceIncomplete, store.toolExecHardIncomplete, store.incompleteReason)
+		}
+		if store.failedExplainGroupsSnapshot()[gid] {
+			t.Fatalf("sub-budget timeout must not mark group as permanently failed")
+		}
+		// Remove delay and verify subsequent live tool call succeeds cleanly.
+		facts.mu.Lock()
+		delete(facts.explainDelayByGroup, gid)
+		facts.mu.Unlock()
+		added, _, inc, err := store.executeToolRequests(context.Background(), []provider.ToolRequest{{
+			ToolCallID: uuid.NewString(), ToolName: tool.NameSafeExplain,
+			Arguments: map[string]any{"schema": scTok, "group_id": gid},
+		}}, false)
+		if err != nil || inc || len(added) != 1 {
+			t.Fatalf("expected subsequent retry to succeed cleanly, added=%d inc=%v err=%v", len(added), inc, err)
+		}
+	})
+
+	t.Run("stage deadline expiration during Phase-2 marks prehydrate_deadline_exceeded", func(t *testing.T) {
+		store, facts, _, _, gid, _ := newFixture(true, true)
+		facts.explainDelayByGroup[gid] = 500 * time.Millisecond
+		if err := store.prehydrate(context.Background(), time.Now().Add(40*time.Millisecond)); err != nil {
+			t.Fatalf("expected nil error on stage deadline during Phase-2, got %v", err)
+		}
+		if !store.evidenceIncomplete || !store.hardEvidenceIncomplete || store.incompleteReason != "prehydrate_deadline_exceeded" {
+			t.Fatalf("expected prehydrate_deadline_exceeded, got inc=%v hard=%v reason=%q",
+				store.evidenceIncomplete, store.hardEvidenceIncomplete, store.incompleteReason)
+		}
+	})
+
+	t.Run("stageRequiresExplain allowlist skips builtin index-only rules", func(t *testing.T) {
+		indexRule := agent.SkillInjection{
+			Name: "builtin.dml-where-index-required", FindingKey: "builtin.dml-where-index-required",
+			KnowledgeText: "Call index_metadata to prevent full table scan (\u5168\u8868\u626b\u63cf).",
+		}
+		if stageRequiresExplain([]agent.SkillInjection{indexRule}, nil) {
+			t.Fatalf("builtin.dml-where-index-required must NOT require safe_explain")
+		}
+		emptyKeyIndexRule := agent.SkillInjection{
+			Name:          "builtin.dml-where-index-required",
+			KnowledgeText: "Call index_metadata to prevent full table scan (\u5168\u8868\u626b\u63cf).",
+		}
+		if stageRequiresExplain([]agent.SkillInjection{emptyKeyIndexRule}, nil) {
+			t.Fatalf("builtin.* skill with empty FindingKey must NOT require safe_explain")
+		}
+		ddlRowsRule := agent.SkillInjection{
+			Name: "builtin.ddl-max-affect-rows", FindingKey: "builtin.ddl-max-affect-rows",
+		}
+		if stageRequiresExplain([]agent.SkillInjection{ddlRowsRule}, nil) {
+			t.Fatalf("builtin.ddl-max-affect-rows must NOT require safe_explain")
+		}
+		maxRowsRule := agent.SkillInjection{
+			Name: "builtin.max-affect-rows", FindingKey: "builtin.max-affect-rows",
+		}
+		if !stageRequiresExplain([]agent.SkillInjection{maxRowsRule}, nil) {
+			t.Fatalf("builtin.max-affect-rows MUST require safe_explain")
+		}
+		customExplain := agent.SkillInjection{
+			Name: "custom.no-filesort", FindingKey: "skill.custom-1",
+			KnowledgeText: "Check execution plan for filesort.",
+		}
+		if !stageRequiresExplain([]agent.SkillInjection{customExplain}, nil) {
+			t.Fatalf("custom explain skill MUST require safe_explain")
+		}
+		customExplainCJK := agent.SkillInjection{
+			Name: "custom.no-full-scan", FindingKey: "skill.custom-2",
+			KnowledgeText: "\u7981\u6b62\u5168\u8868\u626b\u63cf",
+		}
+		if !stageRequiresExplain([]agent.SkillInjection{customExplainCJK}, nil) {
+			t.Fatalf("custom CJK explain skill MUST require safe_explain")
 		}
 	})
 }

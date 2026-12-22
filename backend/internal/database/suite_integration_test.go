@@ -848,4 +848,132 @@ func TestAdapterSuite_ErrorSanitization(t *testing.T) {
 	})
 }
 
+// TestAdapterSuite_QueryColumnTypeFidelity verifies real driver DatabaseTypeName() metadata and
+// lossless value normalization across both MySQL 8 and PostgreSQL (Issue #1277).
+func TestAdapterSuite_QueryColumnTypeFidelity(t *testing.T) {
+	runBothEngines(t, func(t *testing.T, env *suiteEnv) {
+		ctx := context.Background()
+		tableRef := `"` + env.schema + `".type_fidelity`
+		if env.target.mode == "mysql" {
+			tableRef = "`" + env.schema + "`.type_fidelity"
+		}
+		createSQL := fmt.Sprintf(`CREATE TABLE %s (
+			id INT PRIMARY KEY,
+			big_id BIGINT NOT NULL,
+			amount DECIMAL(20,2) NOT NULL,
+			ratio DOUBLE PRECISION NOT NULL,
+			code VARCHAR(64) NOT NULL,
+			tag CHAR(8) NOT NULL,
+			note TEXT NOT NULL
+		)`, tableRef)
+		if _, err := env.admin.ExecContext(ctx, createSQL); err != nil {
+			t.Fatalf("create type_fidelity: %v", err)
+		}
+		insertSQL := fmt.Sprintf(`INSERT INTO %s (id, big_id, amount, ratio, code, tag, note) VALUES
+			(1, 9007199254740993, 10.00, 1.5, '9007199254740993', '00123456', '1e3'),
+			(2, 42, 123456789012345678.90, -0.25, '0012345678', '00000042', 'inf'),
+			(3, -9007199254740993, 0.00, 0.5, 'nan', '000001e3', '-inf')`, tableRef)
+		if _, err := env.admin.ExecContext(ctx, insertSQL); err != nil {
+			t.Fatalf("insert type_fidelity: %v", err)
+		}
+
+		fetchOnePage := func(stmt string) *database.QueryPage {
+			t.Helper()
+			cur, err := env.adapter.OpenSelectCursor(ctx, env.query, database.OpenCursorOptions{
+				StatementSQL: stmt,
+				SchemaName:   env.schema,
+				PageSize:     10,
+			})
+			if err != nil {
+				t.Fatalf("open cursor %q: %v", stmt, err)
+			}
+			page, err := env.adapter.FetchCursorPage(ctx, env.query, cur, 10)
+			if err != nil {
+				t.Fatalf("fetch page %q: %v", stmt, err)
+			}
+			return page
+		}
+
+		page := fetchOnePage("SELECT id, big_id, amount, ratio, code, tag, note FROM type_fidelity ORDER BY id")
+		wantTypes := []string{"number", "number", "number", "number", "string", "string", "string"}
+		if len(page.Columns) != len(wantTypes) {
+			t.Fatalf("columns = %+v, want len %d", page.Columns, len(wantTypes))
+		}
+		for i, wt := range wantTypes {
+			if page.Columns[i].Type != wt {
+				t.Fatalf("column[%d] (%s) = %+v, want Type=%q", i, page.Columns[i].Name, page.Columns[i], wt)
+			}
+		}
+		wantRows := [][]database.QueryValue{
+			{
+				{Kind: "int", Text: "1"},
+				{Kind: "string", Text: "9007199254740993"},
+				{Kind: "string", Text: "10.00"},
+				{Kind: "float", Text: "1.5"},
+				{Kind: "string", Text: "9007199254740993"},
+				{Kind: "string", Text: "00123456"},
+				{Kind: "string", Text: "1e3"},
+			},
+			{
+				{Kind: "int", Text: "2"},
+				{Kind: "string", Text: "42"},
+				{Kind: "string", Text: "123456789012345678.90"},
+				{Kind: "float", Text: "-0.25"},
+				{Kind: "string", Text: "0012345678"},
+				{Kind: "string", Text: "00000042"},
+				{Kind: "string", Text: "inf"},
+			},
+			{
+				{Kind: "int", Text: "3"},
+				{Kind: "string", Text: "-9007199254740993"},
+				{Kind: "string", Text: "0.00"},
+				{Kind: "float", Text: "0.5"},
+				{Kind: "string", Text: "nan"},
+				{Kind: "string", Text: "000001e3"},
+				{Kind: "string", Text: "-inf"},
+			},
+		}
+		if len(page.Rows) != len(wantRows) {
+			t.Fatalf("rows len = %d, want %d: %+v", len(page.Rows), len(wantRows), page.Rows)
+		}
+		for r := range wantRows {
+			for c := range wantRows[r] {
+				if page.Rows[r][c] != wantRows[r][c] {
+					t.Fatalf("row[%d][%d] (%s, dbType=%s) = %+v, want %+v",
+						r, c, page.Columns[c].Name, page.Columns[c].DatabaseType, page.Rows[r][c], wantRows[r][c])
+				}
+			}
+		}
+
+		// Verify SELECT 1 and COUNT(*) real driver types and exact JSON kinds.
+		agg := fetchOnePage("SELECT 1 AS one, COUNT(*) AS cnt FROM type_fidelity")
+		if len(agg.Columns) != 2 || agg.Columns[0].Type != "number" || agg.Columns[1].Type != "number" {
+			t.Fatalf("agg columns = %+v", agg.Columns)
+		}
+		if len(agg.Rows) != 1 || agg.Rows[0][0].Text != "1" || agg.Rows[0][1] != (database.QueryValue{Kind: "string", Text: "3"}) {
+			t.Fatalf("agg rows = %+v (cols=%+v)", agg.Rows, agg.Columns)
+		}
+		if env.target.mode == "mysql" {
+			if agg.Columns[0].DatabaseType != "BIGINT" || agg.Rows[0][0].Kind != "string" {
+				t.Fatalf("mysql SELECT 1 = col %+v val %+v, want BIGINT/string", agg.Columns[0], agg.Rows[0][0])
+			}
+			ubig := fetchOnePage("SELECT CAST(18446744073709551615 AS UNSIGNED) AS ubig")
+			if ubig.Columns[0].Type != "number" || ubig.Rows[0][0] != (database.QueryValue{Kind: "string", Text: "18446744073709551615"}) {
+				t.Fatalf("mysql ubig = col %+v val %+v", ubig.Columns[0], ubig.Rows[0][0])
+			}
+		} else {
+			if agg.Columns[0].DatabaseType != "INT4" || agg.Rows[0][0].Kind != "int" {
+				t.Fatalf("pg SELECT 1 = col %+v val %+v, want INT4/int", agg.Columns[0], agg.Rows[0][0])
+			}
+			pgExtra := fetchOnePage("SELECT true AS flag, 'NaN'::double precision AS nan_f")
+			if pgExtra.Columns[0].Type != "boolean" || pgExtra.Rows[0][0] != (database.QueryValue{Kind: "bool", Text: "true"}) {
+				t.Fatalf("pg bool = col %+v val %+v", pgExtra.Columns[0], pgExtra.Rows[0][0])
+			}
+			if pgExtra.Columns[1].Type != "number" || pgExtra.Rows[0][1] != (database.QueryValue{Kind: "string", Text: "NaN"}) {
+				t.Fatalf("pg NaN = col %+v val %+v", pgExtra.Columns[1], pgExtra.Rows[0][1])
+			}
+		}
+	})
+}
+
 var _ = filepath.Join

@@ -1,6 +1,7 @@
 package application
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
@@ -10,6 +11,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/cookieY/YearningX/backend/internal/authorization/auditlog"
+	"github.com/cookieY/YearningX/backend/internal/database"
 	"github.com/cookieY/YearningX/backend/internal/platform/hashutil"
 	"github.com/cookieY/YearningX/backend/internal/platform/txutil"
 	"github.com/cookieY/YearningX/backend/internal/query/domain"
@@ -158,5 +160,65 @@ func TestSessionEligibleForGrantRebind(t *testing.T) {
 	}
 	if sessionEligibleForGrantRebind(baseExp, string(domain.GrantActive), laterExp, nil, covered) {
 		t.Fatal("expected empty session datasource list not to be eligible")
+	}
+}
+
+func TestResolveColumnTypesAndMaskRowsJSON(t *testing.T) {
+	cols := []database.QueryColumn{
+		{Name: "code", Ordinal: 1, Type: "string", DatabaseType: "VARCHAR"},
+		{Name: "big_id", Ordinal: 2, Type: "number", DatabaseType: "BIGINT"},
+		{Name: "amount", Ordinal: 3, Type: "number", DatabaseType: "DECIMAL"},
+		{Name: "count", Ordinal: 4, Type: "number", DatabaseType: "INT"},
+		{Name: "ratio", Ordinal: 5, Type: "number", DatabaseType: "DOUBLE"},
+		{Name: "flag", Ordinal: 6, Type: "boolean", DatabaseType: "BOOL"},
+		{Name: "inferred", Ordinal: 7},
+	}
+
+	// Empty result set still preserves authoritative DB column types.
+	emptyTypes := resolveColumnTypes(cols, nil)
+	wantTypes := []string{"string", "number", "number", "number", "number", "boolean", "string"}
+	if len(emptyTypes) != len(wantTypes) {
+		t.Fatalf("len(emptyTypes) = %d, want %d", len(emptyTypes), len(wantTypes))
+	}
+	for i, w := range wantTypes {
+		if emptyTypes[i] != w {
+			t.Fatalf("emptyTypes[%d] = %q, want %q", i, emptyTypes[i], w)
+		}
+	}
+
+	// Fallback column skips NULL in row 0 and picks the first non-null kind.
+	rows := [][]database.QueryValue{
+		{
+			{Kind: "string", Text: "9007199254740993"},
+			{Kind: "string", Text: "9007199254740994"},
+			{Kind: "string", Text: "10.00"},
+			{Kind: "int", Text: "42"},
+			{Kind: "float", Text: "1.5"},
+			{Kind: "bool", Text: "true"},
+			{Kind: "null", Text: ""},
+		},
+		{
+			{Kind: "string", Text: "nan"},
+			{Kind: "string", Text: "0012345678"},
+			{Kind: "string", Text: "1e3"},
+			{Kind: "int", Text: "7"},
+			{Kind: "string", Text: "NaN"},
+			{Kind: "bool", Text: "false"},
+			{Kind: "int", Text: "9"},
+		},
+	}
+	gotTypes := resolveColumnTypes(cols, rows)
+	if gotTypes[0] != "string" || gotTypes[1] != "number" || gotTypes[2] != "number" || gotTypes[6] != "number" {
+		t.Fatalf("unexpected resolved types: %v", gotTypes)
+	}
+
+	masked := maskRows(rows, make([]bool, len(cols)))
+	raw, err := json.Marshal(masked)
+	if err != nil {
+		t.Fatalf("json.Marshal(maskRows) failed: %v", err)
+	}
+	wantJSON := `[["9007199254740993","9007199254740994","10.00",42,1.5,true,null],["nan","0012345678","1e3",7,"NaN",false,9]]`
+	if string(raw) != wantJSON {
+		t.Fatalf("marshaled JSON mismatch:\ngot:  %s\nwant: %s", string(raw), wantJSON)
 	}
 }

@@ -116,8 +116,20 @@ func (a *baseAdapter) OpenSelectCursor(ctx context.Context, pool *PurposePool, o
 		}
 		return fail(errors.New("database: cursor columns unreadable"))
 	}
+	colTypes, _ := rows.ColumnTypes()
 	for i, name := range names {
-		c.columns = append(c.columns, QueryColumn{Name: name, Ordinal: i + 1})
+		dbType := ""
+		if i < len(colTypes) && colTypes[i] != nil {
+			dbType = strings.ToUpper(strings.TrimSpace(colTypes[i].DatabaseTypeName()))
+		}
+		semanticType, mode := classifyColumnType(dbType)
+		c.columns = append(c.columns, QueryColumn{
+			Name:         name,
+			Ordinal:      i + 1,
+			Type:         semanticType,
+			DatabaseType: dbType,
+		})
+		c.colModes = append(c.colModes, mode)
 	}
 	pool.registerCursor(c)
 	return &SelectCursor{handle: c.handle}, nil
@@ -202,7 +214,7 @@ func (a *baseAdapter) FetchCursorPage(ctx context.Context, pool *PurposePool, cu
 		}
 		row := make([]QueryValue, len(vals))
 		for j, v := range vals {
-			row[j] = normalizeValue(v)
+			row[j] = normalizeValueWithMode(v, c.colModes[j])
 		}
 		appendRow, stop, berr := pageBudgetAdmit(budgetUsed, estimateRowBytes(row))
 		if berr != nil {

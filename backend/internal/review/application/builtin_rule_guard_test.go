@@ -1228,3 +1228,238 @@ func TestPruneDeterministicAffectRowsFalsePositives(t *testing.T) {
 		t.Fatalf("expected missing table_statistics NOT pruned, got pruned=%d findings=%+v", pruned, outDDLUnknown.findings)
 	}
 }
+
+func TestBackfillSafeExplainSkipsPrehydratedAndCoversTailGroups(t *testing.T) {
+	t.Cleanup(addrguard.SetLoopbackBypassForTest(true))
+	crypter := newTestCrypterForBatchUnit(t)
+	db := newNoopGormDB(t)
+
+	runScenario := func(t *testing.T, failFirst bool) (*stageOutcome, *configurableExplainFactSource, []string) {
+		t.Helper()
+		runID := uuid.NewString()
+		mapper := privacy.NewRunMapper()
+		scTok, _ := mapper.Token(privacy.KindSchema, "shop")
+		const totalGroups = maxPrehydrateExplainGroups + 2
+		groups := make([]provider.AnonymizedGroup, totalGroups)
+		gids := make([]string, totalGroups)
+		facts := newConfigurableExplainFactSource()
+		sqlByGroup := map[string]string{}
+		for i := 0; i < totalGroups; i++ {
+			tName := fmt.Sprintf("big_tbl_%02d", i)
+			tbTok, _ := mapper.ScopedToken(privacy.KindTable, "shop", tName)
+			gid := uuid.NewString()
+			gids[i] = gid
+			facts.tableRows[tName] = 50000
+			facts.explainRowsByGroup[gid] = 120
+			sqlByGroup[gid] = fmt.Sprintf("UPDATE shop.%s SET amount = 1 WHERE id = 1;", tName)
+			groups[i] = provider.AnonymizedGroup{
+				GroupID: gid, RepresentativeShape: "kind=dml op=update where=true",
+				RepresentativeAnonymizedSQL: fmt.Sprintf("UPDATE %s SET col_1 = ? WHERE col_2 = ?;", tbTok),
+				MetadataContextComplete:     true, StatementCount: 1, StatementOrdinal: int32(i + 1),
+				StatementOrdinalRanges: []provider.StatementOrdinalRange{{Start: int32(i + 1), End: int32(i + 1)}},
+				Objects:                []provider.AnonymizedObjectReference{{Token: tbTok, Kind: "table", Relation: "target", SchemaToken: scTok}},
+			}
+		}
+		// Tail group 9 exceeds max_affect_rows threshold and must be caught by backfill.
+		facts.explainRowsByGroup[gids[maxPrehydrateExplainGroups]] = 5000
+		if failFirst {
+			facts.explainErrByGroup[gids[0]] = errors.New("explain failed for group 0")
+		}
+
+		dialFn := func(ep provider.Endpoint) (provider.Client, error) {
+			return provider.NewLocalFakeAdapter(ep, func(req provider.Request) ([]byte, int, error) {
+				raw, _ := json.Marshal(map[string]any{
+					"schema_version": 1, "review_run_id": req.ReviewRunID, "outcome": "complete",
+					"summary": "Review done.", "findings": []any{}, "tool_requests": []any{},
+				})
+				return raw, 200, nil
+			}), nil
+		}
+		runner := NewAgentRunner(&Services{DB: db, Crypter: crypter}, AgentDeps{
+			Dial: dialFn,
+			FactSourceFor: func(context.Context, string, FrozenDatasourceTarget, string) (tool.FactSource, func(), error) {
+				facts.openCount.Add(1)
+				return facts, func() {}, nil
+			},
+		})
+		chain, err := provider.NewChain([]provider.Endpoint{{
+			ProviderID: "p-san", Name: "san", ProviderKind: "openai_compatible", BaseURL: "http://127.0.0.1:8000/v1",
+			ModelName: "san-4b", PrivacyContractHash: provider.PrivacyContractHashSAN, OutputSchemaHash: provider.OutputSchemaHash, APIKey: "sk",
+			Configuration: map[string]any{"system_prompt_profile": promptprofile.ProfileSAN, "context_window": float64(65536)},
+		}}, dialFn)
+		if err != nil {
+			t.Fatalf("NewChain failed: %v", err)
+		}
+		snap := newTestFrozenStageSnapshot(t, crypter, runID)
+		skills := []agent.SkillInjection{{
+			ToolID: "t-max", Name: "builtin.max-affect-rows", Engine: "all",
+			FindingKey: "builtin.max-affect-rows", Parameters: map[string]any{"max_affect_rows": 1000},
+		}}
+		inj := &injections{
+			Skills:                     skills,
+			mandatorySeveritiesByStage: map[string]map[string]string{snap.ID: {"builtin.max-affect-rows": "critical"}},
+			knowledgeScopeComplete:     map[string]bool{snap.ID: true},
+		}
+		binding := &stageSchemaBinding{defensible: true, schemas: map[string]bool{"shop": true}, defaultSchemaName: "shop", defaultSchemaSet: true}
+		ctx := withRepresentativeSQLResolver(context.Background(), func(_, gid string) (string, bool, error) {
+			s, ok := sqlByGroup[gid]
+			return s, ok, nil
+		})
+		var captured *stageOutcome
+		_, rerr := runner.reviewStageCore(ctx, db, &persistence.ReviewRunModel{ID: runID}, snap, chain, inj,
+			BudgetSettings{Currency: "USD"}, mapper, map[int32]*stageSchemaBinding{1: binding}, "en-US",
+			func(context.Context, *gorm.DB, *persistence.ReviewRunModel, *stageSchemaBinding, *privacy.RunMapper, string, string, []provider.NormalizedEvidenceRef) (ValidityResult, []mappedFinding, map[string]any, error) {
+				return ValidityResult{Status: ValidityValid}, nil, map[string]any{"status": ValidityValid}, nil
+			},
+			func(string) ([]provider.AnonymizedGroup, error) { return groups, nil },
+			func(_ context.Context, out *stageOutcome) error {
+				captured = out
+				return nil
+			})
+		if rerr != nil {
+			t.Fatalf("reviewStageCore failed: %v", rerr)
+		}
+		return captured, facts, gids
+	}
+
+	t.Run("prehydrated groups are skipped by backfill while tail groups still block", func(t *testing.T) {
+		out, facts, gids := runScenario(t, false)
+		seen := facts.explainedSet()
+		for i, gid := range gids {
+			if seen[gid] != 1 {
+				t.Fatalf("expected group[%d] (%s) explained exactly once (no duplicate backfill), got %d", i, gid, seen[gid])
+			}
+		}
+		foundTail := false
+		for _, f := range out.findings {
+			if f.sourceKey == "builtin.max-affect-rows" && f.groupID == gids[maxPrehydrateExplainGroups] {
+				foundTail = true
+			}
+		}
+		if !foundTail || out.outcome != "complete" || out.summary["ai_skipped"] != true {
+			t.Fatalf("expected pre-AI tail backfill blocking finding with ai_skipped=true, got outcome=%q findings=%+v summary=%+v",
+				out.outcome, out.findings, out.summary)
+		}
+	})
+
+	t.Run("single Phase-2 failure stays fail-closed without paralyzing tail backfill", func(t *testing.T) {
+		out, facts, gids := runScenario(t, true)
+		seen := facts.explainedSet()
+		if seen[gids[0]] != 1 {
+			t.Fatalf("expected failed Phase-2 group[0] NOT re-run by backfill, got %d calls", seen[gids[0]])
+		}
+		if seen[gids[maxPrehydrateExplainGroups]] != 1 {
+			t.Fatalf("expected tail group[%d] still backfilled despite group[0] failure, got %d calls",
+				maxPrehydrateExplainGroups, seen[gids[maxPrehydrateExplainGroups]])
+		}
+		foundTail := false
+		for _, f := range out.findings {
+			if f.sourceKey == "builtin.max-affect-rows" && f.groupID == gids[maxPrehydrateExplainGroups] {
+				foundTail = true
+			}
+		}
+		if !foundTail {
+			t.Fatalf("expected tail group finding preserved, got %+v", out.findings)
+		}
+		if !out.evidenceIncomplete || !out.toolExecHardIncomplete || out.outcome != "partial" {
+			t.Fatalf("expected fail-closed partial outcome when group[0] safe_explain failed, got outcome=%q inc=%v toolHard=%v reason=%q",
+				out.outcome, out.evidenceIncomplete, out.toolExecHardIncomplete, out.incompleteReason)
+		}
+	})
+
+	t.Run("default non-SAN live AI safe_explain failure is not re-run by post-AI backfill", func(t *testing.T) {
+		runID := uuid.NewString()
+		mapper := privacy.NewRunMapper()
+		scTok, _ := mapper.Token(privacy.KindSchema, "shop")
+		tbTok, _ := mapper.ScopedToken(privacy.KindTable, "shop", "orders")
+		gid := uuid.NewString()
+		facts := newConfigurableExplainFactSource()
+		facts.tableRows["orders"] = 50000
+		facts.explainErrByGroup[gid] = errors.New("live explain failed")
+		groups := []provider.AnonymizedGroup{{
+			GroupID: gid, RepresentativeShape: "kind=dml op=update where=true",
+			RepresentativeAnonymizedSQL: "UPDATE " + tbTok + " SET col_1 = ? WHERE col_2 = ?;",
+			MetadataContextComplete:     true, StatementCount: 1, StatementOrdinal: 1,
+			StatementOrdinalRanges: []provider.StatementOrdinalRange{{Start: 1, End: 1}},
+			Objects:                []provider.AnonymizedObjectReference{{Token: tbTok, Kind: "table", Relation: "target", SchemaToken: scTok}},
+		}}
+		var turn atomic.Int64
+		dialFn := func(ep provider.Endpoint) (provider.Client, error) {
+			return provider.NewLocalFakeAdapter(ep, func(req provider.Request) ([]byte, int, error) {
+				seq := turn.Add(1)
+				if seq == 1 {
+					raw, _ := json.Marshal(map[string]any{
+						"schema_version": 1, "review_run_id": req.ReviewRunID, "outcome": "complete",
+						"summary": "Collect metadata and explain", "findings": []any{},
+						"tool_requests": []map[string]any{
+							{"tool_call_id": uuid.NewString(), "tool_name": "schema_metadata", "arguments": map[string]any{"schema": scTok, "table": tbTok}},
+							{"tool_call_id": uuid.NewString(), "tool_name": "table_statistics", "arguments": map[string]any{"schema": scTok, "table": tbTok}},
+							{"tool_call_id": uuid.NewString(), "tool_name": "safe_explain", "arguments": map[string]any{"schema": scTok, "group_id": gid}},
+						},
+					})
+					return raw, 200, nil
+				}
+				raw, _ := json.Marshal(map[string]any{
+					"schema_version": 1, "review_run_id": req.ReviewRunID, "outcome": "partial",
+					"summary": "Explain failed", "findings": []any{}, "tool_requests": []any{},
+				})
+				return raw, 200, nil
+			}), nil
+		}
+		runner := NewAgentRunner(&Services{DB: db, Crypter: crypter}, AgentDeps{
+			Dial: dialFn,
+			FactSourceFor: func(context.Context, string, FrozenDatasourceTarget, string) (tool.FactSource, func(), error) {
+				facts.openCount.Add(1)
+				return facts, func() {}, nil
+			},
+		})
+		chain, err := provider.NewChain([]provider.Endpoint{{
+			ProviderID: "p-def", Name: "def", ProviderKind: "openai_compatible", BaseURL: "http://127.0.0.1:8000/v1",
+			ModelName: "gpt-4o-mini", PrivacyContractHash: provider.PrivacyContractHashDefault, OutputSchemaHash: provider.OutputSchemaHash, APIKey: "sk",
+			Configuration: map[string]any{"system_prompt_profile": promptprofile.ProfileDefault, "context_window": float64(65536)},
+		}}, dialFn)
+		if err != nil {
+			t.Fatalf("NewChain failed: %v", err)
+		}
+		snap := newTestFrozenStageSnapshot(t, crypter, runID)
+		skills := []agent.SkillInjection{{
+			ToolID: "t-max", Name: "builtin.max-affect-rows", Engine: "all",
+			FindingKey: "builtin.max-affect-rows", Parameters: map[string]any{"max_affect_rows": 1000},
+		}}
+		inj := &injections{
+			Skills:                     skills,
+			mandatorySeveritiesByStage: map[string]map[string]string{snap.ID: {"builtin.max-affect-rows": "critical"}},
+			knowledgeScopeComplete:     map[string]bool{snap.ID: true},
+		}
+		binding := &stageSchemaBinding{defensible: true, schemas: map[string]bool{"shop": true}, defaultSchemaName: "shop", defaultSchemaSet: true}
+		ctx := withRepresentativeSQLResolver(context.Background(), func(_, _ string) (string, bool, error) {
+			return "UPDATE shop.orders SET amount = 1 WHERE id = 1;", true, nil
+		})
+		var captured *stageOutcome
+		outcome, rerr := runner.reviewStageCore(ctx, db, &persistence.ReviewRunModel{ID: runID}, snap, chain, inj,
+			BudgetSettings{Currency: "USD"}, mapper, map[int32]*stageSchemaBinding{1: binding}, "en-US",
+			func(context.Context, *gorm.DB, *persistence.ReviewRunModel, *stageSchemaBinding, *privacy.RunMapper, string, string, []provider.NormalizedEvidenceRef) (ValidityResult, []mappedFinding, map[string]any, error) {
+				return ValidityResult{Status: ValidityValid}, nil, map[string]any{"status": ValidityValid}, nil
+			},
+			func(string) ([]provider.AnonymizedGroup, error) { return groups, nil },
+			func(_ context.Context, out *stageOutcome) error {
+				captured = out
+				return nil
+			})
+		if rerr != nil {
+			t.Fatalf("reviewStageCore failed: %v", rerr)
+		}
+		if seen := facts.explainedSet(); seen[gid] != 1 {
+			t.Fatalf("expected failed live safe_explain NOT re-run by post-AI backfill, got %d calls", seen[gid])
+		}
+		if outcome != "partial" || captured == nil || !captured.toolExecHardIncomplete || len(captured.toolCalls) != 3 {
+			t.Fatalf("expected fail-closed partial with 3 tool_calls (no duplicate backfill), got outcome=%q calls=%d out=%+v",
+				outcome, func() int {
+					if captured == nil {
+						return 0
+					}
+					return len(captured.toolCalls)
+				}(), captured)
+		}
+	})
+}

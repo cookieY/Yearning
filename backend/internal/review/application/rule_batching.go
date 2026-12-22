@@ -318,11 +318,28 @@ func (st *stageEvidenceStore) executeToolRequests(
 		// touching the target database.
 		st.mu.Lock()
 		if cached, ok := st.bySig[sig]; ok {
-			st.mu.Unlock()
 			if cached.success {
+				st.mu.Unlock()
 				added = append(added, cached.ref)
 				addedSAN = append(addedSAN, cached.sanRef)
 			} else {
+				// Mirror hitPrehydratedSingleBatchCall so multi-batch/shard paths
+				// fail closed identically when the model explicitly requests a
+				// prehydrated tool call that failed speculatively.
+				if cached.deferredToolCall != nil && !st.seenStoredCalls[cached.deferredToolCall.ID] {
+					st.seenStoredCalls[cached.deferredToolCall.ID] = true
+					st.toolCalls = append(st.toolCalls, *cached.deferredToolCall)
+				}
+				st.evidenceIncomplete = true
+				if cached.toolExecFailure && !cached.hardFailure {
+					st.toolExecHardIncomplete = true
+				} else {
+					st.hardEvidenceIncomplete = true
+				}
+				if st.incompleteReason == "" {
+					st.incompleteReason = "tool_execution_failed"
+				}
+				st.mu.Unlock()
 				incomplete = true
 			}
 			continue
