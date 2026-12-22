@@ -109,9 +109,6 @@ export function YearningHome() {
                     : 'YEARNING V4 · AI AGENTIC SQL 审核平台'}
                 </span>
               </div>
-              <span className="yn-beta-chip">
-                {isEn ? 'PUBLIC BETA' : '公测版本 · PUBLIC BETA'}
-              </span>
             </div>
 
             <h1 className="yn-hero-title">
@@ -146,7 +143,7 @@ export function YearningHome() {
                 {isEn ? 'Live Demo ↗' : '在线演示 ↗'}
               </a>
               <a href={withBase(`${prefix}/guide/quick-start`)} className="yn-btn-secondary">
-                {isEn ? 'Deploy Public Beta' : '3 分钟部署公测版'}
+                {isEn ? 'Deploy in 3 Minutes' : '3 分钟快速部署'}
               </a>
               <a href={withBase(`${prefix}/features/ai-precheck`)} className="yn-btn-ghost">
                 {isEn ? 'AI Agentic Precheck' : 'AI Agentic 预审'}
@@ -162,39 +159,6 @@ export function YearningHome() {
               >
                 {copiedKey === 'hero' ? (isEn ? 'Copied' : '已复制') : isEn ? 'Copy' : '复制'}
               </button>
-            </div>
-
-            <div className="yn-beta-notice" role="status">
-              <span className="yn-beta-notice-tag">
-                {isEn ? 'BETA NOTICE' : '公测提示'}
-              </span>
-              <p>
-                {isEn ? (
-                  <>
-                    Yearning v4.0 is currently in <strong>Public Beta</strong>. Please evaluate in
-                    staging or test environments first and keep backups before any cutover.{' '}
-                    <a
-                      href="https://github.com/cookieY/Yearning/issues"
-                      target="_blank"
-                      rel="noreferrer"
-                    >
-                      Share feedback on GitHub Issues →
-                    </a>
-                  </>
-                ) : (
-                  <>
-                    Yearning v4.0 当前处于 <strong>公测阶段（Public Beta）</strong>
-                    ，功能与细节仍在持续迭代打磨中。建议优先在测试或预发环境试用验证，正式接入生产前务必做好数据备份。{' '}
-                    <a
-                      href="https://github.com/cookieY/Yearning/issues"
-                      target="_blank"
-                      rel="noreferrer"
-                    >
-                      前往 GitHub Issues 反馈建议 →
-                    </a>
-                  </>
-                )}
-              </p>
             </div>
           </div>
 
@@ -755,16 +719,13 @@ export function YearningHome() {
               <div>
                 <div className="yn-deploy-heading-row">
                   <h2 className="yn-h2">
-                    {isEn ? 'Try v4 Public Beta in Three Minutes' : '三分钟部署体验 v4 公测版'}
+                    {isEn ? 'Deploy Yearning v4 in Three Minutes' : '三分钟部署 Yearning v4'}
                   </h2>
-                  <span className="yn-beta-chip">
-                    {isEn ? 'PUBLIC BETA' : '公测版本'}
-                  </span>
                 </div>
                 <p className="yn-deploy-sub">
                   {isEn
-                    ? 'Deploy on Docker Compose, standalone Linux binary, or Kubernetes in staging first, and share any feedback via GitHub Issues.'
-                    : '支持 Docker Compose、Linux 单二进制与 Kubernetes 多副本部署；当前为公测版本，建议先在测试 / 预发环境验证。'}
+                    ? 'Deploy via Docker Compose, standalone Linux binary, or Kubernetes, and share feedback via GitHub Issues.'
+                    : '支持 Docker Compose、Linux 单二进制与 Kubernetes 多副本部署，欢迎前往 GitHub Issues 交流反馈。'}
                 </p>
               </div>
 
@@ -836,7 +797,7 @@ export function YearningHome() {
                 </a>
               </div>
               <p className="yn-legal-note">
-                v4.0 Public Beta · AGPL-3.0-or-later · Go 1.25 · React 19 · PostgreSQL 14–18
+                v4.0.0 · AGPL-3.0-or-later · Go 1.25 · React 19 · PostgreSQL 14–18
               </p>
               {isEn ? (
                 <nav className="yn-legal-links" aria-label="Pricing and legal links">

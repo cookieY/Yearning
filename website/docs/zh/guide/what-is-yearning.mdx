@@ -2,10 +2,6 @@ import { ThemeScreenshot } from '../../../components/ThemeScreenshot';
 
 # Yearning v4 概览与演进
 
-:::warning 公测版本提示（Public Beta）
-**Yearning v4.0 目前处于公测阶段（Public Beta）**，功能细节、规则与迁移工具仍在持续完善迭代中。建议优先在测试或预发环境部署体验，正式切入核心生产环境前务必做好完整数据备份；遇到问题欢迎前往 [GitHub Issues](https://github.com/cookieY/Yearning/issues) 反馈。
-:::
-
 **Yearning v4** 是基于 **AI Agentic** 架构彻底重构的新一代开源 SQL 审核与数据库变更治理平台。
 
 v4 基于单二进制 **Go 模块化单体后端**、**React 19 + TypeScript + shadcn/ui** 前端工作台与 **PostgreSQL** 元数据库构建，彻底移除旧版 RPC 服务与 MySQL 元库依赖，以自主探测表结构与执行计划的 AI Agentic 审核引擎为核心，为研发、DBA 与 AI Coding Agent 提供从写 SQL、预审到审批执行与回滚的完整闭环。

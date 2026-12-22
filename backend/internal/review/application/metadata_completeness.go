@@ -1,9 +1,11 @@
 package application
 
 import (
+	"regexp"
 	"strings"
 
 	"github.com/cookieY/YearningX/backend/internal/review/agent"
+	"github.com/cookieY/YearningX/backend/internal/review/knowledge"
 	"github.com/cookieY/YearningX/backend/internal/review/privacy"
 	"github.com/cookieY/YearningX/backend/internal/review/provider"
 	"github.com/cookieY/YearningX/backend/internal/review/tool"
@@ -518,41 +520,114 @@ func factMatchesRequestedScope(name string, fact, args map[string]any) bool {
 // metadataFactComplete checks technical availability, never business risk.
 // Requested unknown or truncated facts cannot be treated as observed evidence.
 func metadataFactComplete(v any) bool {
+	return metadataFactCompleteWithOptions(v, true)
+}
+
+func metadataMapEntryComplete(key string, child any, requireRowEstimate bool) bool {
+	switch key {
+	case "__truncated__", "truncated":
+		return child != true
+	case "metadata_complete":
+		return child == true
+	case "existence":
+		return child == "present" || child == "absent"
+	case "row_estimate_status":
+		return !requireRowEstimate || child == "observed"
+	case "status", "type_status":
+		return child == "observed"
+	default:
+		return true
+	}
+}
+
+func metadataFactCompleteWithOptions(v any, requireRowEstimate bool) bool {
 	switch value := v.(type) {
 	case string:
 		return value != "__truncated__"
 	case map[string]any:
 		for key, child := range value {
-			switch key {
-			case "__truncated__", "truncated":
-				if child == true {
-					return false
-				}
-			case "metadata_complete":
-				if child != true {
-					return false
-				}
-			case "existence":
-				if child != "present" && child != "absent" {
-					return false
-				}
-			case "status", "row_estimate_status", "type_status":
-				if child != "observed" {
-					return false
-				}
-			}
-			if !metadataFactComplete(child) {
+			if !metadataMapEntryComplete(key, child, requireRowEstimate) || !metadataFactCompleteWithOptions(child, requireRowEstimate) {
 				return false
 			}
 		}
 	case []any:
 		for _, child := range value {
-			if !metadataFactComplete(child) {
+			if !metadataFactCompleteWithOptions(child, requireRowEstimate) {
 				return false
 			}
 		}
 	}
 	return true
+}
+
+var (
+	rowEstimateTextPattern     = regexp.MustCompile(`(?i)\b(?:rows?|records?|tuples?|cardinality|table_statistics|table_stats|estimated_rows|row_estimate|reltuples|table_rows|max_ddl_affect_rows|max_affect_rows|max_rows|row_count|table_size)\b|\b(?:row[\s_-]+count|table[\s_-]+size|(?:large|big|huge|massive)[\s_-]+tables?)\b`)
+	rowEstimateParamKeyPattern = regexp.MustCompile(`(?i)(?:row|rows|record|tuple|cardinality|size)`)
+	rowEstimateCJKTokens       = []string{
+		"\u884c\u6570",
+		"\u6570\u636e\u91cf",
+		"\u5927\u8868",
+		"\u8bb0\u5f55",
+		"\u6761\u6570",
+		"\u8868\u89c4\u6a21",
+		"\u8868\u5927\u5c0f",
+		"\u8868\u4f53\u79ef",
+	}
+)
+
+func textMentionsRowEstimate(s string) bool {
+	if s == "" {
+		return false
+	}
+	if rowEstimateTextPattern.MatchString(s) {
+		return true
+	}
+	for _, tok := range rowEstimateCJKTokens {
+		if strings.Contains(s, tok) {
+			return true
+		}
+	}
+	return false
+}
+
+func skillI18nMentionsRowEstimate(i18n map[string]agent.SkillLocaleCopy) bool {
+	for _, loc := range i18n {
+		if textMentionsRowEstimate(loc.Description) || textMentionsRowEstimate(loc.KnowledgeText) {
+			return true
+		}
+	}
+	return false
+}
+
+func mapKeysMentionRowEstimate(params map[string]any) bool {
+	for k := range params {
+		if rowEstimateParamKeyPattern.MatchString(k) || textMentionsRowEstimate(k) {
+			return true
+		}
+	}
+	return false
+}
+
+func stageRequiresTableRowEstimate(skills []agent.SkillInjection, entries []*knowledge.Entry) bool {
+	for _, sk := range skills {
+		if sk.FindingKey == "builtin.ddl-max-affect-rows" || sk.FindingKey == "builtin.max-affect-rows" ||
+			(sk.FindingKey == "" && (sk.Name == "builtin.ddl-max-affect-rows" || sk.Name == "builtin.max-affect-rows")) {
+			return true
+		}
+		if strings.HasPrefix(sk.FindingKey, "builtin.") {
+			continue
+		}
+		if textMentionsRowEstimate(sk.Name) || textMentionsRowEstimate(sk.KnowledgeText) ||
+			skillI18nMentionsRowEstimate(sk.I18n) || mapKeysMentionRowEstimate(sk.Parameters) {
+			return true
+		}
+	}
+	for _, entry := range entries {
+		if entry != nil && (textMentionsRowEstimate(entry.Name) || textMentionsRowEstimate(entry.Definition.KnowledgeText)) {
+			return true
+		}
+	}
+	return false
 }
 
 func isInScopeNonTableToolReject(

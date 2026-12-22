@@ -3,6 +3,8 @@ package application
 import (
 	"testing"
 
+	"github.com/cookieY/YearningX/backend/internal/review/agent"
+	"github.com/cookieY/YearningX/backend/internal/review/knowledge"
 	"github.com/cookieY/YearningX/backend/internal/review/privacy"
 	"github.com/cookieY/YearningX/backend/internal/review/provider"
 )
@@ -584,4 +586,69 @@ func TestMetadataBindingConstraintStandaloneIndexDropDBAndView(t *testing.T) {
 			t.Fatalf("create view binding = complete:%v reason:%q wireMetaComplete:%v", complete, reason, out[0].MetadataContextComplete)
 		}
 	})
+}
+
+func TestMetadataFactCompleteWithOptionsRowEstimate(t *testing.T) {
+	for _, status := range []string{"unknown", "unsupported"} {
+		fact := map[string]any{
+			"existence":           "present",
+			"metadata_complete":   true,
+			"truncated":           false,
+			"row_estimate_status": status,
+		}
+		if metadataFactCompleteWithOptions(fact, true) {
+			t.Fatalf("row_estimate_status=%s must be incomplete when required", status)
+		}
+		if !metadataFactCompleteWithOptions(fact, false) {
+			t.Fatalf("row_estimate_status=%s must be complete when not required", status)
+		}
+	}
+	for _, tc := range []struct {
+		name string
+		fact map[string]any
+	}{
+		{"truncated", map[string]any{"existence": "present", "metadata_complete": true, "truncated": true, "row_estimate_status": "unknown"}},
+		{"metadata_incomplete", map[string]any{"existence": "present", "metadata_complete": false, "row_estimate_status": "unknown"}},
+		{"unknown_existence", map[string]any{"existence": "unknown", "metadata_complete": true, "row_estimate_status": "unknown"}},
+		{"unknown_type", map[string]any{"existence": "present", "metadata_complete": true, "columns": []any{map[string]any{"type_status": "unknown"}}}},
+	} {
+		if metadataFactCompleteWithOptions(tc.fact, false) {
+			t.Fatalf("%s must stay incomplete even when row estimate is optional", tc.name)
+		}
+	}
+}
+
+func TestStageRequiresTableRowEstimate(t *testing.T) {
+	cases := []struct {
+		name    string
+		skills  []agent.SkillInjection
+		entries []*knowledge.Entry
+		want    bool
+	}{
+		{"empty", nil, nil, false},
+		{"non-row builtin", []agent.SkillInjection{{Name: "builtin.no-drop-table", FindingKey: "builtin.no-drop-table", KnowledgeText: "Disallow dropping large tables and check table_rows"}}, nil, false},
+		{"non-row builtin insert batch", []agent.SkillInjection{{Name: "builtin.dml-insert-max-batch-rows", FindingKey: "builtin.dml-insert-max-batch-rows", KnowledgeText: "Insert batch must not exceed 1000 rows."}}, nil, false},
+		{"builtin ddl-max-affect-rows", []agent.SkillInjection{{Name: "builtin.ddl-max-affect-rows", FindingKey: "builtin.ddl-max-affect-rows"}}, nil, true},
+		{"builtin max-affect-rows", []agent.SkillInjection{{Name: "builtin.max-affect-rows", FindingKey: "builtin.max-affect-rows"}}, nil, true},
+		{"custom name colliding with builtin prefix", []agent.SkillInjection{{Name: "builtin.my-row-limit", FindingKey: "skill.123", KnowledgeText: "Block ALTER on tables with > 50,000 rows."}}, nil, true},
+		{"custom en rows wording", []agent.SkillInjection{{Name: "custom.en_rows", FindingKey: "skill.en_rows", KnowledgeText: "Tables exceeding 1M records must use online DDL."}}, nil, true},
+		{"custom locale flip zh i18n", []agent.SkillInjection{{Name: "custom.flip", FindingKey: "skill.flip", KnowledgeText: "Follow naming guidelines.", I18n: map[string]agent.SkillLocaleCopy{"zh-CN": {KnowledgeText: "\u8d85\u8fc7100\u4e07\u6761\u8bb0\u5f55\u7684\u8868\u7981\u6b62\u76f4\u63a5\u52a0\u7d22\u5f15"}}}}, nil, true},
+		{"custom en skill", []agent.SkillInjection{{Name: "custom.big_table_check", KnowledgeText: "Require online DDL for a large table."}}, nil, true},
+		{"custom zh rows skill", []agent.SkillInjection{{Name: "custom.zh_rows", KnowledgeText: "\u68c0\u67e5\u76ee\u6807\u8868\u884c\u6570"}}, nil, true},
+		{"custom zh large table skill", []agent.SkillInjection{{Name: "custom.zh_big", KnowledgeText: "\u5927\u8868\u7981\u6b62\u76f4\u63a5\u52a0\u7d22\u5f15"}}, nil, true},
+		{"custom param max_rows", []agent.SkillInjection{{Name: "custom.param", Parameters: map[string]any{"max_rows": 500}}}, nil, true},
+		{"custom param row_threshold", []agent.SkillInjection{{Name: "custom.param_th", Parameters: map[string]any{"row_threshold": 50000}}}, nil, true},
+		{"custom param rows_limit", []agent.SkillInjection{{Name: "custom.param_lim", Parameters: map[string]any{"rows_limit": 10000}}}, nil, true},
+		{"knowledge entry", nil, []*knowledge.Entry{{Definition: knowledge.Definition{KnowledgeText: "Use pt-osc when table_statistics exceeds threshold."}}}, true},
+		{"knowledge entry name", nil, []*knowledge.Entry{{Name: "large-table-ddl", Definition: knowledge.Definition{KnowledgeText: "Use gh-ost."}}}, true},
+		{"knowledge entry zh size", nil, []*knowledge.Entry{{Definition: knowledge.Definition{KnowledgeText: "\u8868\u5927\u5c0f\u8d85\u9650"}}}, true},
+		{"unrelated custom skill", []agent.SkillInjection{{Name: "custom.naming", KnowledgeText: "Table names must use snake_case."}}, nil, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := stageRequiresTableRowEstimate(tc.skills, tc.entries); got != tc.want {
+				t.Fatalf("got %v, want %v", got, tc.want)
+			}
+		})
+	}
 }

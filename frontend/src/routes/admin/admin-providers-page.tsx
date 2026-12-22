@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Bot, Cpu, Info, KeyRound, ListOrdered, Pencil, PlugZap, Plus, Trash2 } from "lucide-react";
+import { Bot, Cpu, ExternalLink, Info, KeyRound, Pencil, PlugZap, Plus, ShieldCheck, Trash2 } from "lucide-react";
 import type { AiProvider } from "@/api/generated/client/yearningV4HTTPAPI.schemas";
 import {
   useAiProviders,
@@ -43,6 +43,9 @@ import { TableRowActions } from "@/shared/components/table-row-actions";
  * (chain.go gate) (R008/R005 boundary: no per-order budget here — that
  * is the ai-budget settings namespace).
  */
+
+const VIGIL_MODEL_URL = "https://huggingface.co/yearningLab/Vigil-4B";
+const VIGIL_QUICK_START_URL = "https://huggingface.co/yearningLab/Vigil-4B#quick-start";
 
 function ProviderCard({
   provider,
@@ -247,11 +250,40 @@ export default function AdminProvidersPage() {
             <div className="flex flex-col gap-1">
               <p className="text-sm font-medium">{t("admin.providers.notice.keyTitle")}</p>
               <p className="leading-relaxed">{t("admin.providers.notice.keyBody")}</p>
+              <p className="leading-relaxed">{t("admin.providers.notice.orderBody")}</p>
             </div>
           </div>
-          <div className="flex items-start gap-3 rounded-xl border border-border p-3.5 text-[13px] text-muted-foreground">
-            <ListOrdered className="mt-0.5 size-4 shrink-0" aria-hidden />
-            <p className="leading-relaxed">{t("admin.providers.notice.orderBody")}</p>
+          <div
+            data-testid="provider-vigil-4b-banner"
+            className="flex items-start gap-3 rounded-xl border border-tone-emerald/30 bg-tone-emerald/5 p-3.5 text-[13px]"
+          >
+            <ShieldCheck className="mt-0.5 size-4 shrink-0 text-tone-emerald" aria-hidden />
+            <div className="flex min-w-0 flex-col gap-1">
+              <p className="text-sm font-medium text-tone-emerald">{t("admin.providers.notice.vigilTitle")}</p>
+              <p className="leading-relaxed text-muted-foreground">{t("admin.providers.notice.vigilBody")}</p>
+              <div className="flex flex-wrap items-center gap-3 pt-0.5 text-xs font-medium text-tone-emerald">
+                <a
+                  href={VIGIL_MODEL_URL}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  data-testid="provider-vigil-4b-download"
+                  className="inline-flex items-center gap-1 underline-offset-4 hover:underline"
+                >
+                  {t("admin.providers.notice.vigilDownload")}
+                  <ExternalLink className="size-3" aria-hidden />
+                </a>
+                <a
+                  href={VIGIL_QUICK_START_URL}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  data-testid="provider-vigil-4b-quickstart"
+                  className="inline-flex items-center gap-1 underline-offset-4 hover:underline"
+                >
+                  {t("admin.providers.notice.vigilQuickStart")}
+                  <ExternalLink className="size-3" aria-hidden />
+                </a>
+              </div>
+            </div>
           </div>
         </div>
         <ListToolbar

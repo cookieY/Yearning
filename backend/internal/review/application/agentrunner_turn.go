@@ -327,14 +327,14 @@ func (r *AgentRunner) invokeStageModelTurn(ctx context.Context, in stageModelTur
 }
 
 type validatedToolCallOutcome struct {
-	res                tool.Result
-	sanFact            map[string]any
-	factID             string
-	factJSON           []byte
-	rawFact            []byte
-	env                crypto.Envelope
-	mac                string
-	metadataIncomplete bool
+	res                                       tool.Result
+	sanFact                                   map[string]any
+	factID                                    string
+	factJSON                                  []byte
+	rawFact                                   []byte
+	env                                       crypto.Envelope
+	mac                                       string
+	metadataIncomplete, rowEstimateIncomplete bool
 }
 
 // executeValidatedToolCall executes a scope-validated tool request against factSrc, projects and verifies
@@ -380,7 +380,8 @@ func (r *AgentRunner) executeValidatedToolCall(
 
 	res.NormalizedFact = cloneValidityFact(res.NormalizedFact)
 	res.NormalizedFact["fact_schema_version"] = res.FactSchemaVersion
-	metadataIncomplete := !metadataFactComplete(res.NormalizedFact)
+	metadataIncomplete := !metadataFactCompleteWithOptions(res.NormalizedFact, false)
+	rowEstimateIncomplete := !metadataIncomplete && !metadataFactComplete(res.NormalizedFact)
 	factID := newID()
 	factJSON, err := json.Marshal(res.NormalizedFact)
 	if err != nil {
@@ -395,14 +396,8 @@ func (r *AgentRunner) executeValidatedToolCall(
 		raw = factJSON
 	}
 	return validatedToolCallOutcome{
-		res:                res,
-		sanFact:            sanFact,
-		factID:             factID,
-		factJSON:           factJSON,
-		rawFact:            raw,
-		env:                env,
-		mac:                mac,
-		metadataIncomplete: metadataIncomplete,
+		res: res, sanFact: sanFact, factID: factID, factJSON: factJSON, rawFact: raw, env: env, mac: mac,
+		metadataIncomplete: metadataIncomplete, rowEstimateIncomplete: rowEstimateIncomplete,
 	}, nil
 }
 

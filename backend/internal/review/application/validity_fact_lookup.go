@@ -112,7 +112,7 @@ func parseValidityEvidence(evidence []provider.NormalizedEvidenceRef) []validity
 		metadataComplete, _ := ref.Fact["metadata_complete"].(bool)
 		version, versionOK := validityNonNegativeNumber(ref.Fact["fact_schema_version"])
 		snapshot.complete = existenceKnown && metadataComplete && versionOK &&
-			version == tool.FactSchemaVersion && metadataFactComplete(ref.Fact)
+			version == tool.FactSchemaVersion && metadataFactCompleteWithOptions(ref.Fact, false)
 		snapshot.scopeValid = snapshot.schema != "" && snapshot.table != ""
 		if ref.FactKind == tool.NameSchemaMetadata {
 			snapshot.columns, snapshot.columnsOK = validityColumnTokens(ref.Fact["columns"])

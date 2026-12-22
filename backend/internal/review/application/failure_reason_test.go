@@ -901,3 +901,286 @@ func TestReviewStageCoreProvenInvalidExecutionVsIncompleteIndexHold(t *testing.T
 		}
 	})
 }
+
+type unknownRowEstimateFactSource struct {
+	tool.FactSource
+	tableMetaErr error
+}
+
+func (unknownRowEstimateFactSource) PolicyCatalog(context.Context, []string) (database.PolicyCatalog, error) {
+	return database.PolicyCatalog{
+		SchemaCount: 1,
+		Identifiers: []database.PolicyCatalogIdentifier{
+			{Kind: database.PolicyCatalogSchema, Schema: "demo", Name: "demo"},
+		},
+	}, nil
+}
+
+func (unknownRowEstimateFactSource) DatasourceIdentity(context.Context) (map[string]any, error) {
+	return map[string]any{"engine": "postgresql", "server_version": "16.0", "instance_marker": "pg:16.0"}, nil
+}
+
+func (unknownRowEstimateFactSource) SchemaMetadata(context.Context, string) (map[string]any, error) {
+	return map[string]any{"tables": []string{"tmp_orders"}, "metadata_complete": true, "truncated": false}, nil
+}
+
+func (s unknownRowEstimateFactSource) TableMetadata(_ context.Context, schema, table string) (map[string]any, error) {
+	if s.tableMetaErr != nil {
+		return nil, s.tableMetaErr
+	}
+	return map[string]any{
+		"schema": schema, "table": table, "existence": "present",
+		"columns": []any{}, "metadata_complete": true, "truncated": false,
+	}, nil
+}
+
+func (unknownRowEstimateFactSource) IndexMetadata(_ context.Context, schema, table string) (map[string]any, error) {
+	return map[string]any{
+		"schema": schema, "table": table, "existence": "present",
+		"index_count": 0, "indexes": []map[string]any{}, "metadata_complete": true, "truncated": false,
+	}, nil
+}
+
+func (unknownRowEstimateFactSource) TableStatistics(_ context.Context, schema, table string) (map[string]any, error) {
+	return map[string]any{
+		"schema": schema, "table": table, "existence": "present",
+		"column_count": 2, "index_count": 0, "has_primary_key": false,
+		"row_estimate_status": "unknown", "metadata_complete": true, "truncated": false, "estimate": true,
+	}, nil
+}
+
+func TestRowEstimateUnknownGatingAndFailureReason(t *testing.T) {
+	t.Cleanup(addrguard.SetLoopbackBypassForTest(true))
+	crypter := newTestCrypterForBatchUnit(t)
+	db := newNoopGormDB(t)
+
+	runStoreCheck := func(requireRowEstimate bool) *stageEvidenceStore {
+		t.Helper()
+		runID := uuid.NewString()
+		mapper := privacy.NewRunMapper()
+		scTok, _ := mapper.Token(privacy.KindSchema, "demo")
+		tbTok, _ := mapper.ScopedToken(privacy.KindTable, "demo", "tmp_orders")
+		scope := newMetadataScope()
+		scope.schemas[scTok] = true
+		scope.objects[scTok] = map[string]bool{tbTok: true}
+		binding := &stageSchemaBinding{defensible: true, schemas: map[string]bool{"demo": true}, defaultSchemaName: "demo", defaultSchemaSet: true}
+		snap := newTestFrozenStageSnapshot(t, crypter, runID)
+		runner := NewAgentRunner(&Services{DB: db, Crypter: crypter}, AgentDeps{
+			FactSourceFor: func(context.Context, string, FrozenDatasourceTarget, string) (tool.FactSource, func(), error) {
+				return unknownRowEstimateFactSource{}, func() {}, nil
+			},
+		})
+		store := newStageEvidenceStore(runner, runID, snap, frozenDatasourceTarget{Engine: "postgresql", CompatibilityMode: "postgresql"}, binding, mapper, scope, agent.DefaultRuntimeBudget())
+		store.requireRowEstimate = requireRowEstimate
+		tokenArgs := map[string]any{"schema": scTok, "table": tbTok}
+		if _, err := store.executeSingleAgainstSource(context.Background(), unknownRowEstimateFactSource{}, tool.NameTableStatistics, tokenArgs, "sig-stats", uuid.NewString(), false); err != nil {
+			t.Fatalf("executeSingleAgainstSource failed: %v", err)
+		}
+		return store
+	}
+
+	t.Run("store optional row estimate stays complete", func(t *testing.T) {
+		st := runStoreCheck(false)
+		if st.evidenceIncomplete || st.hardEvidenceIncomplete || st.incompleteReason != "" {
+			t.Fatalf("expected complete store, got inc=%v hard=%v reason=%q", st.evidenceIncomplete, st.hardEvidenceIncomplete, st.incompleteReason)
+		}
+	})
+
+	t.Run("store required row estimate fails with table_statistics_unknown", func(t *testing.T) {
+		st := runStoreCheck(true)
+		if !st.evidenceIncomplete || !st.hardEvidenceIncomplete || st.incompleteReason != "table_statistics_unknown" {
+			t.Fatalf("expected table_statistics_unknown, got inc=%v hard=%v reason=%q", st.evidenceIncomplete, st.hardEvidenceIncomplete, st.incompleteReason)
+		}
+	})
+
+	runStage := func(t *testing.T, skills []agent.SkillInjection) (string, *stageOutcome) {
+		t.Helper()
+		runID := uuid.NewString()
+		mapper := privacy.NewRunMapper()
+		scTok, _ := mapper.Token(privacy.KindSchema, "demo")
+		tbTok, _ := mapper.ScopedToken(privacy.KindTable, "demo", "tmp_orders")
+		binding := &stageSchemaBinding{defensible: true, schemas: map[string]bool{"demo": true}, defaultSchemaName: "demo", defaultSchemaSet: true}
+		sqlText := "DROP TABLE demo.tmp_orders;"
+		groups := analyzeGroupsForGuardTest(t, "postgresql", sqlText)
+		groups[0].MetadataContextComplete = true
+		groups[0].Objects = []provider.AnonymizedObjectReference{{Token: tbTok, Kind: "table", Relation: "target", SchemaToken: scTok}}
+		var calls atomic.Int64
+		dialFn := func(ep provider.Endpoint) (provider.Client, error) {
+			return provider.NewLocalFakeAdapter(ep, func(req provider.Request) ([]byte, int, error) {
+				if calls.Add(1) == 1 {
+					raw, err := json.Marshal(map[string]any{
+						"schema_version": 1, "review_run_id": req.ReviewRunID, "outcome": "complete",
+						"summary": "Inspecting stats.", "findings": []any{},
+						"tool_requests": []map[string]any{
+							{"tool_call_id": "11111111-1111-4111-8111-111111111111", "tool_name": tool.NameSchemaMetadata, "arguments": map[string]any{"schema": scTok, "table": tbTok}},
+							{"tool_call_id": "22222222-2222-4222-8222-222222222222", "tool_name": tool.NameTableStatistics, "arguments": map[string]any{"schema": scTok, "table": tbTok}},
+						},
+					})
+					return raw, 200, err
+				}
+				raw, err := json.Marshal(map[string]any{
+					"schema_version": 1, "review_run_id": req.ReviewRunID, "outcome": "complete",
+					"summary": "Done.", "findings": []any{}, "tool_requests": []any{},
+				})
+				return raw, 200, err
+			}), nil
+		}
+		runner := NewAgentRunner(&Services{DB: db, Crypter: crypter}, AgentDeps{
+			Dial: dialFn,
+			FactSourceFor: func(context.Context, string, FrozenDatasourceTarget, string) (tool.FactSource, func(), error) {
+				return unknownRowEstimateFactSource{}, func() {}, nil
+			},
+			RuntimeBudget: &RuntimeBudgetConfig{MaxModelTurns: 4, MaxModelCalls: 4, MaxToolCalls: 8, MaxDurationSec: 30, PerModelTimeout: 10, PerToolTimeout: 5},
+		})
+		chain, err := provider.NewChain([]provider.Endpoint{{
+			ProviderID: "p-default", Name: "default", ProviderKind: "openai_compatible", BaseURL: "http://127.0.0.1:8000/v1",
+			ModelName: "deepseek-flash", PrivacyContractHash: provider.PrivacyContractHashDefault, OutputSchemaHash: provider.OutputSchemaHash, APIKey: "sk",
+			Configuration: map[string]any{"system_prompt_profile": promptprofile.ProfileDefault},
+		}}, dialFn)
+		if err != nil {
+			t.Fatalf("NewChain failed: %v", err)
+		}
+		snap := newTestFrozenStageSnapshot(t, crypter, runID)
+		inj := &injections{knowledgeScopeComplete: map[string]bool{snap.ID: true}, SkillsByStage: map[string][]agent.SkillInjection{snap.ID: skills}}
+		ctx := withRepresentativeSQLResolver(context.Background(), func(_, _ string) (string, bool, error) { return sqlText, true, nil })
+		validityFn := func(_ context.Context, _ *gorm.DB, _ *persistence.ReviewRunModel, _ *stageSchemaBinding, _ *privacy.RunMapper, _, _ string, _ []provider.NormalizedEvidenceRef) (ValidityResult, []mappedFinding, map[string]any, error) {
+			return ValidityResult{Status: ValidityValid}, nil, map[string]any{"status": ValidityValid}, nil
+		}
+		var captured *stageOutcome
+		outcome, rerr := runner.reviewStageCore(ctx, db, &persistence.ReviewRunModel{ID: runID}, snap, chain, inj, BudgetSettings{Currency: "USD"}, mapper,
+			map[int32]*stageSchemaBinding{1: binding}, "en-US", validityFn,
+			func(string) ([]provider.AnonymizedGroup, error) { return groups, nil },
+			func(_ context.Context, out *stageOutcome) error { captured = out; return nil })
+		if rerr != nil {
+			t.Fatalf("reviewStageCore failed: %v", rerr)
+		}
+		return outcome, captured
+	}
+
+	t.Run("single-batch without row rule converges complete", func(t *testing.T) {
+		outcome, out := runStage(t, nil)
+		if outcome != "complete" || out == nil || out.evidenceIncomplete || out.hardEvidenceIncomplete || out.incompleteReason != "" {
+			t.Fatalf("expected complete, got outcome=%q out=%+v", outcome, out)
+		}
+	})
+
+	t.Run("single-batch with ddl-max-affect-rows holds with table_statistics_unknown", func(t *testing.T) {
+		outcome, out := runStage(t, []agent.SkillInjection{{Name: "builtin.ddl-max-affect-rows", FindingKey: "builtin.ddl-max-affect-rows"}})
+		if outcome != "partial" || out == nil || !out.evidenceIncomplete || !out.hardEvidenceIncomplete || out.incompleteReason != "table_statistics_unknown" {
+			t.Fatalf("expected partial/table_statistics_unknown, got outcome=%q out=%+v", outcome, out)
+		}
+	})
+
+	t.Run("store preserves tool_execution_failed ahead of table_statistics_unknown", func(t *testing.T) {
+		runID := uuid.NewString()
+		mapper := privacy.NewRunMapper()
+		scTok, _ := mapper.Token(privacy.KindSchema, "demo")
+		tbTok, _ := mapper.ScopedToken(privacy.KindTable, "demo", "tmp_orders")
+		scope := newMetadataScope()
+		scope.schemas[scTok] = true
+		scope.objects[scTok] = map[string]bool{tbTok: true}
+		binding := &stageSchemaBinding{defensible: true, schemas: map[string]bool{"demo": true}, defaultSchemaName: "demo", defaultSchemaSet: true}
+		snap := newTestFrozenStageSnapshot(t, crypter, runID)
+		src := unknownRowEstimateFactSource{tableMetaErr: errors.New("permission denied")}
+		runner := NewAgentRunner(&Services{DB: db, Crypter: crypter}, AgentDeps{
+			FactSourceFor: func(context.Context, string, FrozenDatasourceTarget, string) (tool.FactSource, func(), error) {
+				return src, func() {}, nil
+			},
+		})
+		store := newStageEvidenceStore(runner, runID, snap, frozenDatasourceTarget{Engine: "postgresql", CompatibilityMode: "postgresql"}, binding, mapper, scope, agent.DefaultRuntimeBudget())
+		store.requireRowEstimate = true
+		tokenArgs := map[string]any{"schema": scTok, "table": tbTok}
+		if _, err := store.executeSingleAgainstSource(context.Background(), src, tool.NameSchemaMetadata, tokenArgs, "sig-meta", uuid.NewString(), false); err != nil {
+			t.Fatalf("schema_metadata call failed unexpectedly: %v", err)
+		}
+		if _, err := store.executeSingleAgainstSource(context.Background(), src, tool.NameTableStatistics, tokenArgs, "sig-stats", uuid.NewString(), false); err != nil {
+			t.Fatalf("table_statistics call failed unexpectedly: %v", err)
+		}
+		if !store.evidenceIncomplete || !store.toolExecHardIncomplete || store.incompleteReason != "tool_execution_failed" {
+			t.Fatalf("expected tool_execution_failed precedence, got inc=%v toolHard=%v reason=%q", store.evidenceIncomplete, store.toolExecHardIncomplete, store.incompleteReason)
+		}
+	})
+
+	runSANStage := func(t *testing.T, skills []agent.SkillInjection, contextWindow float64) (string, *stageOutcome) {
+		t.Helper()
+		runID := uuid.NewString()
+		mapper := privacy.NewRunMapper()
+		scTok, _ := mapper.Token(privacy.KindSchema, "demo")
+		tbTok, _ := mapper.ScopedToken(privacy.KindTable, "demo", "tmp_orders")
+		binding := &stageSchemaBinding{defensible: true, schemas: map[string]bool{"demo": true}, defaultSchemaName: "demo", defaultSchemaSet: true}
+		sqlText := "DROP TABLE demo.tmp_orders;"
+		groups := analyzeGroupsForGuardTest(t, "postgresql", sqlText)
+		groups[0].MetadataContextComplete = true
+		groups[0].Objects = []provider.AnonymizedObjectReference{{Token: tbTok, Kind: "table", Relation: "target", SchemaToken: scTok}}
+		dialFn := func(ep provider.Endpoint) (provider.Client, error) {
+			return provider.NewLocalFakeAdapter(ep, func(req provider.Request) ([]byte, int, error) {
+				raw, err := json.Marshal(map[string]any{
+					"schema_version": 1, "review_run_id": req.ReviewRunID, "outcome": "complete",
+					"summary": "Done.", "findings": []any{}, "tool_requests": []any{},
+				})
+				return raw, 200, err
+			}), nil
+		}
+		runner := NewAgentRunner(&Services{DB: db, Crypter: crypter}, AgentDeps{
+			Dial: dialFn,
+			FactSourceFor: func(context.Context, string, FrozenDatasourceTarget, string) (tool.FactSource, func(), error) {
+				return unknownRowEstimateFactSource{}, func() {}, nil
+			},
+			RuntimeBudget: &RuntimeBudgetConfig{MaxModelTurns: 4, MaxModelCalls: 8, MaxToolCalls: 16, MaxDurationSec: 30, PerModelTimeout: 10, PerToolTimeout: 5},
+		})
+		cfg := map[string]any{"system_prompt_profile": promptprofile.ProfileSAN}
+		if contextWindow > 0 {
+			cfg["context_window"] = contextWindow
+		}
+		chain, err := provider.NewChain([]provider.Endpoint{{
+			ProviderID: "p-san", Name: "san", ProviderKind: "openai_compatible", BaseURL: "http://127.0.0.1:8000/v1",
+			ModelName: "san-4b", PrivacyContractHash: provider.PrivacyContractHashSAN, OutputSchemaHash: provider.OutputSchemaHash, APIKey: "sk",
+			Configuration: cfg,
+		}}, dialFn)
+		if err != nil {
+			t.Fatalf("NewChain failed: %v", err)
+		}
+		snap := newTestFrozenStageSnapshot(t, crypter, runID)
+		inj := &injections{knowledgeScopeComplete: map[string]bool{snap.ID: true}, SkillsByStage: map[string][]agent.SkillInjection{snap.ID: skills}}
+		ctx := withRepresentativeSQLResolver(context.Background(), func(_, _ string) (string, bool, error) { return sqlText, true, nil })
+		validityFn := func(_ context.Context, _ *gorm.DB, _ *persistence.ReviewRunModel, _ *stageSchemaBinding, _ *privacy.RunMapper, _, _ string, _ []provider.NormalizedEvidenceRef) (ValidityResult, []mappedFinding, map[string]any, error) {
+			return ValidityResult{Status: ValidityValid}, nil, map[string]any{"status": ValidityValid}, nil
+		}
+		var captured *stageOutcome
+		outcome, rerr := runner.reviewStageCore(ctx, db, &persistence.ReviewRunModel{ID: runID}, snap, chain, inj, BudgetSettings{Currency: "USD"}, mapper,
+			map[int32]*stageSchemaBinding{1: binding}, "en-US", validityFn,
+			func(string) ([]provider.AnonymizedGroup, error) { return groups, nil },
+			func(_ context.Context, out *stageOutcome) error { captured = out; return nil })
+		if rerr != nil {
+			t.Fatalf("reviewStageCore (SAN) failed: %v", rerr)
+		}
+		return outcome, captured
+	}
+
+	t.Run("san prehydrate without row rule converges complete", func(t *testing.T) {
+		outcome, out := runSANStage(t, nil, 0)
+		if outcome != "complete" || out == nil || out.evidenceIncomplete || out.hardEvidenceIncomplete || out.incompleteReason != "" {
+			t.Fatalf("expected complete SAN run, got outcome=%q out=%+v", outcome, out)
+		}
+	})
+
+	t.Run("san prehydrate with ddl-max-affect-rows holds with table_statistics_unknown", func(t *testing.T) {
+		outcome, out := runSANStage(t, []agent.SkillInjection{{Name: "builtin.ddl-max-affect-rows", FindingKey: "builtin.ddl-max-affect-rows"}}, 0)
+		if outcome != "partial" || out == nil || !out.evidenceIncomplete || !out.hardEvidenceIncomplete || out.incompleteReason != "table_statistics_unknown" {
+			t.Fatalf("expected partial/table_statistics_unknown SAN run, got outcome=%q out=%+v", outcome, out)
+		}
+	})
+
+	t.Run("san multi-batch propagates table_statistics_unknown only when row rule active", func(t *testing.T) {
+		unrelatedSkills := makeSyntheticSkills(24, 8)
+		outcomeOK, outOK := runSANStage(t, unrelatedSkills, 8192)
+		if outcomeOK != "complete" || outOK == nil || outOK.evidenceIncomplete || outOK.hardEvidenceIncomplete || outOK.incompleteReason != "" {
+			t.Fatalf("expected complete SAN multi-batch run without row rule, got outcome=%q out=%+v", outcomeOK, outOK)
+		}
+		rowSkills := append(makeSyntheticSkills(24, 8), agent.SkillInjection{ToolID: "row-tool", Name: "builtin.ddl-max-affect-rows", FindingKey: "builtin.ddl-max-affect-rows"})
+		outcomeHold, outHold := runSANStage(t, rowSkills, 8192)
+		if outcomeHold != "partial" || outHold == nil || !outHold.evidenceIncomplete || !outHold.hardEvidenceIncomplete || outHold.incompleteReason != "table_statistics_unknown" {
+			t.Fatalf("expected partial/table_statistics_unknown SAN multi-batch run with row rule, got outcome=%q out=%+v", outcomeHold, outHold)
+		}
+	})
+}

@@ -13,7 +13,7 @@ Yearning has been open-source since 2017. The **Community Edition** is free fore
 | **Yearning v4 Pro — v4 License** | **$1,499** (One-time) | **1 self-hosted cluster** · Perpetual `v4.x` use + **2 years** of updates |
 | **Commercial / Custom** | **Contact us** | License without AGPL-3.0 copyleft, custom dialects, or formal SLA (`henry@yearning.io`) |
 
-> **Availability:** Yearning v4 Pro is currently onboarding in early access alongside v4.0 Public Beta. Email **`henry@yearning.io`** to request early access or reserve a license.
+> **Availability:** Yearning v4 Pro is available alongside Yearning v4.0. Email **`henry@yearning.io`** to request a license or schedule onboarding.
 
 ## Community vs. Pro
 

@@ -1,6 +1,6 @@
 import type { Dispatch, SetStateAction } from "react";
 import { useTranslation } from "react-i18next";
-import { Undo2 } from "lucide-react";
+import { ExternalLink, Undo2 } from "lucide-react";
 import {
   AI_PROVIDER_TASK_HEADS,
   allowedHeadsEqual,
@@ -90,6 +90,18 @@ export function ProviderGenerationTabContent({
         <p className="text-muted-foreground text-xs" data-testid="provider-gen-prompt-profile-status">
           {resolvedProfileMessage}
         </p>
+        {form.systemPromptProfile === "san" ? (
+          <a
+            href="https://huggingface.co/yearningLab/Vigil-4B#quick-start"
+            target="_blank"
+            rel="noopener noreferrer"
+            data-testid="provider-gen-vigil-4b-link"
+            className="inline-flex w-fit items-center gap-1 text-xs font-medium text-primary underline-offset-4 hover:underline"
+          >
+            {t("admin.providers.gen.promptProfileSanDocsLink")}
+            <ExternalLink className="size-3" aria-hidden />
+          </a>
+        ) : null}
         {paramErrors.systemPromptProfile !== null && (
           <p className="text-destructive text-xs" data-testid="provider-gen-prompt-profile-error">
             {paramErrors.systemPromptProfile}

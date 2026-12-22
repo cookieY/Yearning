@@ -376,6 +376,7 @@ describe("ReviewStatusCard", () => {
       ["tool_loop_stalled", "AI \u53d6\u8bc1\u8c03\u7528\u672a\u4ea7\u751f\u65b0\u8fdb\u5c55"],
       ["model_returned_partial", "AI \u6a21\u578b\u62a5\u544a\u672c\u6b21\u4e0a\u4e0b\u6587\u4e0d\u8db3"],
       ["tool_execution_failed", "\u8bfb\u53d6\u76ee\u6807\u6570\u636e\u5e93\u5143\u6570\u636e\u65f6\u53d1\u751f\u5931\u8d25"],
+      ["table_statistics_unknown", "ANALYZE"],
     ] as const) {
       const translated = i18n.t(`precheck.failure.${knownFailureKey(code)}`);
       expect(translated).toContain(expected);

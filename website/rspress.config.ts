@@ -123,24 +123,24 @@ export default defineConfig({
   sitemap: {
     siteUrl: 'https://v4.yearning.io',
   },
-  title: 'Yearning v4 Beta',
-  description: 'Yearning v4 公测版官方文档 · 基于 AI Agentic 的新一代企业级 SQL 审核平台',
+  title: 'Yearning v4',
+  description: 'Yearning v4 官方文档 · 基于 AI Agentic 的新一代企业级 SQL 审核平台',
   icon: '/brand/yearning-cube.svg',
   logo: '/brand/yearning-cube.svg',
-  logoText: 'Yearning v4 Beta',
+  logoText: 'Yearning v4',
   lang: 'zh',
   locales: [
     {
       lang: 'zh',
       label: '简体中文',
-      title: 'Yearning v4 Beta',
-      description: 'Yearning v4 公测版官方文档 · 基于 AI Agentic 的新一代企业级 SQL 审核平台',
+      title: 'Yearning v4',
+      description: 'Yearning v4 官方文档 · 基于 AI Agentic 的新一代企业级 SQL 审核平台',
     },
     {
       lang: 'en',
       label: 'English',
-      title: 'Yearning v4 Beta',
-      description: 'Yearning v4 Public Beta Docs · The AI Agentic SQL Review Platform',
+      title: 'Yearning v4',
+      description: 'Yearning v4 Docs · The AI Agentic SQL Review Platform',
     },
   ],
   head: [

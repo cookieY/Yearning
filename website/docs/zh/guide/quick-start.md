@@ -1,10 +1,6 @@
 # Docker Compose 部署与 Nginx 反向代理
 
-:::warning 公测版本提示（Public Beta）
-Yearning v4.0 当前处于 **Public Beta 公测阶段**，请优先在测试或预发环境试用体验；涉及重要数据时务必定期备份 PostgreSQL 数据卷与 `keyring.json`。
-:::
-
-本指南面向希望在 3 分钟内拉起完整 Yearning v4 公测环境的团队，同时包含**健康检查、Nginx HTTPS + SSE 反代配置、数据卷备份与无损升级**的完整命令。
+本指南面向希望在 3 分钟内拉起完整 Yearning v4 运行环境的团队，同时包含**健康检查、Nginx HTTPS + SSE 反代配置、数据卷备份与无损升级**的完整命令。
 
 ## 1. 环境准备
 
@@ -135,7 +131,8 @@ docker compose exec -T postgres pg_dump -U yearning -Fc yearning \
   > ./backups/yearning_pg_$(date +%Y%m%d_%H%M).dump
 
 # 2. 将 keyring.json 导出到离线安全保险库（切勿与数据库备份放在同一公开目录）
-docker run --rm -v yearning-beta_yearning_app_secrets:/secrets:ro alpine \
+# 若从 v4.0.0-rc.* 升级且保留 -p yearning-beta，则卷名为 yearning-beta_yearning_app_secrets
+docker run --rm -v yearning_yearning_app_secrets:/secrets:ro alpine \
   cat /secrets/keyring/keyring.json > ./backups/keyring.json
 chmod 600 ./backups/keyring.json
 ```

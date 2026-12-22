@@ -154,3 +154,71 @@ func TestAdapterSuite_NonBaseRelationIsNotReportedAbsent(t *testing.T) {
 		}
 	})
 }
+
+func TestAdapterSuite_PostgresUnanalyzedRowEstimate(t *testing.T) {
+	runBothEnginesWithLoopbackForTest(t, func(t *testing.T, env *suiteEnv) {
+		if env.target.mode != "postgresql" {
+			return
+		}
+		ctx := context.Background()
+		emptyTbl := "r_est_empty"
+		popTbl := "r_est_pop"
+		partTbl := "r_est_part"
+		for _, stmt := range []string{
+			fmt.Sprintf(`CREATE TABLE "%s"."%s" (id INT, note TEXT)`, env.schema, emptyTbl),
+			fmt.Sprintf(`CREATE TABLE "%s"."%s" (id INT, note TEXT)`, env.schema, popTbl),
+			fmt.Sprintf(`INSERT INTO "%s"."%s" (id, note) SELECT g, 'x' FROM generate_series(1, 50) g`, env.schema, popTbl),
+			fmt.Sprintf(`CREATE TABLE "%s"."%s" (id INT, part_key INT) PARTITION BY RANGE (part_key)`, env.schema, partTbl),
+		} {
+			if _, err := env.admin.ExecContext(ctx, stmt); err != nil {
+				t.Fatalf("setup SQL %q failed: %v", stmt, err)
+			}
+		}
+
+		rows, supported, err := database.TableRowEstimate(ctx, env.adapter, env.review, env.schema, emptyTbl)
+		if err != nil || !supported || rows == nil || *rows != 0 {
+			t.Fatalf("empty unanalyzed table = rows:%v supported:%v err:%v; want 0", rows, supported, err)
+		}
+
+		rows, supported, err = database.TableRowEstimate(ctx, env.adapter, env.review, env.schema, popTbl)
+		if err != nil || !supported || rows != nil {
+			t.Fatalf("populated unanalyzed table = rows:%v supported:%v err:%v; want nil (unknown)", rows, supported, err)
+		}
+
+		if _, err := env.admin.ExecContext(ctx, fmt.Sprintf(`ANALYZE "%s"."%s"`, env.schema, popTbl)); err != nil {
+			t.Fatalf("ANALYZE failed: %v", err)
+		}
+		rows, supported, err = database.TableRowEstimate(ctx, env.adapter, env.review, env.schema, popTbl)
+		if err != nil || !supported || rows == nil || *rows <= 0 {
+			t.Fatalf("analyzed populated table = rows:%v supported:%v err:%v; want >0", rows, supported, err)
+		}
+
+		rows, supported, err = database.TableRowEstimate(ctx, env.adapter, env.review, env.schema, partTbl)
+		if err != nil || !supported || rows != nil {
+			t.Fatalf("unanalyzed partitioned table = rows:%v supported:%v err:%v; want nil (unknown)", rows, supported, err)
+		}
+
+		suffix := fmt.Sprintf("%d", time.Now().UnixNano())
+		user := "r_est_" + suffix[len(suffix)-10:]
+		password := "RestFixture9aZ"
+		if _, err := env.admin.ExecContext(ctx,
+			fmt.Sprintf(`CREATE ROLE "%s" LOGIN PASSWORD '%s' NOSUPERUSER NOCREATEDB NOCREATEROLE`, user, password)); err != nil {
+			t.Fatalf("create restricted role: %v", err)
+		}
+		t.Cleanup(func() {
+			_, _ = env.admin.ExecContext(context.Background(), fmt.Sprintf(`DROP ROLE IF EXISTS "%s"`, user))
+		})
+		if _, err := env.admin.ExecContext(ctx, fmt.Sprintf(`GRANT USAGE ON SCHEMA "%s" TO "%s"`, env.schema, user)); err != nil {
+			t.Fatalf("grant schema usage: %v", err)
+		}
+		pool, err := env.adapter.OpenPurposePool(ctx, database.PurposeReview, database.Credential{Username: user, Password: password}, nil)
+		if err != nil {
+			t.Fatalf("open restricted review pool: %v", err)
+		}
+		t.Cleanup(func() { _ = pool.Close() })
+		rows, supported, err = database.TableRowEstimate(ctx, env.adapter, pool, env.schema, emptyTbl)
+		if err != nil || !supported || rows == nil || *rows != 0 {
+			t.Fatalf("restricted role empty unanalyzed table = rows:%v supported:%v err:%v; want 0", rows, supported, err)
+		}
+	})
+}

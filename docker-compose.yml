@@ -1,4 +1,4 @@
-# Yearning v4 Public Beta — All-in-One Docker Compose
+# Yearning v4 — All-in-One Docker Compose
 #
 # Quick Start:
 #   1. Save this file as docker-compose.yml in an empty directory (or run from repo root)
@@ -9,15 +9,16 @@
 #        Password: Yearning@2026!   (override before first boot via YEARNING_ADMIN_PASSWORD, min 12 chars)
 #
 # Note:
-#   This compose file is pre-tuned for HTTP evaluation / public beta testing
+#   This compose file is pre-tuned for quick HTTP evaluation / LAN deployment
 #   (YEARNING_ENVIRONMENT=development, YEARNING_SESSION_SECURE=false) so browsers
 #   can log in over plain http://<ip>:8080 without an HTTPS reverse proxy.
 #   Do NOT run `docker compose down -v` during upgrades: deleting `yearning_app_secrets`
 #   destroys the AEAD keyring protecting stored datasource and AI provider credentials.
+#   Upgrading from v4.0.0-rc.* (which used name: yearning-beta)? Pass `-p yearning-beta` to reuse existing volumes.
 #   For production deployments, place Yearning behind TLS, set YEARNING_SESSION_SECURE=true,
 #   and follow the production 3-role PostgreSQL deployment guide.
 
-name: yearning-beta
+name: yearning
 
 services:
   # 1. One-shot secret & certificate initializer (idempotent & atomic across restarts)
@@ -113,14 +114,14 @@ services:
           cat > /secrets/app/keyring/keyring.json.tmp <<EOF
         {
           "contract_version": 1,
-          "deployment_id": "yearning-beta",
+          "deployment_id": "yearning",
           "keys": [
-            {"key_id": "beta-key-payload",  "purpose": "payload",               "status": "encrypt_decrypt", "created_at": "$${NOW}", "key_base64": "$$(gen_key)"},
-            {"key_id": "beta-key-sql-fp",   "purpose": "sql_fingerprint",       "status": "encrypt_decrypt", "created_at": "$${NOW}", "key_base64": "$$(gen_key)"},
-            {"key_id": "beta-key-identity", "purpose": "identifier_token",      "status": "encrypt_decrypt", "created_at": "$${NOW}", "key_base64": "$$(gen_key)"},
-            {"key_id": "beta-key-settings", "purpose": "settings_impact_token", "status": "encrypt_decrypt", "created_at": "$${NOW}", "key_base64": "$$(gen_key)"},
-            {"key_id": "beta-key-oidc",     "purpose": "oidc_state",            "status": "encrypt_decrypt", "created_at": "$${NOW}", "key_base64": "$$(gen_key)"},
-            {"key_id": "beta-key-affinity", "purpose": "cursor_affinity",       "status": "encrypt_decrypt", "created_at": "$${NOW}", "key_base64": "$$(gen_key)"}
+            {"key_id": "yearning-key-payload",  "purpose": "payload",               "status": "encrypt_decrypt", "created_at": "$${NOW}", "key_base64": "$$(gen_key)"},
+            {"key_id": "yearning-key-sql-fp",   "purpose": "sql_fingerprint",       "status": "encrypt_decrypt", "created_at": "$${NOW}", "key_base64": "$$(gen_key)"},
+            {"key_id": "yearning-key-identity", "purpose": "identifier_token",      "status": "encrypt_decrypt", "created_at": "$${NOW}", "key_base64": "$$(gen_key)"},
+            {"key_id": "yearning-key-settings", "purpose": "settings_impact_token", "status": "encrypt_decrypt", "created_at": "$${NOW}", "key_base64": "$$(gen_key)"},
+            {"key_id": "yearning-key-oidc",     "purpose": "oidc_state",            "status": "encrypt_decrypt", "created_at": "$${NOW}", "key_base64": "$$(gen_key)"},
+            {"key_id": "yearning-key-affinity", "purpose": "cursor_affinity",       "status": "encrypt_decrypt", "created_at": "$${NOW}", "key_base64": "$$(gen_key)"}
           ]
         }
         EOF
@@ -171,9 +172,9 @@ services:
             }
           },
           "encryption": {
-            "key_id": "beta-key-payload",
+            "key_id": "yearning-key-payload",
             "key": {"environment": "YEARNING_MIGRATE_DUMMY_KEY"},
-            "deployment_id": "yearning-beta"
+            "deployment_id": "yearning"
           },
           "source_timezone": "UTC",
           "batch_rows": 1000
@@ -213,7 +214,7 @@ services:
 
   # 3. One-shot Schema Migration Job (mounts only CA & migrate config; zero keyring access)
   migrate:
-    image: ${YEARNING_IMAGE:-ghcr.io/cookiey/yearning:v4.0.0-rc.11}
+    image: ${YEARNING_IMAGE:-ghcr.io/cookiey/yearning:v4.0.0}
     restart: "no"
     depends_on:
       postgres:
@@ -242,7 +243,7 @@ services:
 
   # 4. Yearning v4 All-in-One Control Plane + Embedded Web UI
   yearning:
-    image: ${YEARNING_IMAGE:-ghcr.io/cookiey/yearning:v4.0.0-rc.11}
+    image: ${YEARNING_IMAGE:-ghcr.io/cookiey/yearning:v4.0.0}
     restart: unless-stopped
     depends_on:
       postgres:

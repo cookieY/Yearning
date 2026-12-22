@@ -1,9 +1,5 @@
 # Docker Compose Quick Start
 
-:::warning Public Beta Notice
-Yearning v4.0 is currently in **Public Beta**. Please deploy in staging or evaluation environments first, and always back up the PostgreSQL data volume and `keyring.json` before testing with important data.
-:::
-
 Yearning v4 ships an all-in-one `docker-compose.yml` that bootstraps **PostgreSQL 18**, internal PostgreSQL TLS certificates, a 6-purpose **AES-256-GCM AEAD keyring**, automated versioned schema migrations, and the Yearning v4 control plane with embedded React UI in a single command.
 
 ## Prerequisites

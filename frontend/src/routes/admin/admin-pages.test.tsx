@@ -1829,6 +1829,16 @@ describe("provider system_prompt_profile dual-track isolation (explicit selectio
       renderPage(<AdminProvidersPage />);
       await screen.findByTestId(`provider-row-${ADMIN_FIXTURE_PROVIDER_PRIMARY_ID}`);
       await openRowActions(`provider-actions-${ADMIN_FIXTURE_PROVIDER_PRIMARY_ID}`);
+      expect(screen.getByTestId("provider-vigil-4b-banner")).toBeInTheDocument();
+      const vigilDownload = screen.getByTestId("provider-vigil-4b-download");
+      expect(vigilDownload).toHaveAttribute("href", "https://huggingface.co/yearningLab/Vigil-4B");
+      expect(vigilDownload).toHaveAttribute("target", "_blank");
+      expect(vigilDownload).toHaveAttribute("rel", "noopener noreferrer");
+      expect(screen.getByTestId("provider-vigil-4b-quickstart")).toHaveAttribute(
+        "href",
+        "https://huggingface.co/yearningLab/Vigil-4B#quick-start",
+      );
+
       await userEvent.click(screen.getByTestId(`provider-edit-${ADMIN_FIXTURE_PROVIDER_PRIMARY_ID}`));
       let dialog = await screen.findByRole("dialog");
 
@@ -1836,12 +1846,17 @@ describe("provider system_prompt_profile dual-track isolation (explicit selectio
       const trigger = within(dialog).getByTestId("provider-gen-prompt-profile");
       expect(trigger).toHaveTextContent(/标准脱敏模式（默认）|Standard Redacted Mode \(Default\)/);
       expect(within(dialog).queryByTestId("provider-gen-prompt-profile-revert")).not.toBeInTheDocument();
+      expect(within(dialog).queryByTestId("provider-gen-vigil-4b-link")).not.toBeInTheDocument();
 
       // Switch to Local Native Mode: hides reasoning_effort, updates status, enables revert.
       await userEvent.click(trigger);
-      await userEvent.click(await screen.findByRole("option", { name: /本地原生模式|Local Native Mode/ }));
+      await userEvent.click(await screen.findByRole("option", { name: /Vigil-4B 专属模式|Vigil-4B Dedicated Mode/ }));
       expect(within(dialog).getByTestId("provider-gen-prompt-profile-status").textContent).toMatch(
         /256/,
+      );
+      expect(within(dialog).getByTestId("provider-gen-vigil-4b-link")).toHaveAttribute(
+        "href",
+        "https://huggingface.co/yearningLab/Vigil-4B#quick-start",
       );
       expect(within(dialog).queryByTestId("provider-gen-reasoning")).not.toBeInTheDocument();
       expect(within(dialog).getByTestId<HTMLInputElement>("provider-gen-max-tokens").value).toBe("8192");
@@ -1859,7 +1874,7 @@ describe("provider system_prompt_profile dual-track isolation (explicit selectio
 
       // Re-select Local Native Mode and save; PUT must carry system_prompt_profile: "san" + unified defaults and omit reasoning_effort.
       await userEvent.click(within(dialog).getByTestId("provider-gen-prompt-profile"));
-      await userEvent.click(await screen.findByRole("option", { name: /本地原生模式|Local Native Mode/ }));
+      await userEvent.click(await screen.findByRole("option", { name: /Vigil-4B 专属模式|Vigil-4B Dedicated Mode/ }));
       expect(within(dialog).queryByTestId("provider-gen-reasoning")).not.toBeInTheDocument();
       await userEvent.click(within(dialog).getByTestId("provider-submit"));
       await waitFor(() => {
@@ -1879,7 +1894,7 @@ describe("provider system_prompt_profile dual-track isolation (explicit selectio
       dialog = await screen.findByRole("dialog");
       await userEvent.click(within(dialog).getByTestId("provider-tab-generation"));
       expect(within(dialog).getByTestId("provider-gen-prompt-profile")).toHaveTextContent(
-        /本地原生模式|Local Native Mode/,
+        /Vigil-4B 专属模式|Vigil-4B Dedicated Mode/,
       );
       expect(within(dialog).getByTestId("provider-gen-prompt-profile-status").textContent).toMatch(/256/);
       expect(within(dialog).queryByTestId("provider-gen-reasoning")).not.toBeInTheDocument();
@@ -1943,7 +1958,7 @@ describe("provider system_prompt_profile dual-track isolation (explicit selectio
 
     // Changing the selector clears the field error and aria-invalid; clicking revert also leaves error cleared.
     await userEvent.click(within(dialog).getByTestId("provider-gen-prompt-profile"));
-    await userEvent.click(await screen.findByRole("option", { name: /本地原生模式|Local Native Mode/ }));
+    await userEvent.click(await screen.findByRole("option", { name: /Vigil-4B 专属模式|Vigil-4B Dedicated Mode/ }));
     expect(within(dialog).getByTestId("provider-gen-prompt-profile")).toHaveAttribute("aria-invalid", "false");
     expect(within(dialog).queryByTestId("provider-gen-prompt-profile-error")).not.toBeInTheDocument();
 
@@ -2084,7 +2099,7 @@ describe("provider context_window configuration", () => {
       await userEvent.click(within(dialog).getByTestId("provider-tab-generation"));
       expect(within(dialog).getByTestId("provider-gen-reasoning")).toBeInTheDocument();
       await userEvent.click(within(dialog).getByTestId("provider-gen-prompt-profile"));
-      await userEvent.click(await screen.findByRole("option", { name: /本地原生模式|Local Native Mode/ }));
+      await userEvent.click(await screen.findByRole("option", { name: /Vigil-4B 专属模式|Vigil-4B Dedicated Mode/ }));
       expect(within(dialog).queryByTestId("provider-gen-reasoning")).not.toBeInTheDocument();
       expect(within(dialog).getByTestId<HTMLInputElement>("provider-gen-max-tokens").value).toBe("8192");
       expect(within(dialog).getByTestId<HTMLInputElement>("provider-gen-context-window").value).toBe("32768");
@@ -2110,7 +2125,7 @@ describe("provider context_window configuration", () => {
       const ctxInput = within(dialog).getByTestId<HTMLInputElement>("provider-gen-context-window");
       fireEvent.change(ctxInput, { target: { value: "65536" } });
       await userEvent.click(within(dialog).getByTestId("provider-gen-prompt-profile"));
-      await userEvent.click(await screen.findByRole("option", { name: /本地原生模式|Local Native Mode/ }));
+      await userEvent.click(await screen.findByRole("option", { name: /Vigil-4B 专属模式|Vigil-4B Dedicated Mode/ }));
       expect(within(dialog).queryByTestId("provider-gen-reasoning")).not.toBeInTheDocument();
       expect(within(dialog).getByTestId<HTMLInputElement>("provider-gen-context-window").value).toBe("65536");
 

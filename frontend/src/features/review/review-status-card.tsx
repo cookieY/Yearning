@@ -233,6 +233,7 @@ export function knownFailureKey(code: string): string {
     case "tool_loop_stalled":
     case "model_returned_partial":
     case "tool_execution_failed":
+    case "table_statistics_unknown":
       return code;
     case "risk_blocked":
     case "REVIEW_BLOCKED_BY_RISK":

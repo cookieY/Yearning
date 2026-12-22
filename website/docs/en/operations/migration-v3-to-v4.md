@@ -1,7 +1,7 @@
 # Migrating from Yearning v3 to v4
 
-:::warning Public Beta Migration Caution
-Yearning v4.0 is currently in **Public Beta**. Always rehearse the full `preflight -> dry-run -> apply -> verify` workflow against a cloned copy of your v3 MySQL database before planning any production cutover.
+:::warning Migration Rehearsal Required
+Always rehearse the full `preflight -> dry-run -> apply -> verify` workflow against a cloned copy of your v3 MySQL database before executing any production cutover.
 :::
 
 Yearning v4 moves metadata persistence from legacy MySQL to a versioned PostgreSQL domain schema using an explicit **downtime cutover pipeline** (Preflight -> Dry-Run -> Admin Mapping Confirmation -> Apply -> Verify).

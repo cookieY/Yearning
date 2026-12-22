@@ -116,6 +116,9 @@ func (st *stageEvidenceStore) runPrehydrateItems(
 			st.mu.Lock()
 			st.evidenceIncomplete = true
 			st.hardEvidenceIncomplete = true
+			if st.incompleteReason == "" {
+				st.incompleteReason = "coverage_incomplete"
+			}
 			st.mu.Unlock()
 			continue
 		}
@@ -179,6 +182,9 @@ func (st *stageEvidenceStore) executeSingleAgainstSource(
 		st.mu.Lock()
 		st.evidenceIncomplete = true
 		st.hardEvidenceIncomplete = true
+		if st.incompleteReason == "" {
+			st.incompleteReason = "tool_execution_failed"
+		}
 		now := time.Now().UTC()
 		if !st.seenStoredCalls[storedID] {
 			st.seenStoredCalls[storedID] = true
@@ -219,6 +225,9 @@ func (st *stageEvidenceStore) executeSingleAgainstSource(
 	if !execOut.res.Success {
 		st.evidenceIncomplete = true
 		st.toolExecHardIncomplete = true
+		if st.incompleteReason == "" && ctx.Err() == nil {
+			st.incompleteReason = "tool_execution_failed"
+		}
 		entry := cachedEvidenceEntry{success: false, toolExecFailure: true}
 		st.bySig[sig] = entry
 		return entry, nil
@@ -229,6 +238,15 @@ func (st *stageEvidenceStore) executeSingleAgainstSource(
 	if execOut.metadataIncomplete {
 		st.evidenceIncomplete = true
 		st.hardEvidenceIncomplete = true
+		if st.incompleteReason == "" {
+			st.incompleteReason = "coverage_incomplete"
+		}
+	} else if execOut.rowEstimateIncomplete && st.requireRowEstimate {
+		st.evidenceIncomplete = true
+		st.hardEvidenceIncomplete = true
+		if st.incompleteReason == "" {
+			st.incompleteReason = "table_statistics_unknown"
+		}
 	}
 	if execOut.res.ToolName == "safe_explain" {
 		groupID, _ := tokenArgs["group_id"].(string)

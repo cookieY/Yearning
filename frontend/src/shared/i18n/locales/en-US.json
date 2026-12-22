@@ -581,6 +581,7 @@
       "timed_out": "Precheck timed out.",
       "schema_invalid": "AI output failed JSON schema validation; retry or check provider config.",
       "coverage_incomplete": "Missing schema/policy coverage; check data source default DB and read-only SELECT privileges.",
+      "table_statistics_unknown": "Target table row statistics are unavailable (for example, a newly created or unanalyzed PostgreSQL table). Run ANALYZE on the target table and retry.",
       "prehydrate_deadline_exceeded": "Timed out while prehydrating target database metadata; check database load and retry.",
       "model_turn_limit_reached": "AI review reached its maximum turn limit without converging; split the SQL or retry.",
       "tool_loop_stalled": "AI evidence collection stalled without new facts; retry the review.",
@@ -1382,7 +1383,11 @@
       "notice": {
         "keyTitle": "API keys are write-only",
         "keyBody": "Leave key blank on edit to keep existing secret; rotate immediately on compromise.",
-        "orderBody": "Lowest priority number runs as Primary; higher numbers act as ordered failover backups."
+        "orderBody": "Lowest priority number runs as Primary; higher numbers act as ordered failover backups.",
+        "vigilTitle": "Vigil-4B Official Private Model",
+        "vigilBody": "Open-source 4B SQL review specialist model (Apache 2.0) for offline vLLM / llama.cpp deployment; choose Vigil-4B Dedicated Mode when adding a provider.",
+        "vigilDownload": "Download on Hugging Face",
+        "vigilQuickStart": "Quick Start"
       },
       "createTitle": "New AI Provider",
       "editTitle": "Edit AI Provider",
@@ -1421,9 +1426,10 @@
       "gen": {
         "promptProfile": "Prompt & Privacy Mode",
         "promptProfileDefault": "Standard Redacted Mode (Default)",
-        "promptProfileSan": "Local Native Mode (Unredacted, for local fine-tuned models only)",
+        "promptProfileSan": "Vigil-4B Dedicated Mode",
         "promptProfileStatusDefault": "Applies full lexical redaction to schema, table, column identifiers, and literals before sending requests; suitable for cloud APIs and general LLMs.",
-        "promptProfileStatusSan": "Uses compact prompts with raw unredacted SQL (truncating string literals over 256 characters); strictly for self-hosted fine-tuned models and never falls back raw to standard endpoints.",
+        "promptProfileStatusSan": "Uses compact prompts with raw unredacted SQL (truncating string literals over 256 characters); strictly for self-hosted Vigil-4B deployments and never falls back raw to standard endpoints.",
+        "promptProfileSanDocsLink": "Download Vigil-4B & Quick Start",
         "reasoningEffort": "Reasoning effort",
         "reasoningEffortDefault": "Model default",
         "maxTokens": "Max output tokens",

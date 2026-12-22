@@ -183,3 +183,26 @@ func TestClassifyTableExistenceNeverTurnsHiddenObjectsIntoAbsent(t *testing.T) {
 		})
 	}
 }
+
+func TestPostgresRowEstimateSQLHandlesUnanalyzedBaseTables(t *testing.T) {
+	lower := strings.ToLower(pgTableRowEstimateSQL)
+	for _, marker := range []string{
+		"c.reltuples >= 0",
+		"c.relkind = 'r'",
+		"c.relpages = 0",
+		"pg_catalog.pg_relation_size(c.oid) = 0",
+	} {
+		if !strings.Contains(lower, marker) {
+			t.Fatalf("pgTableRowEstimateSQL missing %q: %s", marker, pgTableRowEstimateSQL)
+		}
+	}
+	if strings.Contains(lower, "pg_stat_get_live_tuples") {
+		t.Fatalf("pgTableRowEstimateSQL must not use pg_stat_get_live_tuples delta fallback: %s", pgTableRowEstimateSQL)
+	}
+	if strings.Contains(lower, "c.relkind = 'p'") || strings.Contains(lower, "relkind in ('r', 'p') and c.relpages") {
+		t.Fatalf("empty-table shortcut must not apply to partitioned tables: %s", pgTableRowEstimateSQL)
+	}
+	if strings.Contains(lower, "count(") {
+		t.Fatalf("pgTableRowEstimateSQL must not run COUNT(): %s", pgTableRowEstimateSQL)
+	}
+}

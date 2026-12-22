@@ -462,6 +462,7 @@ func (r *AgentRunner) prepareStagePolicyAndPrehydrate(
 
 	if isSANPrimary {
 		st.prehydratedStore = newStageEvidenceStore(r, in.run.ID, in.snap, in.target, in.binding, in.runMapper, st.objectScope, in.rb)
+		st.prehydratedStore.requireRowEstimate = stageRequiresTableRowEstimate(in.stageSkills, in.stageKnowledge)
 		if preErr := st.prehydratedStore.prehydrate(ctx, in.deadline); preErr != nil {
 			return stagePreplanState{}, preErr
 		}
@@ -555,6 +556,7 @@ func (r *AgentRunner) planAndExecuteGroupShards(
 ) (stagePlanningResult, error) {
 	if store == nil {
 		store = newStageEvidenceStore(r, in.run.ID, in.snap, in.target, in.binding, in.runMapper, pre.objectScope, in.rb)
+		store.requireRowEstimate = stageRequiresTableRowEstimate(in.stageSkills, in.stageKnowledge)
 		if preErr := store.prehydrate(ctx, in.deadline); preErr != nil {
 			return stagePlanningResult{}, preErr
 		}
@@ -670,6 +672,7 @@ func (r *AgentRunner) planAndExecuteMultiRuleBatches(
 	batches := initialBatches
 	if store == nil {
 		store = newStageEvidenceStore(r, in.run.ID, in.snap, in.target, in.binding, in.runMapper, pre.objectScope, in.rb)
+		store.requireRowEstimate = stageRequiresTableRowEstimate(in.stageSkills, in.stageKnowledge)
 		if preErr := store.prehydrate(ctx, in.deadline); preErr != nil {
 			return stagePlanningResult{}, preErr
 		}

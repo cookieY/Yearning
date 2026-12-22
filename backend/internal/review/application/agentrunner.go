@@ -750,6 +750,10 @@ func (r *AgentRunner) executeSingleBatchLiveToolCalls(
 			st.out.evidenceIncomplete = true
 			st.out.hardEvidenceIncomplete = true
 			setIncompleteReason(st.out, "coverage_incomplete")
+		} else if execOut.rowEstimateIncomplete && stageRequiresTableRowEstimate(in.stageSkills, in.stageKnowledge) {
+			st.out.evidenceIncomplete = true
+			st.out.hardEvidenceIncomplete = true
+			setIncompleteReason(st.out, "table_statistics_unknown")
 		}
 		if bc.req.ToolName == "safe_explain" {
 			groupID, _ := bc.req.Arguments["group_id"].(string)

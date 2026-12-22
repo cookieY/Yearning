@@ -31,7 +31,29 @@ describe("ThemeProvider", () => {
     vi.unstubAllGlobals();
   });
 
-  it("defaults to system, resolves light for a light scheme, and applies the html class", () => {
+  it("defaults to dark and applies the dark html class when storage is empty", () => {
+    render(
+      <ThemeProvider>
+        <ThemeProbe onTheme={vi.fn()} />
+      </ThemeProvider>,
+    );
+    expect(screen.getByRole("button").textContent).toBe("dark:dark");
+    expect(document.documentElement.classList.contains("dark")).toBe(true);
+  });
+
+  it("resolves explicit system preference to dark when the media query matches and light otherwise", () => {
+    localStorage.setItem("vite-ui-theme", "system");
+    matchMediaMock.mockReturnValue({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() });
+    const { unmount } = render(
+      <ThemeProvider>
+        <ThemeProbe onTheme={vi.fn()} />
+      </ThemeProvider>,
+    );
+    expect(screen.getByRole("button").textContent).toBe("system:dark");
+    expect(document.documentElement.classList.contains("dark")).toBe(true);
+
+    unmount();
+    matchMediaMock.mockReturnValue({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() });
     render(
       <ThemeProvider>
         <ThemeProbe onTheme={vi.fn()} />
@@ -39,17 +61,6 @@ describe("ThemeProvider", () => {
     );
     expect(screen.getByRole("button").textContent).toBe("system:light");
     expect(document.documentElement.classList.contains("light")).toBe(true);
-  });
-
-  it("resolves system to dark when the media query matches and follows changes", () => {
-    matchMediaMock.mockReturnValue({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() });
-    render(
-      <ThemeProvider>
-        <ThemeProbe onTheme={vi.fn()} />
-      </ThemeProvider>,
-    );
-    expect(screen.getByRole("button").textContent).toBe("system:dark");
-    expect(document.documentElement.classList.contains("dark")).toBe(true);
   });
 
   it("persists an explicit choice and re-resolves", () => {

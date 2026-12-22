@@ -76,11 +76,11 @@ func TestEmbeddedMarkdownKnowledgeBaseAndTopKRetrieval(t *testing.T) {
 
 	normalArticles := help.VisibleArticles(normalUser)
 	adminArticles := help.VisibleArticles(adminUser)
-	if len(normalArticles) != 8 {
-		t.Fatalf("expected 8 non-admin embedded articles, got %d", len(normalArticles))
+	if len(normalArticles) != 9 {
+		t.Fatalf("expected 9 non-admin embedded articles, got %d", len(normalArticles))
 	}
-	if len(adminArticles) != 12 {
-		t.Fatalf("expected 12 total embedded articles for builtin_admin, got %d", len(adminArticles))
+	if len(adminArticles) != 13 {
+		t.Fatalf("expected 13 total embedded articles for builtin_admin, got %d", len(adminArticles))
 	}
 
 	// Verify Top-K retrieval ranks rollback and execution verification articles at the top
@@ -134,6 +134,48 @@ func TestEmbeddedMarkdownKnowledgeBaseAndTopKRetrieval(t *testing.T) {
 	idpPrompt := help.BuildScopeGateSystemPrompt(domain.CapabilityPlatformHelp, idpRanked, false)
 	if !strings.Contains(idpPrompt, "/admin/settings/general") || !strings.Contains(idpPrompt, "user_filter") || !strings.Contains(idpPrompt, "issuer_url") {
 		t.Fatalf("expected detailed LDAP and OIDC configuration guide in system prompt")
+	}
+
+	// Verify Vigil-4B queries retrieve help-vigil-4b-private-model for both standard and admin users
+	// with complete key facts and zero /admin route leakage for non-admin users.
+	vigilQuery := "What is Vigil-4B, where can I download it, and how do I deploy it with vLLM or llama.cpp?"
+	for _, tc := range []struct {
+		name  string
+		actor domain.Actor
+	}{
+		{"normal_user", normalUser},
+		{"builtin_admin", adminUser},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ranked := help.RetrieveRelevantArticles(tc.actor, vigilQuery, "", 2)
+			if len(ranked) == 0 || ranked[0].ID != "help-vigil-4b-private-model" || !ranked[0].PrimaryMatch {
+				t.Fatalf("expected help-vigil-4b-private-model as top primary match, got %+v", ranked[0])
+			}
+			prompt := help.BuildScopeGateSystemPrompt(domain.CapabilityPlatformHelp, ranked, false)
+			for _, marker := range []string{
+				"https://huggingface.co/yearningLab/Vigil-4B",
+				"Qwen/Qwen3.5-4B",
+				"Apache 2.0",
+				"92.50%",
+				"87.50%",
+				"4.48 GB",
+				"Q8_0",
+				"vigil-4b",
+				"Vigil-4B Dedicated Mode",
+			} {
+				if !strings.Contains(prompt, marker) {
+					t.Fatalf("expected %q in Vigil-4B system prompt", marker)
+				}
+			}
+			if !tc.actor.IsBuiltinAdmin {
+				citations := help.ResolveCitationsWithLocale(tc.actor, []string{"help-vigil-4b-private-model"}, vigilQuery, "en-US")
+				for _, c := range citations {
+					if c.RoutePath != nil && strings.HasPrefix(*c.RoutePath, "/admin") {
+						t.Fatalf("normal user must not receive /admin citation for Vigil-4B: %+v", c)
+					}
+				}
+			}
+		})
 	}
 }
 

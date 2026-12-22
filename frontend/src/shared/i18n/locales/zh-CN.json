@@ -581,6 +581,7 @@
       "timed_out": "预审超时。",
       "schema_invalid": "AI模型返回格式不符合审核Schema要求，请重试或检查模型配置。",
       "coverage_incomplete": "阶段元数据或策略覆盖不完整，请检查目标数据源数据库名与SELECT权限。",
+      "table_statistics_unknown": "目标表缺少行数统计信息（例如 PostgreSQL 新建或尚未分析的表），请在目标库执行 ANALYZE 后重试。",
       "prehydrate_deadline_exceeded": "预取目标数据库元数据超时，预审未完成，请检查目标库负载后重试。",
       "model_turn_limit_reached": "AI 预审轮次已达上限仍未收敛，请拆分 SQL 或稍后重试。",
       "tool_loop_stalled": "AI 取证调用未产生新进展，预审已中止，请稍后重试。",
@@ -1382,7 +1383,11 @@
       "notice": {
         "keyTitle": "API Key 仅写入、永不回显",
         "keyBody": "编辑时留空即保留已存密钥；密钥一旦泄露，请立即更换。",
-        "orderBody": "优先级数值最小者为主 Provider，其余为备用，按优先级升序依次生效。"
+        "orderBody": "优先级数值最小者为主 Provider，其余为备用，按优先级升序依次生效。",
+        "vigilTitle": "Vigil-4B 官方私有化模型",
+        "vigilBody": "开源 4B SQL 预审专精模型（Apache 2.0），支持 vLLM / llama.cpp 全离线部署；新建时选择「Vigil-4B 专属模式」即可接入。",
+        "vigilDownload": "Hugging Face 下载",
+        "vigilQuickStart": "快速部署指南"
       },
       "createTitle": "新建 Provider",
       "editTitle": "编辑 Provider",
@@ -1421,9 +1426,10 @@
       "gen": {
         "promptProfile": "提示词与隐私模式",
         "promptProfileDefault": "标准脱敏模式（默认）",
-        "promptProfileSan": "本地原生模式（免脱敏，专用于本地微调模型）",
+        "promptProfileSan": "Vigil-4B 专属模式",
         "promptProfileStatusDefault": "发送给模型前自动对库名、表名、列名与字面量执行 100% 词法脱敏，适用于公网商业模型及通用开源模型。",
-        "promptProfileStatusSan": "使用极简提示词并直接发送原始 SQL（不脱敏，仅截断超过 256 字符的超长字面量），仅限内网私有化部署的专项微调模型；多节点切换至标准模式时绝不泄露明文。",
+        "promptProfileStatusSan": "使用极简提示词并直接发送原始 SQL（不脱敏，仅截断超过 256 字符的超长字面量），专用于内网私有化部署的 Vigil-4B 模型；多节点切换至标准模式时绝不泄露明文。",
+        "promptProfileSanDocsLink": "下载 Vigil-4B 与离线部署指南",
         "reasoningEffort": "推理等级",
         "reasoningEffortDefault": "服务商默认",
         "maxTokens": "最大输出 Token",

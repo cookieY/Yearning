@@ -1,7 +1,7 @@
 # 从 Yearning v3 停机迁移实战
 
-:::warning 公测版本迁移提醒（Public Beta）
-Yearning v4.0 目前仍处于 **公测阶段（Public Beta）**。请务必先使用 v3 生产 MySQL 的**脱敏/克隆副本**完整演练一遍 `preflight -> dry-run -> apply -> verify` 并核对业务流转，切勿在未演练前直接对生产 v3 实例执行割接。
+:::warning 迁移前必读演练提示
+请务必先使用 v3 生产 MySQL 的**脱敏/克隆副本**完整演练一遍 `preflight -> dry-run -> apply -> verify` 并核对业务流转，切勿在未演练前直接对生产 v3 实例执行割接。
 :::
 
 Yearning v4 将元数据库从旧版 MySQL 迁移为全新 PostgreSQL 领域模型。为彻底杜绝双写漂移与权限误映射，v4 采用 **停机迁移 → Dry-Run → 管理员人工确认映射 → Apply → 全量核验** 的显式流程。

@@ -280,6 +280,9 @@ func (st *stageEvidenceStore) executeToolRequests(
 			if hardReject {
 				st.hardEvidenceIncomplete = true
 			}
+			if st.incompleteReason == "" {
+				st.incompleteReason = "tool_execution_failed"
+			}
 			now := time.Now().UTC()
 			if rawSig, serr := toolRequestSignature(tr); serr == nil {
 				storedID := storedToolCallID(st.runID, st.snap.ID, tr.ToolCallID, rawSig)
@@ -303,6 +306,9 @@ func (st *stageEvidenceStore) executeToolRequests(
 		if serr != nil {
 			st.mu.Lock()
 			st.evidenceIncomplete = true
+			if st.incompleteReason == "" {
+				st.incompleteReason = "tool_execution_failed"
+			}
 			st.mu.Unlock()
 			incomplete = true
 			continue
@@ -323,6 +329,9 @@ func (st *stageEvidenceStore) executeToolRequests(
 		}
 		if prior, seen := st.executedCalls[tr.ToolCallID]; seen && prior != sig {
 			st.evidenceIncomplete = true
+			if st.incompleteReason == "" {
+				st.incompleteReason = "tool_execution_failed"
+			}
 			storedID := storedToolCallID(st.runID, st.snap.ID, tr.ToolCallID, sig)
 			if !st.seenStoredCalls[storedID] {
 				st.seenStoredCalls[storedID] = true
@@ -341,6 +350,9 @@ func (st *stageEvidenceStore) executeToolRequests(
 		if st.toolCallCount >= st.rb.MaxToolCalls {
 			st.evidenceIncomplete = true
 			st.hardEvidenceIncomplete = true
+			if st.incompleteReason == "" {
+				st.incompleteReason = "tool_execution_failed"
+			}
 			st.mu.Unlock()
 			incomplete = true
 			break
@@ -361,6 +373,9 @@ func (st *stageEvidenceStore) executeToolRequests(
 			st.evidenceIncomplete = true
 			if scoped.hardReject {
 				st.hardEvidenceIncomplete = true
+			}
+			if st.incompleteReason == "" {
+				st.incompleteReason = "tool_execution_failed"
 			}
 			now := time.Now().UTC()
 			if !st.seenStoredCalls[storedID] {

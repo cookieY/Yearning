@@ -68,9 +68,14 @@ const pgTableExistenceFactsSQL = `SELECT
     AND pg_catalog.has_schema_privilege(n.oid, 'USAGE')
  ) THEN 1 ELSE 0 END AS schema_usage`
 
+// pgTableRowEstimateSQL reads pg_class.reltuples without scanning business rows.
+// On an unanalyzed 0-page regular table (relkind='r'), pg_relation_size(c.oid)
+// acquires AccessShareLock (bounded by statement_timeout) to prove the heap is
+// empty (0 bytes) while keeping non-empty unanalyzed and partitioned tables NULL.
 const pgTableRowEstimateSQL = `SELECT CASE
-     WHEN c.reltuples < 0 THEN NULL
-     ELSE round(c.reltuples)::bigint
+     WHEN c.reltuples >= 0 THEN round(c.reltuples)::bigint
+     WHEN c.relkind = 'r' AND c.relpages = 0 AND pg_catalog.pg_relation_size(c.oid) = 0 THEN 0::bigint
+     ELSE NULL
    END
  FROM pg_catalog.pg_class c
  JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace

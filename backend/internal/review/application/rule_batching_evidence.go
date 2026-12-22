@@ -299,6 +299,7 @@ type stageEvidenceStore struct {
 	evidenceIncomplete     bool
 	hardEvidenceIncomplete bool
 	toolExecHardIncomplete bool
+	requireRowEstimate     bool
 	incompleteReason       string
 }
 
@@ -329,6 +330,7 @@ func newStageEvidenceStore(
 		evidenceRefs:       []provider.NormalizedEvidenceRef{},
 		sanEvidenceRefs:    []provider.NormalizedEvidenceRef{},
 		scopedRefs:         []scopedEvidenceEntry{},
+		requireRowEstimate: true,
 	}
 }
 
