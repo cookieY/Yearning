@@ -488,6 +488,226 @@ func TestValidityMultiActionAlterIsConservativelyIncomplete(t *testing.T) {
 	}
 }
 
+func TestValidityMultiActionAlterUsesClauseOrder(t *testing.T) {
+	t.Run("mysql drop index then add same unique index", func(t *testing.T) {
+		_, facts := analyzeValidityWithEngine(t, "mysql",
+			"ALTER TABLE `demo_table` DROP INDEX `uk_demo`, ADD UNIQUE INDEX `uk_demo` (`col_a`, `col_b`, `col_c`, `col_d`, `col_e`)")
+		if !facts.Complete || facts.Unsupported != "" {
+			t.Fatalf("drop then add same index validity = %+v, want complete", facts)
+		}
+		var dropReq, addReq *ValidityRequirement
+		for i := range facts.Requirements {
+			r := &facts.Requirements[i]
+			if r.Object.Kind != ValidityObjectIndex {
+				continue
+			}
+			if r.Clause == 1 && r.State == ValidityRequirementPresent {
+				dropReq = r
+			}
+			if r.Clause == 2 && r.State == ValidityRequirementAbsent {
+				addReq = r
+			}
+		}
+		if dropReq == nil || addReq == nil {
+			t.Fatalf("missing clause-ordered index requirements: %+v", facts.Requirements)
+		}
+		if dropReq.Object != addReq.Object {
+			t.Fatalf("drop/add index objects differ: drop=%+v add=%+v", dropReq.Object, addReq.Object)
+		}
+		var dropEff, addEff *ValidityEffect
+		for i := range facts.Effects {
+			e := &facts.Effects[i]
+			if e.Object != dropReq.Object {
+				continue
+			}
+			if e.Clause == 1 && e.Action == ValidityEffectDrop {
+				dropEff = e
+			}
+			if e.Clause == 2 && e.Action == ValidityEffectCreate {
+				addEff = e
+			}
+		}
+		if dropEff == nil || addEff == nil {
+			t.Fatalf("missing clause-ordered index effects: %+v", facts.Effects)
+		}
+	})
+
+	t.Run("mysql add then drop same index stays conservatively incomplete", func(t *testing.T) {
+		_, facts := analyzeValidityWithEngine(t, "mysql",
+			"ALTER TABLE `demo_table` ADD UNIQUE INDEX `uk_demo` (`col_a`), DROP INDEX `uk_demo`")
+		if facts.Complete || facts.Unsupported != "unsupported_sequential_alter_actions" {
+			t.Fatalf("add then drop same index = %+v, want incomplete unsupported_sequential_alter_actions", facts)
+		}
+	})
+
+	t.Run("mysql rename table is deferred after child clauses", func(t *testing.T) {
+		_, facts := analyzeValidityWithEngine(t, "mysql",
+			"ALTER TABLE `demo_table` RENAME TO `demo_v2`, ADD COLUMN `extra` int")
+		if !facts.Complete || facts.Unsupported != "" {
+			t.Fatalf("rename then add column = %+v, want complete", facts)
+		}
+		var addEff, renameEff *ValidityEffect
+		for i := range facts.Effects {
+			e := &facts.Effects[i]
+			if e.Action == ValidityEffectCreate && e.Object.Kind == ValidityObjectColumn {
+				addEff = e
+			}
+			if e.Action == ValidityEffectRename && e.Object.Kind == ValidityObjectTable {
+				renameEff = e
+			}
+		}
+		if addEff == nil || renameEff == nil {
+			t.Fatalf("missing add/rename effects: %+v", facts.Effects)
+		}
+		if addEff.Clause != 2 || renameEff.Clause != 3 {
+			t.Fatalf("unexpected clauses: add=%d rename=%d, want add=2 rename=3", addEff.Clause, renameEff.Clause)
+		}
+	})
+
+	t.Run("mysql multiple rename table clauses stay incomplete", func(t *testing.T) {
+		_, facts := analyzeValidityWithEngine(t, "mysql",
+			"ALTER TABLE `demo_table` RENAME TO `demo_v2`, RENAME TO `demo_v3`")
+		if facts.Complete || facts.Unsupported != "unsupported_sequential_alter_actions" {
+			t.Fatalf("double rename table = %+v, want incomplete unsupported_sequential_alter_actions", facts)
+		}
+	})
+
+	t.Run("postgresql drop constraint then add same constraint", func(t *testing.T) {
+		_, facts := analyzeValidityWithEngine(t, "postgresql",
+			"ALTER TABLE app.orders DROP CONSTRAINT fk_orders, ADD CONSTRAINT fk_orders FOREIGN KEY (id) REFERENCES app.incoming(id)")
+		if !facts.Complete || facts.Unsupported != "" {
+			t.Fatalf("pg drop then add constraint = %+v, want complete", facts)
+		}
+		var dropReq, addReq *ValidityRequirement
+		for i := range facts.Requirements {
+			r := &facts.Requirements[i]
+			if r.Object.Kind != ValidityObjectConstraint {
+				continue
+			}
+			if r.Clause == 1 && r.State == ValidityRequirementPresent {
+				dropReq = r
+			}
+			if r.Clause == 2 && r.State == ValidityRequirementAbsent {
+				addReq = r
+			}
+		}
+		if dropReq == nil || addReq == nil || dropReq.Object != addReq.Object {
+			t.Fatalf("missing clause-ordered pg constraint requirements: %+v", facts.Requirements)
+		}
+		var dropEff, addEff *ValidityEffect
+		for i := range facts.Effects {
+			e := &facts.Effects[i]
+			if e.Object != dropReq.Object {
+				continue
+			}
+			if e.Clause == 1 && e.Action == ValidityEffectDrop {
+				dropEff = e
+			}
+			if e.Clause == 2 && e.Action == ValidityEffectCreate {
+				addEff = e
+			}
+		}
+		if dropEff == nil || addEff == nil {
+			t.Fatalf("missing clause-ordered pg constraint effects: %+v", facts.Effects)
+		}
+	})
+
+	t.Run("reverse pass-order dependencies stay unsupported_sequential_alter_actions", func(t *testing.T) {
+		cases := []struct {
+			name   string
+			engine string
+			sql    string
+		}{
+			{
+				name:   "mysql add then rename same column",
+				engine: "mysql",
+				sql:    "ALTER TABLE `demo_table` ADD COLUMN `a` int, RENAME COLUMN `a` TO `b`",
+			},
+			{
+				name:   "mysql rename then drop target column",
+				engine: "mysql",
+				sql:    "ALTER TABLE `demo_table` RENAME COLUMN `b` TO `a`, DROP COLUMN `a`",
+			},
+			{
+				name:   "mysql swap rename columns",
+				engine: "mysql",
+				sql:    "ALTER TABLE `demo_table` RENAME COLUMN `a` TO `b`, RENAME COLUMN `b` TO `a`",
+			},
+			{
+				name:   "mysql add index before add column",
+				engine: "mysql",
+				sql:    "ALTER TABLE `demo_table` ADD INDEX `idx_c` (`c`), ADD COLUMN `c` int",
+			},
+			{
+				name:   "pg add constraint before add column",
+				engine: "postgresql",
+				sql:    "ALTER TABLE app.orders ADD CONSTRAINT uq_c UNIQUE (c), ADD COLUMN c int",
+			},
+			{
+				name:   "pg validate constraint before add constraint",
+				engine: "postgresql",
+				sql:    "ALTER TABLE app.orders VALIDATE CONSTRAINT fk_orders, ADD CONSTRAINT fk_orders FOREIGN KEY (id) REFERENCES app.incoming(id) NOT VALID",
+			},
+			{
+				name:   "mysql earlier unmodeled clause does not mask sequential conflict",
+				engine: "mysql",
+				sql:    "ALTER TABLE `demo_table` DROP PRIMARY KEY, ADD UNIQUE INDEX `uk_demo` (`col_a`), DROP INDEX `uk_demo`",
+			},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				_, facts := analyzeValidityWithEngine(t, tc.engine, tc.sql)
+				if facts.Complete || facts.Unsupported != "unsupported_sequential_alter_actions" {
+					t.Fatalf("%s = %+v, want incomplete unsupported_sequential_alter_actions", tc.name, facts)
+				}
+			})
+		}
+	})
+
+	t.Run("mysql sequential conflict still extracts later clause objects", func(t *testing.T) {
+		mapper := privacy.NewRunMapper()
+		res, err := testEngine(t).Analyze(
+			Profile{Engine: "mysql", Mode: "mysql"},
+			[]byte("ALTER TABLE `demo_table` RENAME TO `demo_v2`, RENAME TO `demo_v3`, ADD COLUMN `extra` int"),
+			mapper,
+		)
+		if err != nil {
+			t.Fatalf("Analyze: %v", err)
+		}
+		if res.Validity.Complete || res.Validity.Unsupported != "unsupported_sequential_alter_actions" {
+			t.Fatalf("double rename + add = %+v, want incomplete unsupported_sequential_alter_actions", res.Validity)
+		}
+		foundV3, foundExtra := false, false
+		for _, obj := range res.Objects {
+			_, orig, ok := mapper.Original(obj.Token)
+			if !ok {
+				continue
+			}
+			if obj.Kind == "table" && orig == "demo_v3" {
+				foundV3 = true
+			}
+			if obj.Kind == "column" && orig == "extra" {
+				foundExtra = true
+			}
+		}
+		if !foundV3 || !foundExtra {
+			t.Fatalf("missing later-clause objects: foundV3=%v foundExtra=%v objects=%+v", foundV3, foundExtra, res.Objects)
+		}
+	})
+
+	t.Run("mysql forward rename-then-add and add-column-then-index stay complete", func(t *testing.T) {
+		for _, sql := range []string{
+			"ALTER TABLE `demo_table` RENAME COLUMN `a` TO `b`, ADD COLUMN `a` int",
+			"ALTER TABLE `demo_table` ADD COLUMN `c` int, ADD INDEX `idx_c` (`c`)",
+		} {
+			_, facts := analyzeValidityWithEngine(t, "mysql", sql)
+			if !facts.Complete || facts.Unsupported != "" {
+				t.Fatalf("%s = %+v, want complete", sql, facts)
+			}
+		}
+	})
+}
+
 func TestValidityAlterConstraintsModelConstraintObjects(t *testing.T) {
 	t.Run("add named fk constraint", func(t *testing.T) {
 		_, facts := analyzeValidityWithEngine(t, "postgresql",

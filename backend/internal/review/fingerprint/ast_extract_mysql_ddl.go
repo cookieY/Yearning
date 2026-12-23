@@ -254,21 +254,40 @@ func (b *bpBuilder) myAlterTable(s *ast.AlterTableStmt) {
 	table := b.myTableIdent(s.Table)
 	b.addTableRef(table, RelationTarget, true, ValidityConditionNone)
 
+	defer func() { b.clause = 0 }()
 	tableScope := newASTScope(nil)
 	tableScope.addSource(table, astIdent{})
-	mutated := map[string]bool{}
+	// Tag multi-clause ALTER TABLE subcommands with 1-based clause ordinals so
+	// earlier DROP effects apply before later ADD checks on the same object.
+	// Defer RENAME TO after all child clauses to match MySQL execution order.
+	// Keep extracting later clauses after flagging a sequential conflict so
+	// b.out.Objects stays complete for metadata/privacy preflight.
+	reqAbsent := map[string]bool{}
+	reqPresent := map[string]bool{}
+	renameTableCount := 0
+	multiClause := len(s.Specs) > 1
 	for idx, spec := range s.Specs {
 		if spec == nil {
 			continue
 		}
+		if multiClause {
+			if spec.Tp == ast.AlterTableRenameTable {
+				renameTableCount++
+				if renameTableCount > 1 {
+					b.invalidateSequentialAlter()
+				}
+				b.clause = len(s.Specs) + 1
+			} else {
+				b.clause = idx + 1
+			}
+		}
 		reqStart := len(b.out.Requirements)
 		effStart := len(b.out.Effects)
 		b.myAlterSpec(spec, table, tableScope)
-		if idx > 0 && b.alterTouchesMutated(mutated, reqStart, effStart) {
-			b.invalidate("unsupported_sequential_alter_actions")
-			return
+		if idx > 0 && b.alterHasReverseDependency(reqAbsent, reqPresent, effStart) {
+			b.invalidateSequentialAlter()
 		}
-		b.recordMutated(mutated, effStart)
+		b.recordClausePreconditions(reqAbsent, reqPresent, reqStart, effStart)
 	}
 }
 

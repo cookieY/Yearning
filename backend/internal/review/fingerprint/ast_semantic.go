@@ -49,6 +49,7 @@ type astReqSpec struct {
 	Object    astValidityObjSpec
 	State     ValidityRequirementState
 	Condition ValidityCondition
+	Clause    int
 }
 
 type astEffSpec struct {
@@ -56,6 +57,7 @@ type astEffSpec struct {
 	Object      astValidityObjSpec
 	Replacement *astValidityObjSpec
 	Condition   ValidityCondition
+	Clause      int
 }
 
 // astSemanticBlueprint holds mapper-independent semantic and rendering facts extracted from
@@ -310,7 +312,10 @@ type bpBuilder struct {
 	skipColumnReqs bool
 	skipColName    astIdent
 	skipColParent  astTableIdent
-	out            astSemanticBlueprint
+	// clause is the 1-based ALTER TABLE subcommand ordinal currently being
+	// extracted; 0 for non-ALTER statements or single-action ALTER statements.
+	clause int
+	out    astSemanticBlueprint
 }
 
 func newBPBuilder(toks []Token, offsetShift int) *bpBuilder {
@@ -331,6 +336,14 @@ func (b *bpBuilder) invalidate(reason string) {
 	if b.out.Unsupported == "" {
 		b.out.Unsupported = reason
 	}
+}
+
+// invalidateSequentialAlter always records unsupported_sequential_alter_actions
+// so an earlier unmodeled clause cannot mask a later pass-order conflict.
+func (b *bpBuilder) invalidateSequentialAlter() {
+	b.out.ValidityComplete = false
+	b.out.DefinitionsComplete = false
+	b.out.Unsupported = "unsupported_sequential_alter_actions"
 }
 
 func (b *bpBuilder) markMetadataIncomplete() {
@@ -355,7 +368,7 @@ func (b *bpBuilder) addReq(obj astValidityObjSpec, state ValidityRequirementStat
 		cond = ValidityConditionNone
 	}
 	b.out.Requirements = append(b.out.Requirements, astReqSpec{
-		Object: obj, State: state, Condition: cond,
+		Object: obj, State: state, Condition: cond, Clause: b.clause,
 	})
 }
 
@@ -367,7 +380,7 @@ func (b *bpBuilder) addEff(action ValidityEffectAction, obj astValidityObjSpec, 
 		cond = ValidityConditionNone
 	}
 	b.out.Effects = append(b.out.Effects, astEffSpec{
-		Action: action, Object: obj, Replacement: repl, Condition: cond,
+		Action: action, Object: obj, Replacement: repl, Condition: cond, Clause: b.clause,
 	})
 }
 
@@ -455,31 +468,49 @@ func (b *bpBuilder) addRename(table astTableIdent, oldObj, newObj astValidityObj
 	b.addEff(ValidityEffectRename, oldObj, &repl, ValidityConditionNone)
 }
 
-func (b *bpBuilder) alterTouchesMutated(mutated map[string]bool, reqStart, effStart int) bool {
-	if len(mutated) == 0 {
+// alterHasReverseDependency detects multi-clause ALTER TABLE dependencies where
+// a later clause changes an object that an earlier clause required in the
+// opposite state (for example ADD before DROP/RENAME, RENAME before DROP,
+// chained/swap RENAME, or index/constraint/validate clauses written before the
+// ADD clause that introduces the referenced object).
+func (b *bpBuilder) alterHasReverseDependency(reqAbsent, reqPresent map[string]bool, effStart int) bool {
+	if len(reqAbsent) == 0 && len(reqPresent) == 0 {
 		return false
 	}
-	for _, r := range b.out.Requirements[reqStart:] {
-		if mutated[astValidityObjKey(r.Object)] {
+	for _, e := range b.out.Effects[effStart:] {
+		if e.Object.Kind == ValidityObjectTable {
+			continue
+		}
+		key := astValidityObjKey(e.Object)
+		if (e.Action == ValidityEffectDrop || e.Action == ValidityEffectRename) && reqAbsent[key] {
 			return true
 		}
-	}
-	for _, e := range b.out.Effects[effStart:] {
-		if mutated[astValidityObjKey(e.Object)] || (e.Replacement != nil && mutated[astValidityObjKey(*e.Replacement)]) {
+		if e.Action == ValidityEffectCreate && reqPresent[key] {
+			return true
+		}
+		if e.Action == ValidityEffectRename && e.Replacement != nil && e.Replacement.Kind != ValidityObjectTable && reqPresent[astValidityObjKey(*e.Replacement)] {
 			return true
 		}
 	}
 	return false
 }
 
-func (b *bpBuilder) recordMutated(mutated map[string]bool, effStart int) {
+func (b *bpBuilder) recordClausePreconditions(reqAbsent, reqPresent map[string]bool, reqStart, effStart int) {
+	freedInClause := map[string]bool{}
 	for _, e := range b.out.Effects[effStart:] {
-		if e.Object.Kind == ValidityObjectTable {
+		if e.Object.Kind != ValidityObjectTable && (e.Action == ValidityEffectDrop || e.Action == ValidityEffectRename) {
+			freedInClause[astValidityObjKey(e.Object)] = true
+		}
+	}
+	for _, r := range b.out.Requirements[reqStart:] {
+		if r.Object.Kind == ValidityObjectTable {
 			continue
 		}
-		mutated[astValidityObjKey(e.Object)] = true
-		if e.Replacement != nil && e.Replacement.Kind != ValidityObjectTable {
-			mutated[astValidityObjKey(*e.Replacement)] = true
+		key := astValidityObjKey(r.Object)
+		if r.State == ValidityRequirementAbsent {
+			reqAbsent[key] = true
+		} else if r.State == ValidityRequirementPresent && !freedInClause[key] {
+			reqPresent[key] = true
 		}
 	}
 }
@@ -516,7 +547,7 @@ func materializeBlueprint(
 		if err != nil {
 			return nil, StatementValidity{}, err
 		}
-		req := ValidityRequirement{Object: obj, State: r.State, Condition: r.Condition}
+		req := ValidityRequirement{Object: obj, State: r.State, Condition: r.Condition, Clause: r.Clause}
 		if seenReqs[req] {
 			continue
 		}
@@ -528,7 +559,7 @@ func materializeBlueprint(
 		if err != nil {
 			return nil, StatementValidity{}, err
 		}
-		eff := ValidityEffect{Action: e.Action, Object: obj, Condition: e.Condition}
+		eff := ValidityEffect{Action: e.Action, Object: obj, Condition: e.Condition, Clause: e.Clause}
 		if e.Replacement != nil {
 			repl, err := materializeValidityObject(*e.Replacement, mapper)
 			if err != nil {

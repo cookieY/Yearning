@@ -212,22 +212,30 @@ func (b *bpBuilder) pgAlterTable(s *pgnode.AlterTableStmt) {
 	tableCond := pgCondIfExists(s.MissingOk)
 	b.addTableRef(table, RelationTarget, true, tableCond)
 
+	defer func() { b.clause = 0 }()
 	tableScope := newASTScope(nil)
 	tableScope.addSource(table, astIdent{})
-	mutated := map[string]bool{}
+	// Tag multi-clause ALTER TABLE subcommands with 1-based clause ordinals;
+	// see myAlterTable. Keep extracting remaining clauses after flagging a
+	// sequential conflict so b.out.Objects stays complete.
+	reqAbsent := map[string]bool{}
+	reqPresent := map[string]bool{}
+	multiClause := len(s.Cmds) > 1
 	for idx, rawCmd := range s.Cmds {
 		cmd := rawCmd.GetAlterTableCmd()
 		if cmd == nil {
 			continue
 		}
+		if multiClause {
+			b.clause = idx + 1
+		}
 		reqStart := len(b.out.Requirements)
 		effStart := len(b.out.Effects)
 		b.pgAlterCmd(cmd, table, tableScope)
-		if idx > 0 && b.alterTouchesMutated(mutated, reqStart, effStart) {
-			b.invalidate("unsupported_sequential_alter_actions")
-			return
+		if idx > 0 && b.alterHasReverseDependency(reqAbsent, reqPresent, effStart) {
+			b.invalidateSequentialAlter()
 		}
-		b.recordMutated(mutated, effStart)
+		b.recordClausePreconditions(reqAbsent, reqPresent, reqStart, effStart)
 	}
 }
 

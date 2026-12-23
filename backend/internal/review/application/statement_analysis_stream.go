@@ -440,6 +440,8 @@ func appendValidityKey(buf []byte, v fingerprint.StatementValidity) []byte {
 		buf = appendValidityObjectKey(buf, req.Object)
 		buf = appendLenString(buf, string(req.State))
 		buf = appendLenString(buf, string(req.Condition))
+		buf = strconv.AppendInt(buf, int64(req.Clause), 10)
+		buf = append(buf, ';')
 	}
 	buf = strconv.AppendInt(buf, int64(len(v.Effects)), 10)
 	buf = append(buf, ';')
@@ -453,6 +455,8 @@ func appendValidityKey(buf []byte, v fingerprint.StatementValidity) []byte {
 			buf = appendValidityObjectKey(buf, *eff.Replacement)
 		}
 		buf = appendLenString(buf, string(eff.Condition))
+		buf = strconv.AppendInt(buf, int64(eff.Clause), 10)
+		buf = append(buf, ';')
 	}
 	return buf
 }

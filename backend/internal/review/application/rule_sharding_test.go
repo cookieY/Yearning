@@ -447,21 +447,23 @@ func TestRuleSharding_AsymmetricFaultsPartialAndConcurrencyCap(t *testing.T) {
 
 	t.Run("exp_failure_degrades_gracefully_and_decouples_incomplete", func(t *testing.T) {
 		var sawExpPromptIncomplete, sawSkillPromptIncomplete atomic.Bool
-		fc := &shardingFakeClient{handler: func(_ context.Context, req provider.Request) (provider.CallOutcome, error) {
-			if strings.Contains(req.SystemPrompt, exp[0].FindingKey) {
-				if strings.Contains(req.SystemPrompt, "evidence_incomplete") {
-					sawExpPromptIncomplete.Store(true)
+		fc := &shardingFakeClient{
+			delay: 5 * time.Millisecond,
+			handler: func(_ context.Context, req provider.Request) (provider.CallOutcome, error) {
+				if strings.Contains(req.SystemPrompt, exp[0].FindingKey) {
+					if strings.Contains(req.SystemPrompt, "evidence_incomplete") {
+						sawExpPromptIncomplete.Store(true)
+					}
+					return provider.CallOutcome{}, errors.New("exp timeout")
 				}
-				return provider.CallOutcome{}, errors.New("exp timeout")
-			}
-			if strings.Contains(req.SystemPrompt, "evidence_incomplete") {
-				sawSkillPromptIncomplete.Store(true)
-			}
-			return provider.CallOutcome{
-				Response: &provider.Response{SchemaVersion: 1, ReviewRunID: req.ReviewRunID, Outcome: "complete", Summary: "ok"},
-				Usage:    provider.Usage{InputTokens: 10, OutputTokens: 5},
-			}, nil
-		}}
+				if strings.Contains(req.SystemPrompt, "evidence_incomplete") {
+					sawSkillPromptIncomplete.Store(true)
+				}
+				return provider.CallOutcome{
+					Response: &provider.Response{SchemaVersion: 1, ReviewRunID: req.ReviewRunID, Outcome: "complete", Summary: "ok"},
+					Usage:    provider.Usage{InputTokens: 10, OutputTokens: 5},
+				}, nil
+			}}
 		items := []stageWorkItem{
 			{batch: ruleBatch{shardKind: ruleShardSkill, rawSkills: sk[:2], compiledSkills: sk[:2], allowedKeys: skillKeySet(sk[:2])}},
 			{batch: ruleBatch{shardKind: ruleShardExp, rawKnowledge: exp, compiledKnowledge: exp, allowedKeys: knowledgeKeySet(exp)}},
@@ -483,6 +485,9 @@ func TestRuleSharding_AsymmetricFaultsPartialAndConcurrencyCap(t *testing.T) {
 		resp, _, tel := mergeExclusiveShardedResults("run-1", "en-US", out, items, results, nil, sk[:2], nil, nil, 15)
 		if resp.Outcome != "partial" || tel.DegradedExpShards != 1 {
 			t.Fatalf("expected partial outcome (from baseIncomplete skill shard) with degraded_exp_shards=1, got outcome=%s tel=%+v", resp.Outcome, tel)
+		}
+		if len(tel.ShardLatenciesMS) != 2 || tel.ShardLatenciesMS[0] <= 0 || tel.ShardLatenciesMS[1] <= 0 {
+			t.Fatalf("expected positive shard_latencies_ms for both shards (including degraded error path), got %v", tel.ShardLatenciesMS)
 		}
 		// When baseIncomplete=false, exp shard failure must leave the complete skill verdict intact.
 		cleanIn := makeBaseIn(fc)
@@ -524,9 +529,12 @@ func TestRuleSharding_AsymmetricFaultsPartialAndConcurrencyCap(t *testing.T) {
 			t.Fatalf("expected both skill shards to complete, got %d", completed.Load())
 		}
 		out := &stageOutcome{}
-		resp, _, _ := mergeExclusiveShardedResults("run-1", "en-US", out, items, results, nil, sk, nil, nil, 20)
+		resp, _, tel := mergeExclusiveShardedResults("run-1", "en-US", out, items, results, nil, sk, nil, nil, 20)
 		if resp.Outcome != "partial" {
 			t.Fatalf("expected merged outcome=partial, got %s", resp.Outcome)
+		}
+		if len(tel.ShardLatenciesMS) != 2 || tel.ShardLatenciesMS[0] < 10 || tel.ShardLatenciesMS[1] < 10 {
+			t.Fatalf("expected shard_latencies_ms >= 10ms for both shards, got %v", tel.ShardLatenciesMS)
 		}
 
 		fcFail := &shardingFakeClient{handler: func(_ context.Context, req provider.Request) (provider.CallOutcome, error) {
@@ -556,8 +564,17 @@ func TestRuleSharding_AsymmetricFaultsPartialAndConcurrencyCap(t *testing.T) {
 			s := makeTestSkill(i + 1)
 			items[i] = stageWorkItem{batch: ruleBatch{shardKind: ruleShardSkill, rawSkills: []agent.SkillInjection{s}, compiledSkills: []agent.SkillInjection{s}, allowedKeys: skillKeySet([]agent.SkillInjection{s})}}
 		}
-		if _, err := newRunner(fc).executeStageWorkItems(context.Background(), makeBaseIn(fc), items); err != nil {
+		results, err := newRunner(fc).executeStageWorkItems(context.Background(), makeBaseIn(fc), items)
+		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
+		}
+		if len(results) != 6 {
+			t.Fatalf("expected 6 shard results, got %d", len(results))
+		}
+		for i, br := range results {
+			if br.latencyMS < 15 {
+				t.Fatalf("shard %d latencyMS = %d, want >= 15", i, br.latencyMS)
+			}
 		}
 		if got := fc.maxInFlight.Load(); got > 4 || got < 2 {
 			t.Fatalf("max in-flight concurrency = %d, want in [2, 4]", got)

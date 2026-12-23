@@ -640,11 +640,11 @@ func (r *AgentRunner) executeSingleWorkItem(
 	in stageBatchExecInput,
 	item stageWorkItem,
 	modelCallSeq *atomic.Int64,
-) ruleBatchResult {
+) (res ruleBatchResult) {
 	started := time.Now()
 	st := newWorkItemTurnState(in, item)
 	defer func() {
-		st.res.latencyMS = time.Since(started).Milliseconds()
+		res.latencyMS = time.Since(started).Milliseconds()
 	}()
 	for turn := 0; turn < in.rb.MaxModelTurns; turn++ {
 		if ctx.Err() != nil {

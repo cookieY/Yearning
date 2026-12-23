@@ -91,6 +91,9 @@ type ValidityRequirement struct {
 	Object    ValidityObject           `json:"object"`
 	State     ValidityRequirementState `json:"state"`
 	Condition ValidityCondition        `json:"condition"`
+	// Clause is the 1-based subcommand ordinal for ordered multi-action ALTER TABLE
+	// statements; 0 means statement-level or unordered (single action/non-ALTER).
+	Clause int `json:"clause,omitempty"`
 }
 
 // ValidityEffect is a parser-confirmed existence transition.
@@ -99,6 +102,9 @@ type ValidityEffect struct {
 	Object      ValidityObject       `json:"object"`
 	Replacement *ValidityObject      `json:"replacement,omitempty"`
 	Condition   ValidityCondition    `json:"condition"`
+	// Clause is the 1-based subcommand ordinal for ordered multi-action ALTER TABLE
+	// statements; 0 means statement-level or unordered (single action/non-ALTER).
+	Clause int `json:"clause,omitempty"`
 }
 
 // StatementValidity is the per-original-statement semantic program consumed

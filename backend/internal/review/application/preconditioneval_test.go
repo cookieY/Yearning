@@ -342,6 +342,311 @@ func TestPreconditionEvaluatorUsesOrderedEffects(t *testing.T) {
 	}
 }
 
+func TestPreconditionEvaluatorAppliesAlterClauseOrder(t *testing.T) {
+	tableReq := requirePresent(preconditionTable)
+	dropReq := requirePresent(preconditionIndex)
+	dropReq.Clause = 1
+	dropEff := dropEffect(preconditionIndex)
+	dropEff.Clause = 1
+	addReq := requireAbsent(preconditionIndex)
+	addReq.Clause = 2
+	addEff := createEffect(preconditionIndex)
+	addEff.Clause = 2
+
+	dropThenAdd := StatementValidityAtOrdinal{
+		Ordinal: 1,
+		Facts: fingerprint.StatementValidity{
+			Complete:            true,
+			DefinitionsComplete: true,
+			Operation:           fingerprint.ValidityOperationAlter,
+			Requirements:        []fingerprint.ValidityRequirement{tableReq, dropReq, addReq},
+			Effects:             []fingerprint.ValidityEffect{dropEff, addEff},
+		},
+	}
+
+	t.Run("drop then add same index passes when present and fails when absent", func(t *testing.T) {
+		presentFacts := ValidityFactIndex{
+			preconditionTable: {State: ValidityFactPresent, Complete: true},
+			preconditionIndex: {State: ValidityFactPresent, Complete: true, EvidenceIDs: []string{"ev-index"}},
+		}
+		result := evaluateValidity(t, ValidityProgram{Complete: true, Statements: []StatementValidityAtOrdinal{dropThenAdd}}, presentFacts)
+		if result.Status != ValidityValid || len(result.Violations) != 0 {
+			t.Fatalf("drop then add same index = %+v, want valid", result)
+		}
+		absentFacts := ValidityFactIndex{
+			preconditionTable: {State: ValidityFactPresent, Complete: true},
+			preconditionIndex: {State: ValidityFactAbsent, Complete: true, EvidenceIDs: []string{"ev-index-absent"}},
+		}
+		absentResult := evaluateValidity(t, ValidityProgram{Complete: true, Statements: []StatementValidityAtOrdinal{dropThenAdd}}, absentFacts)
+		if absentResult.Status != ValidityInvalid || len(absentResult.Violations) != 1 ||
+			absentResult.Violations[0].Reason != ViolationRequiredPresentObservedAbsent {
+			t.Fatalf("drop on absent index = %+v, want invalid required-present", absentResult)
+		}
+	})
+
+	t.Run("duplicate add in later clause fails", func(t *testing.T) {
+		addReq1 := requireAbsent(preconditionIndex)
+		addReq1.Clause = 1
+		addReq2 := requireAbsent(preconditionIndex)
+		addReq2.Clause = 2
+		createEff1 := createEffect(preconditionIndex)
+		createEff1.Clause = 1
+		createEff2 := createEffect(preconditionIndex)
+		createEff2.Clause = 2
+		addTwice := StatementValidityAtOrdinal{
+			Ordinal: 1,
+			Facts: fingerprint.StatementValidity{
+				Complete:            true,
+				DefinitionsComplete: true,
+				Operation:           fingerprint.ValidityOperationAlter,
+				Requirements:        []fingerprint.ValidityRequirement{tableReq, addReq1, addReq2},
+				Effects:             []fingerprint.ValidityEffect{createEff1, createEff2},
+			},
+		}
+		res := evaluateValidity(t, ValidityProgram{Complete: true, Statements: []StatementValidityAtOrdinal{addTwice}}, ValidityFactIndex{
+			preconditionTable: {State: ValidityFactPresent, Complete: true},
+			preconditionIndex: {State: ValidityFactAbsent, Complete: true},
+		})
+		if res.Status != ValidityInvalid || len(res.Violations) != 1 ||
+			res.Violations[0].Reason != ViolationRequiredAbsentObservedPresent {
+			t.Fatalf("create then duplicate create = %+v, want invalid required-absent", res)
+		}
+	})
+
+	t.Run("uncertain objects do not leak across clauses", func(t *testing.T) {
+		dropIfExistsReq := fingerprint.ValidityRequirement{
+			Object:    preconditionColumn,
+			State:     fingerprint.ValidityRequirementPresent,
+			Condition: fingerprint.ValidityConditionIfExists,
+			Clause:    1,
+		}
+		dropIfExistsEff := fingerprint.ValidityEffect{
+			Action:    fingerprint.ValidityEffectDrop,
+			Object:    preconditionColumn,
+			Condition: fingerprint.ValidityConditionIfExists,
+			Clause:    1,
+		}
+		addColReq := requireAbsent(preconditionColumn)
+		addColReq.Clause = 2
+		addColEff := createEffect(preconditionColumn)
+		addColEff.Clause = 2
+		program := ValidityProgram{
+			Complete: true,
+			Statements: []StatementValidityAtOrdinal{
+				{
+					Ordinal: 1,
+					Facts: fingerprint.StatementValidity{
+						Complete:            true,
+						DefinitionsComplete: true,
+						Operation:           fingerprint.ValidityOperationAlter,
+						Requirements:        []fingerprint.ValidityRequirement{tableReq, dropIfExistsReq, addColReq},
+						Effects:             []fingerprint.ValidityEffect{dropIfExistsEff, addColEff},
+					},
+				},
+				statementValidityAt(2, fingerprint.ValidityOperationSelect, []fingerprint.ValidityRequirement{
+					tableReq,
+					requirePresent(preconditionColumn),
+				}, nil),
+			},
+		}
+		result, err := NewPreconditionEvaluator().Evaluate(context.Background(), ValidityInput{
+			Engine:  "postgresql",
+			Program: program,
+			Facts: ValidityFactIndex{
+				preconditionTable: {State: ValidityFactPresent, Complete: true},
+			},
+		})
+		if err != nil {
+			t.Fatalf("Evaluate: %v", err)
+		}
+		if result.Status != ValidityValid || len(result.Violations) != 0 {
+			t.Fatalf("pg DROP IF EXISTS then ADD COLUMN then SELECT = %+v, want valid", result)
+		}
+	})
+
+	t.Run("negative clause ordinal is rejected as incomplete", func(t *testing.T) {
+		badReq := requirePresent(preconditionIndex)
+		badReq.Clause = -1
+		stmt := StatementValidityAtOrdinal{
+			Ordinal: 1,
+			Facts: fingerprint.StatementValidity{
+				Complete:            true,
+				DefinitionsComplete: true,
+				Operation:           fingerprint.ValidityOperationAlter,
+				Requirements:        []fingerprint.ValidityRequirement{tableReq, badReq},
+			},
+		}
+		res := evaluateValidity(t, ValidityProgram{Complete: true, Statements: []StatementValidityAtOrdinal{stmt}}, ValidityFactIndex{
+			preconditionTable: {State: ValidityFactPresent, Complete: true},
+			preconditionIndex: {State: ValidityFactPresent, Complete: true},
+		})
+		if res.Status != ValidityUnknown || res.Statements[0].Reason != ValidityReasonIncompleteStatement {
+			t.Fatalf("negative clause = %+v, want unknown/incomplete_statement", res)
+		}
+	})
+
+	t.Run("unmodeled alter skips requirements invalidated by earlier clause", func(t *testing.T) {
+		unmodeledConstraint := StatementValidityAtOrdinal{
+			Ordinal: 1,
+			Facts: fingerprint.StatementValidity{
+				Complete:     false,
+				Operation:    fingerprint.ValidityOperationAlter,
+				Unsupported:  "unsupported_alter_constraint",
+				Requirements: []fingerprint.ValidityRequirement{tableReq, dropReq, addReq},
+				Effects:      []fingerprint.ValidityEffect{dropEff, addEff},
+			},
+		}
+		resSkip := evaluateValidity(t, ValidityProgram{Complete: true, Statements: []StatementValidityAtOrdinal{unmodeledConstraint}}, ValidityFactIndex{
+			preconditionTable: {State: ValidityFactPresent, Complete: true},
+			preconditionIndex: {State: ValidityFactPresent, Complete: true},
+		})
+		if resSkip.Status != ValiditySkipped || len(resSkip.Violations) != 0 {
+			t.Fatalf("unmodeled alter drop+add when present = %+v, want skipped without violations", resSkip)
+		}
+		resInvalid := evaluateValidity(t, ValidityProgram{Complete: true, Statements: []StatementValidityAtOrdinal{unmodeledConstraint}}, ValidityFactIndex{
+			preconditionTable: {State: ValidityFactPresent, Complete: true},
+			preconditionIndex: {State: ValidityFactAbsent, Complete: true},
+		})
+		if resInvalid.Status != ValidityInvalid || len(resInvalid.Violations) != 1 ||
+			resInvalid.Violations[0].Reason != ViolationRequiredPresentObservedAbsent {
+			t.Fatalf("unmodeled alter drop+add when absent = %+v, want invalid required-present", resInvalid)
+		}
+
+		addReq1 := requireAbsent(preconditionIndex)
+		addReq1.Clause = 1
+		dropReq2 := requirePresent(preconditionIndex)
+		dropReq2.Clause = 2
+		unmodeledSeq := StatementValidityAtOrdinal{
+			Ordinal: 1,
+			Facts: fingerprint.StatementValidity{
+				Complete:     false,
+				Operation:    fingerprint.ValidityOperationAlter,
+				Unsupported:  "unsupported_sequential_alter_actions",
+				Requirements: []fingerprint.ValidityRequirement{tableReq, addReq1, dropReq2},
+				Effects:      []fingerprint.ValidityEffect{createEffect(preconditionIndex), dropEffect(preconditionIndex)},
+			},
+		}
+		seqSkip := evaluateValidity(t, ValidityProgram{Complete: true, Statements: []StatementValidityAtOrdinal{unmodeledSeq}}, ValidityFactIndex{
+			preconditionTable: {State: ValidityFactPresent, Complete: true},
+			preconditionIndex: {State: ValidityFactPresent, Complete: true},
+		})
+		if seqSkip.Status != ValiditySkipped || len(seqSkip.Violations) != 0 {
+			t.Fatalf("unsupported sequential alter with present table = %+v, want skipped", seqSkip)
+		}
+		seqInvalid := evaluateValidity(t, ValidityProgram{Complete: true, Statements: []StatementValidityAtOrdinal{unmodeledSeq}}, ValidityFactIndex{
+			preconditionTable: {State: ValidityFactAbsent, Complete: true},
+			preconditionIndex: {State: ValidityFactPresent, Complete: true},
+		})
+		if seqInvalid.Status != ValidityInvalid || len(seqInvalid.Violations) != 1 {
+			t.Fatalf("unsupported sequential alter with absent table = %+v, want invalid", seqInvalid)
+		}
+	})
+
+	t.Run("clause 0 table uncertainty propagates to child clause effects", func(t *testing.T) {
+		tableIfExists := fingerprint.ValidityRequirement{
+			Object:    preconditionTable,
+			State:     fingerprint.ValidityRequirementPresent,
+			Condition: fingerprint.ValidityConditionIfExists,
+		}
+		addColReq := requireAbsent(preconditionColumn)
+		addColReq.Clause = 1
+		addColEff := createEffect(preconditionColumn)
+		addColEff.Clause = 1
+		program := ValidityProgram{
+			Complete: true,
+			Statements: []StatementValidityAtOrdinal{
+				{
+					Ordinal: 1,
+					Facts: fingerprint.StatementValidity{
+						Complete:            true,
+						DefinitionsComplete: true,
+						Operation:           fingerprint.ValidityOperationAlter,
+						Requirements:        []fingerprint.ValidityRequirement{tableIfExists, addColReq},
+						Effects:             []fingerprint.ValidityEffect{addColEff},
+					},
+				},
+				statementValidityAt(2, fingerprint.ValidityOperationSelect, []fingerprint.ValidityRequirement{
+					requirePresent(preconditionColumn),
+				}, nil),
+			},
+		}
+		res := evaluateValidity(t, program, ValidityFactIndex{
+			preconditionColumn: {State: ValidityFactAbsent, Complete: true},
+		})
+		if res.Status != ValidityUnknown || res.Statements[1].Status != ValidityUnknown {
+			t.Fatalf("uncertain table child add = %+v, want unknown for subsequent SELECT", res)
+		}
+	})
+
+	t.Run("skipped later clause rolls back earlier clause effects", func(t *testing.T) {
+		standaloneIdx := fingerprint.ValidityObject{Kind: fingerprint.ValidityObjectIndex, SchemaToken: preconditionSchema, Token: "index_standalone"}
+		standaloneReq := requirePresent(standaloneIdx)
+		standaloneReq.Clause = 2
+		program := ValidityProgram{
+			Complete: true,
+			Statements: []StatementValidityAtOrdinal{
+				{
+					Ordinal: 1,
+					Facts: fingerprint.StatementValidity{
+						Complete:            true,
+						DefinitionsComplete: true,
+						Operation:           fingerprint.ValidityOperationAlter,
+						Requirements:        []fingerprint.ValidityRequirement{tableReq, dropReq, standaloneReq},
+						Effects:             []fingerprint.ValidityEffect{dropEff},
+					},
+				},
+				statementValidityAt(2, fingerprint.ValidityOperationSelect, []fingerprint.ValidityRequirement{
+					tableReq,
+					requirePresent(preconditionIndex),
+				}, nil),
+			},
+		}
+		res := evaluateValidity(t, program, ValidityFactIndex{
+			preconditionTable: {State: ValidityFactPresent, Complete: true},
+			preconditionIndex: {State: ValidityFactPresent, Complete: true},
+		})
+		if res.Status != ValiditySkipped || res.Statements[0].Status != ValiditySkipped || res.Statements[1].Status != ValidityValid {
+			t.Fatalf("skipped clause rollback = %+v, want stmt1 skipped and stmt2 valid", res)
+		}
+	})
+}
+
+func TestAppendValidityKeyIncludesClause(t *testing.T) {
+	baseReq := requirePresent(preconditionIndex)
+	clauseReq := baseReq
+	clauseReq.Clause = 1
+	k1 := string(appendValidityKey(nil, fingerprint.StatementValidity{
+		Complete:     true,
+		Operation:    fingerprint.ValidityOperationAlter,
+		Requirements: []fingerprint.ValidityRequirement{baseReq},
+	}))
+	k2 := string(appendValidityKey(nil, fingerprint.StatementValidity{
+		Complete:     true,
+		Operation:    fingerprint.ValidityOperationAlter,
+		Requirements: []fingerprint.ValidityRequirement{clauseReq},
+	}))
+	if k1 == k2 {
+		t.Fatalf("appendValidityKey ignored requirement Clause: %q", k1)
+	}
+
+	baseEff := createEffect(preconditionIndex)
+	clauseEff := baseEff
+	clauseEff.Clause = 2
+	ek1 := string(appendValidityKey(nil, fingerprint.StatementValidity{
+		Complete:  true,
+		Operation: fingerprint.ValidityOperationAlter,
+		Effects:   []fingerprint.ValidityEffect{baseEff},
+	}))
+	ek2 := string(appendValidityKey(nil, fingerprint.StatementValidity{
+		Complete:  true,
+		Operation: fingerprint.ValidityOperationAlter,
+		Effects:   []fingerprint.ValidityEffect{clauseEff},
+	}))
+	if ek1 == ek2 {
+		t.Fatalf("appendValidityKey ignored effect Clause: %q", ek1)
+	}
+}
+
 func TestPreconditionEvaluatorRejectsDuplicateCreate(t *testing.T) {
 	program := ValidityProgram{
 		Complete: true,

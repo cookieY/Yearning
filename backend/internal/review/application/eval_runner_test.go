@@ -56,14 +56,23 @@ func (evalStubFactSource) SafeExplain(_ context.Context, schema, _ string) (map[
 	return map[string]any{"schema": schema, "plan_type": "index", "metadata_complete": true}, nil
 }
 
-type evalFakeProvider struct{}
+type evalFakeProvider struct {
+	delay time.Duration
+}
 
 func (evalFakeProvider) ValidateConfiguration(context.Context) error { return nil }
 func (evalFakeProvider) NegotiateOutputMode(context.Context) (string, error) {
 	return provider.OutputModeJSONSchema, nil
 }
 func (evalFakeProvider) Health(context.Context) error { return nil }
-func (evalFakeProvider) ReviewStructured(_ context.Context, req provider.Request) (provider.CallOutcome, error) {
+func (p evalFakeProvider) ReviewStructured(ctx context.Context, req provider.Request) (provider.CallOutcome, error) {
+	if p.delay > 0 {
+		select {
+		case <-time.After(p.delay):
+		case <-ctx.Done():
+			return provider.CallOutcome{}, ctx.Err()
+		}
+	}
 	return provider.CallOutcome{
 		Response: &provider.Response{
 			SchemaVersion: 1,
@@ -338,7 +347,7 @@ func TestStandaloneEvalRunnerRuleShardingTelemetry(t *testing.T) {
 		Flows:     map[string]*RecordedFlowMetadata{"eval-shard": fm},
 		Endpoints: []provider.Endpoint{ep},
 		Dial: func(provider.Endpoint) (provider.Client, error) {
-			return evalFakeProvider{}, nil
+			return evalFakeProvider{delay: 5 * time.Millisecond}, nil
 		},
 		FactSourceFor: func(context.Context, string, FrozenDatasourceTarget, string) (tool.FactSource, func(), error) {
 			return evalCatalogStubFactSource{}, func() {}, nil
@@ -364,6 +373,9 @@ func TestStandaloneEvalRunnerRuleShardingTelemetry(t *testing.T) {
 	}
 	if res.ShardingTelemetry.SkillShardCount != 1 || res.ShardingTelemetry.ExpShardCount != 1 {
 		t.Fatalf("unexpected shard counts: %+v", res.ShardingTelemetry)
+	}
+	if len(res.ShardingTelemetry.ShardLatenciesMS) != 2 || res.ShardingTelemetry.ShardLatenciesMS[0] <= 0 || res.ShardingTelemetry.ShardLatenciesMS[1] <= 0 {
+		t.Fatalf("expected positive shard_latencies_ms for both shards, got %v", res.ShardingTelemetry.ShardLatenciesMS)
 	}
 	if res.Usage.Turns != 2 {
 		t.Fatalf("expected 2 model turns (1 skill + 1 exp shard), got %d", res.Usage.Turns)
