@@ -32,6 +32,8 @@ func analyzePostgresWithAST(defaultSchema, rawSQL, trimmed string) (*ParsedState
 
 	stmtNode := tree.Stmts[0].GetStmt()
 	switch {
+	case stmtNode.GetCommentStmt() != nil:
+		return analyzePostgresComment(defaultSchema, rawSQL, trimmed, stmtNode.GetCommentStmt())
 	case stmtNode.GetMergeStmt() != nil:
 		return nil, &CapabilityError{
 			Reason:  "merge_unsupported",

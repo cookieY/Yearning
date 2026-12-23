@@ -151,6 +151,7 @@ type RollbackForeignKeyMeta struct {
 
 // TableRollbackMetadata aggregates the complete target table snapshot required for DML/DDL rollback.
 type TableRollbackMetadata struct {
+	TableComment          string                   `json:"table_comment,omitempty"`
 	Engine                string                   `json:"engine"`
 	ServerVersion         string                   `json:"server_version"`
 	ServerVersionNum      int                      `json:"server_version_num"`

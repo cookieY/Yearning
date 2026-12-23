@@ -49,6 +49,15 @@ func FirstOperationSlice(sql []byte) []byte {
 	return nil
 }
 
+// StatementClass uses the PostgreSQL AST to distinguish supported object
+// comments from unrelated verbs without changing the lexical fallback.
+func StatementClass(profile Profile, op string, result Result) string {
+	if profile.IsPostgres() && strings.EqualFold(op, "comment") && result.Validity.Operation == ValidityOperationComment && result.Validity.Complete {
+		return "ddl"
+	}
+	return StatementClassOf(op)
+}
+
 // StatementClassOf classifies a SQL operation verb into the persisted statement_kind
 // domain ("ddl" for CREATE/ALTER/DROP/TRUNCATE/RENAME; "dml" for all other verbs,
 // including DML, SELECT/CTE reads, and GRANT/REVOKE).

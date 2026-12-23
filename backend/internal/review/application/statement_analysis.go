@@ -461,7 +461,7 @@ func analyzeRunStatementsStreaming(opts streamingAnalysisOptions) (*streamedRunA
 			return nil, domain.FailureFromFingerprintCode(fingerprintFailureName(aerr))
 		}
 		op := operationLower(st.SQL)
-		class := fingerprint.StatementClassOf(op)
+		class := fingerprint.StatementClass(opts.profile, op, res)
 		noWhere := (op == "update" || op == "delete") && !hasWhereClause(st.SQL)
 		statementObjects := objectsAtStatementOrdinal(res.Objects, int32(ordinal))
 
@@ -623,7 +623,7 @@ func analyzeRunStatements(split *changeset.Splitter, profile fingerprint.Profile
 			return nil, nil, domain.FailureFromFingerprintCode(fingerprintFailureName(aerr))
 		}
 		op := operationLower(st.SQL)
-		class := fingerprint.StatementClassOf(op)
+		class := fingerprint.StatementClass(profile, op, res)
 		statementObjects := objectsAtStatementOrdinal(res.Objects, int32(ordinal))
 		callables, callablesOK := postgresCallableRefsFromTokens(lex.Tokens)
 		stmts = append(stmts, analyzedStatement{

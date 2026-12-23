@@ -889,6 +889,9 @@ func TestCommentOnParsingAndValidity(t *testing.T) {
 			if res.Quality != QualityExact {
 				t.Fatalf("Analyze(%q) quality = %q, want %q", tc.sql, res.Quality, QualityExact)
 			}
+			if got := StatementClass(pgProfile, "comment", res); got != "ddl" {
+				t.Fatalf("classification for %q = %s", tc.sql, got)
+			}
 			if res.StatementKind != "comment" {
 				t.Fatalf("Analyze(%q) kind = %q, want comment", tc.sql, res.StatementKind)
 			}

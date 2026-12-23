@@ -406,3 +406,44 @@ func TestClassBOSCFailClosedOnNonNativeMySQLMetadata(t *testing.T) {
 		})
 	}
 }
+
+func TestPostgresCommentPreflight(t *testing.T) {
+	pg := fingerprint.Profile{Engine: "postgresql", Mode: "postgresql"}
+	var res fingerprint.Result
+	res.Validity.Operation = fingerprint.ValidityOperationComment
+	res.Validity.Complete = true
+	res.CanonicalFingerprintHMAC = "canonical"
+	res.DialectFingerprintHMAC = "dialect"
+	class := fingerprint.StatementClass(pg, "comment", res)
+	if class != "ddl" || fingerprint.StatementClass(fingerprint.Profile{Mode: "mysql"}, "comment", res) != "dml" {
+		t.Fatal("unexpected comment classification")
+	}
+	frozen := frozenStatementRow{Ordinal: 2, StatementKind: "dml", CanonicalFingerprintHMAC: "canonical", DialectFingerprintHMAC: "dialect"}
+	for _, old := range []string{"dml", "ddl"} {
+		frozen.StatementKind = old
+		if !matchesFrozenStatement(frozen, 2, "comment", class, res) {
+			t.Fatalf("rejected %s snapshot", old)
+		}
+	}
+	frozen.StatementKind = "dml"
+	if matchesFrozenStatement(frozen, 1, "comment", class, res) || matchesFrozenStatement(frozen, 2, "alter", class, res) {
+		t.Fatal("accepted unrelated snapshot")
+	}
+	for _, field := range []*string{&frozen.CanonicalFingerprintHMAC, &frozen.DialectFingerprintHMAC} {
+		saved := *field
+		*field = "changed"
+		if matchesFrozenStatement(frozen, 2, "comment", class, res) {
+			t.Fatal("accepted fingerprint mismatch")
+		}
+		*field = saved
+	}
+	ds := &datasource.DatasourceModel{Engine: "postgresql", CompatibilityMode: "postgresql"}
+	plan := []PlanStatement{{Kind: "ddl", Operation: "create"}, {Kind: class, Operation: "comment"}}
+	if k, err := deriveExecutionKind(plan, ds, oscPolicy{}); err != nil || k != domain.KindDDL {
+		t.Fatalf("got %v, %v", k, err)
+	}
+	plan = append(plan, PlanStatement{Kind: "dml", Operation: "insert"})
+	if _, err := deriveExecutionKind(plan, ds, oscPolicy{}); err == nil {
+		t.Fatal("accepted mixed DDL/DML")
+	}
+}

@@ -132,10 +132,8 @@ func (s *Services) freezeStatementPlan(ctx context.Context, db *gorm.DB,
 		// Both review and execution preflight derive statement_kind (ddl|dml) from the leading
 		// SQL verb (operation) using the shared fingerprint operation classifier.
 		op := strings.ToLower(string(fingerprint.FirstOperationSlice(st.SQL)))
-		class := fingerprint.StatementClassOf(op)
-		if f.Ordinal != ordinal || f.StatementKind != class ||
-			f.CanonicalFingerprintHMAC != res.CanonicalFingerprintHMAC ||
-			f.DialectFingerprintHMAC != res.DialectFingerprintHMAC {
+		class := fingerprint.StatementClass(profile, op, res)
+		if !matchesFrozenStatement(f, ordinal, op, class, res) {
 			// SQL was modified after review (Review/Submission/Execution hashes do not match),
 			// or a frozen san-wire-v1 RENAME/CTAS order needs re-review under san-wire-v2.
 			return nil, domain.ErrPreflightFailed(preflightStatementMismatchReason(f, ordinal, op, class, res))
@@ -164,6 +162,14 @@ func (s *Services) freezeStatementPlan(ctx context.Context, db *gorm.DB,
 	}
 	plan.Kind = kind
 	return plan, nil
+}
+
+// Older reviews stored PostgreSQL object comments as dml. Only accept
+// that one transition with unchanged ordinal and both fingerprints.
+func matchesFrozenStatement(f frozenStatementRow, ordinal int32, op, class string, res fingerprint.Result) bool {
+	legacyComment := op == "comment" && class == "ddl" && f.StatementKind == "dml" && res.Validity.Operation == fingerprint.ValidityOperationComment
+	return f.Ordinal == ordinal && (f.StatementKind == class || legacyComment) &&
+		f.CanonicalFingerprintHMAC == res.CanonicalFingerprintHMAC && f.DialectFingerprintHMAC == res.DialectFingerprintHMAC
 }
 
 func preflightStatementMismatchReason(f frozenStatementRow, ordinal int32, op, class string, res fingerprint.Result) string {

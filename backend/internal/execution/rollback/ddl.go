@@ -53,6 +53,10 @@ func PrepareDDLPreExecution(
 	}
 
 	switch parsed.Kind {
+	case KindComment:
+		if _, ok := objectComment(metaBefore, parsed.ColumnName); !ok {
+			return metaBefore, &CapabilityError{Reason: "comment_target_not_found", Message: "comment target is not a table or column in the snapshot"}
+		}
 	case KindCreateTable:
 		if metaBefore.Exists {
 			return metaBefore, &CapabilityError{
@@ -252,6 +256,8 @@ func verifyDiffAndGenerateInverseDDL(
 	qualTable := QualifiedTable(engine, parsed.SchemaName, parsed.TableName)
 
 	switch parsed.Kind {
+	case KindComment:
+		return inverseComment(parsed, before, after)
 	case KindCreateTable:
 		if !after.Exists {
 			return nil, fmt.Errorf("rollback: table %s.%s missing after CREATE TABLE", parsed.SchemaName, parsed.TableName)

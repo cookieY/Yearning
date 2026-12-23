@@ -169,6 +169,8 @@ func VerifyDDLStatementPrecondition(
 	}
 
 	switch ev.Kind {
+	case KindComment:
+		return verifyCommentUnchanged(ev.SchemaAfter, curMeta, ev.ColumnName)
 	case KindCreateTable:
 		if !curMeta.Exists {
 			return &ConflictError{

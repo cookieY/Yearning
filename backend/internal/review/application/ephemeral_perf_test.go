@@ -471,7 +471,7 @@ func TestAnalyzeRunStatementsStreaming_ParityAndScale(t *testing.T) {
 			op := strings.ToLower(operationOf(st.SQL))
 			row, berr := buildSQLStatementModel(
 				"run-parity", inlined.inlineStatements[idx].ID, ord, res, op,
-				fingerprint.StatementClassOf(op), objectsAtStatementOrdinal(res.Objects, ord),
+				fingerprint.StatementClass(profile, op, res), objectsAtStatementOrdinal(res.Objects, ord),
 			)
 			if berr != nil {
 				t.Fatalf("buildSQLStatementModel ordinal %d: %v", ord, berr)
@@ -716,3 +716,28 @@ func TestEphemeralTakeReadyAndPutBackBudgetAccounting(t *testing.T) {
 }
 
 func ptrTime(t time.Time) *time.Time { return &t }
+
+func TestPostgresCreateAndCommentsReviewClasses(t *testing.T) {
+	sql := []byte("CREATE TABLE demo (id INT PRIMARY KEY); COMMENT ON TABLE demo IS 'example'; COMMENT ON COLUMN demo.id IS 'identifier';")
+	profile := fingerprint.Profile{Engine: "postgresql", Mode: "postgresql"}
+	engine := newPerfTestEngine(t)
+	inline, err := analyzeRunStatementsStreaming(streamingAnalysisOptions{
+		runID: "comment-test", rawSQL: sql, profile: profile, mapper: privacy.NewRunMapper(), engine: engine,
+		validateSyntax: true, inlineLimit: ephemeralInlineStatementLimit,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows, _, err := analyzeRunStatements(changeset.NewSplitter(bytes.NewReader(sql), profile, 0), profile, privacy.NewRunMapper(), engine, 3, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(inline.inlineStatements) != 3 || len(rows) != 3 {
+		t.Fatal("expected three statements")
+	}
+	for i, row := range rows {
+		if row.class != "ddl" || inline.inlineStatements[i].StatementKind != "ddl" {
+			t.Errorf("statement %d: review=%s inline=%s", i+1, row.class, inline.inlineStatements[i].StatementKind)
+		}
+	}
+}

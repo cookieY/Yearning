@@ -55,6 +55,7 @@ const (
 	KindInsert         StatementKind = "INSERT"
 	KindUpdate         StatementKind = "UPDATE"
 	KindDelete         StatementKind = "DELETE"
+	KindComment        StatementKind = "COMMENT"
 	KindCreateTable    StatementKind = "CREATE_TABLE"
 	KindDropTable      StatementKind = "DROP_TABLE"
 	KindAddColumn      StatementKind = "ADD_COLUMN"

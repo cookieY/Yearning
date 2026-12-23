@@ -29,6 +29,7 @@ type ParsedStatement struct {
 	WhereClause    string
 
 	// DDL-specific
+	Comment            string
 	PostSchemaName     string
 	PostTableName      string
 	ColumnName         string
