@@ -49,6 +49,7 @@ type astReqSpec struct {
 	Object    astValidityObjSpec
 	State     ValidityRequirementState
 	Condition ValidityCondition
+	Clause    int
 }
 
 type astEffSpec struct {
@@ -56,6 +57,7 @@ type astEffSpec struct {
 	Object      astValidityObjSpec
 	Replacement *astValidityObjSpec
 	Condition   ValidityCondition
+	Clause      int
 }
 
 // astSemanticBlueprint holds mapper-independent semantic and rendering facts extracted from
@@ -310,7 +312,10 @@ type bpBuilder struct {
 	skipColumnReqs bool
 	skipColName    astIdent
 	skipColParent  astTableIdent
-	out            astSemanticBlueprint
+	// clause is the 1-based ALTER TABLE subcommand ordinal currently being
+	// extracted; 0 for non-ALTER statements or single-action ALTER statements.
+	clause int
+	out    astSemanticBlueprint
 }
 
 func newBPBuilder(toks []Token, offsetShift int) *bpBuilder {
@@ -355,7 +360,7 @@ func (b *bpBuilder) addReq(obj astValidityObjSpec, state ValidityRequirementStat
 		cond = ValidityConditionNone
 	}
 	b.out.Requirements = append(b.out.Requirements, astReqSpec{
-		Object: obj, State: state, Condition: cond,
+		Object: obj, State: state, Condition: cond, Clause: b.clause,
 	})
 }
 
@@ -367,7 +372,7 @@ func (b *bpBuilder) addEff(action ValidityEffectAction, obj astValidityObjSpec, 
 		cond = ValidityConditionNone
 	}
 	b.out.Effects = append(b.out.Effects, astEffSpec{
-		Action: action, Object: obj, Replacement: repl, Condition: cond,
+		Action: action, Object: obj, Replacement: repl, Condition: cond, Clause: b.clause,
 	})
 }
 
@@ -455,40 +460,6 @@ func (b *bpBuilder) addRename(table astTableIdent, oldObj, newObj astValidityObj
 	b.addEff(ValidityEffectRename, oldObj, &repl, ValidityConditionNone)
 }
 
-func (b *bpBuilder) alterTouchesMutated(mutated map[string]bool, reqStart, effStart int) bool {
-	if len(mutated) == 0 {
-		return false
-	}
-	for _, r := range b.out.Requirements[reqStart:] {
-		if mutated[astValidityObjKey(r.Object)] {
-			return true
-		}
-	}
-	for _, e := range b.out.Effects[effStart:] {
-		if mutated[astValidityObjKey(e.Object)] || (e.Replacement != nil && mutated[astValidityObjKey(*e.Replacement)]) {
-			return true
-		}
-	}
-	return false
-}
-
-func (b *bpBuilder) recordMutated(mutated map[string]bool, effStart int) {
-	for _, e := range b.out.Effects[effStart:] {
-		if e.Object.Kind == ValidityObjectTable {
-			continue
-		}
-		mutated[astValidityObjKey(e.Object)] = true
-		if e.Replacement != nil && e.Replacement.Kind != ValidityObjectTable {
-			mutated[astValidityObjKey(*e.Replacement)] = true
-		}
-	}
-}
-
-func astValidityObjKey(o astValidityObjSpec) string {
-	return string(o.Kind) + "\x00" + astScopeKey(o.Schema) + "\x00" +
-		astScopeKey(o.Parent.Name) + "\x00" + o.Parent.Namespace + "\x00" + astScopeKey(o.Name)
-}
-
 func materializeBlueprint(
 	bp astSemanticBlueprint,
 	mapper *privacy.RunMapper,
@@ -516,7 +487,7 @@ func materializeBlueprint(
 		if err != nil {
 			return nil, StatementValidity{}, err
 		}
-		req := ValidityRequirement{Object: obj, State: r.State, Condition: r.Condition}
+		req := ValidityRequirement{Object: obj, State: r.State, Condition: r.Condition, Clause: r.Clause}
 		if seenReqs[req] {
 			continue
 		}
@@ -528,7 +499,7 @@ func materializeBlueprint(
 		if err != nil {
 			return nil, StatementValidity{}, err
 		}
-		eff := ValidityEffect{Action: e.Action, Object: obj, Condition: e.Condition}
+		eff := ValidityEffect{Action: e.Action, Object: obj, Condition: e.Condition, Clause: e.Clause}
 		if e.Replacement != nil {
 			repl, err := materializeValidityObject(*e.Replacement, mapper)
 			if err != nil {

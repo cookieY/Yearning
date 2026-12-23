@@ -214,21 +214,19 @@ func (b *bpBuilder) pgAlterTable(s *pgnode.AlterTableStmt) {
 
 	tableScope := newASTScope(nil)
 	tableScope.addSource(table, astIdent{})
-	mutated := map[string]bool{}
+	// ALTER TABLE subcommands execute in clause order; see myAlterTable.
+	multiClause := len(s.Cmds) > 1
 	for idx, rawCmd := range s.Cmds {
 		cmd := rawCmd.GetAlterTableCmd()
 		if cmd == nil {
 			continue
 		}
-		reqStart := len(b.out.Requirements)
-		effStart := len(b.out.Effects)
-		b.pgAlterCmd(cmd, table, tableScope)
-		if idx > 0 && b.alterTouchesMutated(mutated, reqStart, effStart) {
-			b.invalidate("unsupported_sequential_alter_actions")
-			return
+		if multiClause {
+			b.clause = idx + 1
 		}
-		b.recordMutated(mutated, effStart)
+		b.pgAlterCmd(cmd, table, tableScope)
 	}
+	b.clause = 0
 }
 
 func (b *bpBuilder) pgAlterCmd(cmd *pgnode.AlterTableCmd, table astTableIdent, scope *astScope) {
