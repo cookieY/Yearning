@@ -123,3 +123,47 @@ func TestEvaluateValidityProgram_PGUpdateBoolCurrentTimestampAndTimestamptz(t *t
 		t.Fatalf("got status=%q findings=%+v, want valid with 0 findings", result.Status, findings)
 	}
 }
+
+func TestEvaluateValidityMySQLAlterDropThenAddSameIndex(t *testing.T) {
+	t.Parallel()
+	engine, err := fingerprint.NewEngine(perfTestSigner{key: []byte("0123456789abcdef0123456789abcdef")}, fingerprint.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mapper := privacy.NewRunMapper()
+	sql := "ALTER TABLE `demo_table` DROP INDEX `uk_demo`, ADD UNIQUE INDEX `uk_demo` (`col_a`, `col_b`, `col_c`, `col_d`, `col_e`)"
+	res, err := engine.Analyze(fingerprint.Profile{Engine: "mysql", Mode: "mysql"}, []byte(sql), mapper)
+	if err != nil {
+		t.Fatalf("Analyze: %v", err)
+	}
+	if res.Quality != fingerprint.QualityExact || !res.Validity.Complete {
+		t.Fatalf("unexpected quality=%q validity=%+v", res.Quality, res.Validity)
+	}
+	facts := ValidityFactIndex{}
+	markPresent := func(object fingerprint.ValidityObject) {
+		if object.Token == "" {
+			return
+		}
+		facts[object] = ValidityObjectFact{State: ValidityFactPresent, Complete: true, EvidenceIDs: []string{"ev-" + object.Token}}
+	}
+	for _, requirement := range res.Validity.Requirements {
+		markPresent(requirement.Object)
+	}
+	for _, effect := range res.Validity.Effects {
+		markPresent(effect.Object)
+		if effect.Replacement != nil {
+			markPresent(*effect.Replacement)
+		}
+	}
+	result, err := NewPreconditionEvaluator().Evaluate(context.Background(), ValidityInput{
+		Engine:  "mysql",
+		Program: ValidityProgram{Complete: true, Statements: []StatementValidityAtOrdinal{{Ordinal: 1, Facts: res.Validity}}},
+		Facts:   facts,
+	})
+	if err != nil {
+		t.Fatalf("Evaluate: %v", err)
+	}
+	if result.Status != ValidityValid || len(result.Violations) != 0 {
+		t.Fatalf("drop then add same unique index = %+v, want valid", result)
+	}
+}

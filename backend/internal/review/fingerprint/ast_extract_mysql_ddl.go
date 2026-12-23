@@ -256,20 +256,21 @@ func (b *bpBuilder) myAlterTable(s *ast.AlterTableStmt) {
 
 	tableScope := newASTScope(nil)
 	tableScope.addSource(table, astIdent{})
-	mutated := map[string]bool{}
+	// ALTER TABLE subcommands execute in clause order. Tag each subcommand's
+	// requirements/effects with its 1-based clause ordinal so the evaluator
+	// applies earlier DROP effects before checking a later ADD of the same
+	// object (for example DROP INDEX uk, ADD UNIQUE INDEX uk).
+	multiClause := len(s.Specs) > 1
 	for idx, spec := range s.Specs {
 		if spec == nil {
 			continue
 		}
-		reqStart := len(b.out.Requirements)
-		effStart := len(b.out.Effects)
-		b.myAlterSpec(spec, table, tableScope)
-		if idx > 0 && b.alterTouchesMutated(mutated, reqStart, effStart) {
-			b.invalidate("unsupported_sequential_alter_actions")
-			return
+		if multiClause {
+			b.clause = idx + 1
 		}
-		b.recordMutated(mutated, effStart)
+		b.myAlterSpec(spec, table, tableScope)
 	}
+	b.clause = 0
 }
 
 func (b *bpBuilder) myAlterSpec(spec *ast.AlterTableSpec, table astTableIdent, scope *astScope) {

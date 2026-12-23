@@ -2,6 +2,7 @@ package application
 
 import (
 	"context"
+	"sort"
 
 	"github.com/cookieY/YearningX/backend/internal/review/fingerprint"
 )
@@ -220,35 +221,142 @@ func (s *evaluatorState) evaluate(
 	if hasUnsupportedEngineCondition(statement.Facts, engine) {
 		return ValidityUnknown, ValidityReasonUnsupportedEngine, nil
 	}
-
-	before := make(map[fingerprint.ValidityObject]ValidityObjectFact, len(s.objects))
-	for object, fact := range s.objects {
-		before[object] = fact
+	if hasClauseOrdering(statement.Facts) {
+		return s.evaluateClauses(statement)
 	}
 
+	before := s.snapshotObjects()
 	uncertainObjects := map[fingerprint.ValidityObject]bool{}
 	skippedEffects := map[fingerprint.ValidityObject]fingerprint.ValidityCondition{}
-	var violations []PreconditionViolation
-	for _, requirement := range statement.Facts.Requirements {
-		if !validRequirement(requirement) {
-			return ValidityUnknown, ValidityReasonIncompleteStatement, nil
-		}
+	violations, stopStatus, stopReason := s.checkRequirements(
+		statement.Ordinal, before, statement.Facts.Requirements, uncertainObjects, skippedEffects,
+	)
+	if stopStatus != "" {
+		return stopStatus, stopReason, violations
+	}
+	if len(violations) > 0 {
+		return ValidityInvalid, ValidityReasonComplete, violations
+	}
 
+	if errReason := s.applyEffects(
+		statement,
+		statement.Facts.Effects,
+		before,
+		uncertainObjects,
+		skippedEffects,
+	); errReason != "" {
+		return ValidityUnknown, errReason, nil
+	}
+	return ValidityValid, ValidityReasonComplete, nil
+}
+
+// hasClauseOrdering reports whether the statement carries ALTER TABLE clause
+// ordinals. Single-clause statements keep the legacy flat evaluation path.
+func hasClauseOrdering(f fingerprint.StatementValidity) bool {
+	for _, requirement := range f.Requirements {
+		if requirement.Clause > 0 {
+			return true
+		}
+	}
+	for _, effect := range f.Effects {
+		if effect.Clause > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// evaluateClauses evaluates a multi-action ALTER TABLE in clause order: each
+// clause's requirements are checked against the state produced by earlier
+// clauses, then that clause's effects are applied before the next clause.
+func (s *evaluatorState) evaluateClauses(
+	statement StatementValidityAtOrdinal,
+) (ValidityStatus, ValidityReason, []PreconditionViolation) {
+	clauseSet := map[int]struct{}{}
+	for _, requirement := range statement.Facts.Requirements {
+		clauseSet[requirement.Clause] = struct{}{}
+	}
+	for _, effect := range statement.Facts.Effects {
+		clauseSet[effect.Clause] = struct{}{}
+	}
+	clauses := make([]int, 0, len(clauseSet))
+	for clause := range clauseSet {
+		clauses = append(clauses, clause)
+	}
+	sort.Ints(clauses)
+
+	uncertainObjects := map[fingerprint.ValidityObject]bool{}
+	for _, clause := range clauses {
+		before := s.snapshotObjects()
+		skippedEffects := map[fingerprint.ValidityObject]fingerprint.ValidityCondition{}
+		requirements := make([]fingerprint.ValidityRequirement, 0, len(statement.Facts.Requirements))
+		for _, requirement := range statement.Facts.Requirements {
+			if requirement.Clause == clause {
+				requirements = append(requirements, requirement)
+			}
+		}
+		violations, stopStatus, stopReason := s.checkRequirements(
+			statement.Ordinal, before, requirements, uncertainObjects, skippedEffects,
+		)
+		if stopStatus != "" {
+			return stopStatus, stopReason, violations
+		}
+		if len(violations) > 0 {
+			return ValidityInvalid, ValidityReasonComplete, violations
+		}
+		effects := make([]fingerprint.ValidityEffect, 0, len(statement.Facts.Effects))
+		for _, effect := range statement.Facts.Effects {
+			if effect.Clause == clause {
+				effects = append(effects, effect)
+			}
+		}
+		if len(effects) > 0 {
+			if errReason := s.applyEffects(statement, effects, before, uncertainObjects, skippedEffects); errReason != "" {
+				return ValidityUnknown, errReason, nil
+			}
+		}
+	}
+	return ValidityValid, ValidityReasonComplete, nil
+}
+
+func (s *evaluatorState) snapshotObjects() map[fingerprint.ValidityObject]ValidityObjectFact {
+	out := make(map[fingerprint.ValidityObject]ValidityObjectFact, len(s.objects))
+	for object, fact := range s.objects {
+		out[object] = fact
+	}
+	return out
+}
+
+// checkRequirements evaluates existence predicates against the current
+// evaluator state. A non-empty stopStatus is a terminal unknown/skipped result
+// that the caller must return immediately.
+func (s *evaluatorState) checkRequirements(
+	ordinal int32,
+	before map[fingerprint.ValidityObject]ValidityObjectFact,
+	requirements []fingerprint.ValidityRequirement,
+	uncertainObjects map[fingerprint.ValidityObject]bool,
+	skippedEffects map[fingerprint.ValidityObject]fingerprint.ValidityCondition,
+) ([]PreconditionViolation, ValidityStatus, ValidityReason) {
+	var violations []PreconditionViolation
+	for _, requirement := range requirements {
+		if !validRequirement(requirement) {
+			return nil, ValidityUnknown, ValidityReasonIncompleteStatement
+		}
 		fact, reason := s.get(before, requirement.Object)
 		if fact.State == ValidityFactUnknown {
 			if requirement.Object.Kind == fingerprint.ValidityObjectIndex &&
 				requirement.Object.ParentToken == "" &&
 				requirement.Object.SchemaToken != "" {
-				return ValiditySkipped, ValidityReasonUnmodeledSyntax, nil
+				return nil, ValiditySkipped, ValidityReasonUnmodeledSyntax
 			}
 			if conditionAllowsUnknown(requirement) {
 				uncertainObjects[requirement.Object] = true
 				continue
 			}
 			if len(violations) > 0 {
-				return ValidityInvalid, ValidityReasonComplete, violations
+				return violations, ValidityInvalid, ValidityReasonComplete
 			}
-			return ValidityUnknown, reason, nil
+			return nil, ValidityUnknown, reason
 		}
 		if fact.State == stateForRequirement(requirement.State) {
 			continue
@@ -262,36 +370,25 @@ func (s *evaluatorState) evaluate(
 			violationReason = ViolationRequiredAbsentObservedPresent
 		}
 		violations = append(violations, PreconditionViolation{
-			Ordinal: statement.Ordinal, Object: requirement.Object,
+			Ordinal: ordinal, Object: requirement.Object,
 			Required: requirement.State, Observed: fact.State,
 			Condition: requirement.Condition, Reason: violationReason,
 			EvidenceIDs: append([]string(nil), fact.EvidenceIDs...),
 		})
 	}
-	if len(violations) > 0 {
-		return ValidityInvalid, ValidityReasonComplete, violations
-	}
-
-	if errReason := s.applyEffects(
-		statement,
-		before,
-		uncertainObjects,
-		skippedEffects,
-	); errReason != "" {
-		return ValidityUnknown, errReason, nil
-	}
-	return ValidityValid, ValidityReasonComplete, nil
+	return violations, "", ""
 }
 
 func (s *evaluatorState) applyEffects(
 	statement StatementValidityAtOrdinal,
+	effects []fingerprint.ValidityEffect,
 	before map[fingerprint.ValidityObject]ValidityObjectFact,
 	uncertainObjects map[fingerprint.ValidityObject]bool,
 	skippedEffects map[fingerprint.ValidityObject]fingerprint.ValidityCondition,
 ) ValidityReason {
 	noOpCreateParents := map[fingerprint.ValidityObject]bool{}
 	unknownCreateParents := map[fingerprint.ValidityObject]bool{}
-	for _, effect := range statement.Facts.Effects {
+	for _, effect := range effects {
 		if !validEffect(effect) {
 			return ValidityReasonIncompleteStatement
 		}
@@ -446,8 +543,8 @@ func (s *evaluatorState) get(
 			return ValidityObjectFact{State: ValidityFactAbsent, Complete: true}, ""
 		}
 	}
-	// Requirements in one statement are atomic; effects from that statement
-	// are applied only after all requirements have been checked.
+	// s.objects carries the live state (including effects of earlier clauses);
+	// the before snapshot is a fallback for facts no longer present in it.
 	if fact, ok := before[object]; ok {
 		return fact, ""
 	}

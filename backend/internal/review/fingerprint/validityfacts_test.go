@@ -461,31 +461,69 @@ func TestValidityUnsupportedMergeIsParserFallback(t *testing.T) {
 	}
 }
 
-func TestValidityMultiActionAlterIsConservativelyIncomplete(t *testing.T) {
-	tests := []struct {
-		name   string
-		engine string
-		sql    string
-	}{
-		{
-			name:   "add then drop same column",
-			engine: "mysql",
-			sql:    "ALTER TABLE app.orders ADD COLUMN quantity int, DROP COLUMN quantity",
-		},
-		{
-			name:   "rename then change",
-			engine: "postgresql",
-			sql:    "ALTER TABLE app.orders RENAME COLUMN old_name TO new_name, CHANGE new_name newer_name int",
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			_, facts := analyzeValidityWithEngine(t, tt.engine, tt.sql)
-			if facts.Complete || facts.Unsupported == "" {
-				t.Fatalf("multi-action ALTER validity = %+v, want conservative unknown", facts)
+func TestValidityMultiActionAlterUsesClauseOrder(t *testing.T) {
+	t.Run("mysql drop index then add same unique index", func(t *testing.T) {
+		_, facts := analyzeValidityWithEngine(t, "mysql",
+			"ALTER TABLE `demo_table` DROP INDEX `uk_demo`, ADD UNIQUE INDEX `uk_demo` (`col_a`, `col_b`, `col_c`, `col_d`, `col_e`)")
+		if !facts.Complete || facts.Unsupported != "" {
+			t.Fatalf("drop then add same index validity = %+v, want complete", facts)
+		}
+		var dropReq, addReq *ValidityRequirement
+		for i := range facts.Requirements {
+			r := &facts.Requirements[i]
+			if r.Object.Kind != ValidityObjectIndex {
+				continue
 			}
-		})
-	}
+			if r.Clause == 1 && r.State == ValidityRequirementPresent {
+				dropReq = r
+			}
+			if r.Clause == 2 && r.State == ValidityRequirementAbsent {
+				addReq = r
+			}
+		}
+		if dropReq == nil || addReq == nil {
+			t.Fatalf("missing clause-ordered index requirements: %+v", facts.Requirements)
+		}
+		if dropReq.Object != addReq.Object {
+			t.Fatalf("drop/add index objects differ: drop=%+v add=%+v", dropReq.Object, addReq.Object)
+		}
+		var dropEff, addEff *ValidityEffect
+		for i := range facts.Effects {
+			e := &facts.Effects[i]
+			if e.Object != dropReq.Object {
+				continue
+			}
+			if e.Clause == 1 && e.Action == ValidityEffectDrop {
+				dropEff = e
+			}
+			if e.Clause == 2 && e.Action == ValidityEffectCreate {
+				addEff = e
+			}
+		}
+		if dropEff == nil || addEff == nil {
+			t.Fatalf("missing clause-ordered index effects: %+v", facts.Effects)
+		}
+	})
+	t.Run("mysql add then drop same column is modeled in clause order", func(t *testing.T) {
+		_, facts := analyzeValidityWithEngine(t, "mysql",
+			"ALTER TABLE app.orders ADD COLUMN quantity int, DROP COLUMN quantity")
+		if !facts.Complete || facts.Unsupported != "" {
+			t.Fatalf("multi-action ALTER validity = %+v, want complete ordered model", facts)
+		}
+		if len(facts.Requirements) != 3 || facts.Requirements[1].Clause != 1 || facts.Requirements[2].Clause != 2 {
+			t.Fatalf("clause ordinals = %+v", facts.Requirements)
+		}
+		if len(facts.Effects) != 2 || facts.Effects[0].Clause != 1 || facts.Effects[1].Clause != 2 {
+			t.Fatalf("clause effects = %+v", facts.Effects)
+		}
+	})
+	t.Run("postgresql unsupported change syntax stays incomplete", func(t *testing.T) {
+		_, facts := analyzeValidityWithEngine(t, "postgresql",
+			"ALTER TABLE app.orders RENAME COLUMN old_name TO new_name, CHANGE new_name newer_name int")
+		if facts.Complete || facts.Unsupported == "" {
+			t.Fatalf("unsupported PostgreSQL syntax validity = %+v, want incomplete", facts)
+		}
+	})
 }
 
 func TestValidityAlterConstraintsModelConstraintObjects(t *testing.T) {

@@ -342,6 +342,76 @@ func TestPreconditionEvaluatorUsesOrderedEffects(t *testing.T) {
 	}
 }
 
+func TestPreconditionEvaluatorAppliesAlterClauseDropBeforeAdd(t *testing.T) {
+	tableReq := requirePresent(preconditionTable)
+	dropReq := requirePresent(preconditionIndex)
+	dropReq.Clause = 1
+	dropEff := dropEffect(preconditionIndex)
+	dropEff.Clause = 1
+	addReq := requireAbsent(preconditionIndex)
+	addReq.Clause = 2
+	addEff := createEffect(preconditionIndex)
+	addEff.Clause = 2
+
+	dropThenAdd := StatementValidityAtOrdinal{
+		Ordinal: 1,
+		Facts: fingerprint.StatementValidity{
+			Complete:            true,
+			DefinitionsComplete: true,
+			Operation:           fingerprint.ValidityOperationAlter,
+			Requirements:        []fingerprint.ValidityRequirement{tableReq, dropReq, addReq},
+			Effects:             []fingerprint.ValidityEffect{dropEff, addEff},
+		},
+	}
+	presentFacts := ValidityFactIndex{
+		preconditionTable: {State: ValidityFactPresent, Complete: true},
+		preconditionIndex: {State: ValidityFactPresent, Complete: true, EvidenceIDs: []string{"ev-index"}},
+	}
+	result := evaluateValidity(t, ValidityProgram{Complete: true, Statements: []StatementValidityAtOrdinal{dropThenAdd}}, presentFacts)
+	if result.Status != ValidityValid || len(result.Violations) != 0 {
+		t.Fatalf("drop then add same index = %+v, want valid", result)
+	}
+
+	// The DROP requirement is still checked before the ADD clause runs.
+	absentFacts := ValidityFactIndex{
+		preconditionTable: {State: ValidityFactPresent, Complete: true},
+		preconditionIndex: {State: ValidityFactAbsent, Complete: true, EvidenceIDs: []string{"ev-index-absent"}},
+	}
+	absentResult := evaluateValidity(t, ValidityProgram{Complete: true, Statements: []StatementValidityAtOrdinal{dropThenAdd}}, absentFacts)
+	if absentResult.Status != ValidityInvalid || len(absentResult.Violations) != 1 ||
+		absentResult.Violations[0].Reason != ViolationRequiredPresentObservedAbsent {
+		t.Fatalf("drop on absent index = %+v, want invalid required-present", absentResult)
+	}
+
+	// A later clause observes the effect of an earlier clause.
+	addReq1 := requireAbsent(preconditionIndex)
+	addReq1.Clause = 1
+	addReq2 := requireAbsent(preconditionIndex)
+	addReq2.Clause = 2
+	createEff1 := createEffect(preconditionIndex)
+	createEff1.Clause = 1
+	createEff2 := createEffect(preconditionIndex)
+	createEff2.Clause = 2
+	addTwice := StatementValidityAtOrdinal{
+		Ordinal: 1,
+		Facts: fingerprint.StatementValidity{
+			Complete:            true,
+			DefinitionsComplete: true,
+			Operation:           fingerprint.ValidityOperationAlter,
+			Requirements:        []fingerprint.ValidityRequirement{tableReq, addReq1, addReq2},
+			Effects:             []fingerprint.ValidityEffect{createEff1, createEff2},
+		},
+	}
+	createResult := evaluateValidity(t, ValidityProgram{Complete: true, Statements: []StatementValidityAtOrdinal{addTwice}}, ValidityFactIndex{
+		preconditionTable: {State: ValidityFactPresent, Complete: true},
+		preconditionIndex: {State: ValidityFactAbsent, Complete: true},
+	})
+	if createResult.Status != ValidityInvalid || len(createResult.Violations) != 1 ||
+		createResult.Violations[0].Reason != ViolationRequiredAbsentObservedPresent {
+		t.Fatalf("create then duplicate create = %+v, want invalid required-absent", createResult)
+	}
+}
+
 func TestPreconditionEvaluatorRejectsDuplicateCreate(t *testing.T) {
 	program := ValidityProgram{
 		Complete: true,
