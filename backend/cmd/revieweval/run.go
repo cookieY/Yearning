@@ -25,26 +25,27 @@ import (
 )
 
 type evalRunRecord struct {
-	RunID           string                               `json:"run_id,omitempty"`
-	CaseID          string                               `json:"case_id"`
-	FlowName        string                               `json:"flow_name"`
-	Round           int                                  `json:"round"`
-	State           string                               `json:"state"`
-	ErrCode         int32                                `json:"err_code"`
-	FailureReason   string                               `json:"failure_reason"`
-	GatePassed      bool                                 `json:"gate_passed"`
-	GateReasonCodes []string                             `json:"gate_reason_codes"`
-	HighestSeverity string                               `json:"highest_severity"`
-	StatementCount  int64                                `json:"statement_count"`
-	Findings        []application.FindingView            `json:"findings"`
-	ToolCalls       []application.StandaloneEvalToolCall `json:"tool_calls"`
-	Evidence        []application.StandaloneEvalEvidence `json:"evidence"`
-	Usage           application.StandaloneEvalUsage      `json:"usage"`
-	Summary         string                               `json:"summary"`
-	LatencyMS       int64                                `json:"latency_ms"`
-	HarnessMiss     bool                                 `json:"harness_miss"`
-	HarnessMissKeys []string                             `json:"harness_miss_keys"`
-	WireTurns       []evalharness.WireTurnTrace          `json:"wire_turns,omitempty"`
+	RunID             string                               `json:"run_id,omitempty"`
+	CaseID            string                               `json:"case_id"`
+	FlowName          string                               `json:"flow_name"`
+	Round             int                                  `json:"round"`
+	State             string                               `json:"state"`
+	ErrCode           int32                                `json:"err_code"`
+	FailureReason     string                               `json:"failure_reason"`
+	GatePassed        bool                                 `json:"gate_passed"`
+	GateReasonCodes   []string                             `json:"gate_reason_codes"`
+	HighestSeverity   string                               `json:"highest_severity"`
+	StatementCount    int64                                `json:"statement_count"`
+	Findings          []application.FindingView            `json:"findings"`
+	ToolCalls         []application.StandaloneEvalToolCall `json:"tool_calls"`
+	Evidence          []application.StandaloneEvalEvidence `json:"evidence"`
+	Usage             application.StandaloneEvalUsage      `json:"usage"`
+	Summary           string                               `json:"summary"`
+	LatencyMS         int64                                `json:"latency_ms"`
+	ShardingTelemetry *application.RuleShardingTelemetry   `json:"sharding_telemetry,omitempty"`
+	HarnessMiss       bool                                 `json:"harness_miss"`
+	HarnessMissKeys   []string                             `json:"harness_miss_keys"`
+	WireTurns         []evalharness.WireTurnTrace          `json:"wire_turns,omitempty"`
 }
 
 func cmdRun(args []string) error {
@@ -71,6 +72,10 @@ func cmdRun(args []string) error {
 	captureBodies := fs.Bool("capture-bodies", false, "Include normalized request JSON and raw response body in wire_turns")
 	allowEmptyBinding := fs.Bool("allow-empty-binding", false, "Allow empty stage schema binding (for negative/out-of-scope suites)")
 	allowLoopback := fs.Bool("allow-loopback-datasource", true, "Allow loopback datasource targets in --live-db mode")
+	enableRuleSharding := fs.Bool("enable-rule-sharding", false, "Enable exclusive rule sharding and independent non-blocking <exp> track")
+	skillShardSize := fs.Int("skill-shard-size", 0, "Override skill_shard_size (20..30; 0 keeps template/default)")
+	expShardSize := fs.Int("exp-shard-size", 0, "Override exp_shard_size (10..30; 0 keeps template/default)")
+	maxShardConcurrency := fs.Int("max-shard-concurrency", 0, "Override max_shard_concurrency (1..4; 0 keeps template/default)")
 	only := fs.String("only", "", "Comma-separated case IDs to run")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -127,6 +132,38 @@ func cmdRun(args []string) error {
 	for k, v := range tpl.Configuration {
 		cfgMap[k] = v
 	}
+	if *enableRuleSharding {
+		cfgMap[provider.ConfigKeyEnableRuleSharding] = true
+	}
+	if *skillShardSize < 0 {
+		return fmt.Errorf("--skill-shard-size must be >= 0, got %d", *skillShardSize)
+	}
+	if *expShardSize < 0 {
+		return fmt.Errorf("--exp-shard-size must be >= 0, got %d", *expShardSize)
+	}
+	if *maxShardConcurrency < 0 {
+		return fmt.Errorf("--max-shard-concurrency must be >= 0, got %d", *maxShardConcurrency)
+	}
+	if *skillShardSize > 0 {
+		cfgMap[provider.ConfigKeySkillShardSize] = float64(*skillShardSize)
+	}
+	if *expShardSize > 0 {
+		cfgMap[provider.ConfigKeyExpShardSize] = float64(*expShardSize)
+	}
+	if *maxShardConcurrency > 0 {
+		cfgMap[provider.ConfigKeyMaxShardConcurrency] = float64(*maxShardConcurrency)
+	}
+	// Validate user-facing configuration keys while preserving bundle's system-managed structured_output_mode.
+	validateCfg := make(map[string]any, len(cfgMap))
+	for k, v := range cfgMap {
+		if k != provider.ConfigKeyOutputMode {
+			validateCfg[k] = v
+		}
+	}
+	if err := application.ValidateProviderConfiguration(validateCfg); err != nil {
+		return fmt.Errorf("invalid provider configuration: %w", err)
+	}
+	effSharding := provider.ResolveRuleShardingConfig(cfgMap)
 	effProfile := *providerTpl
 	if v, ok := cfgMap["system_prompt_profile"].(string); ok && v != "" {
 		effProfile = v
@@ -365,6 +402,7 @@ func cmdRun(args []string) error {
 					rec.Usage = res.Usage
 					rec.Summary = res.Summary
 					rec.LatencyMS = res.LatencyMS
+					rec.ShardingTelemetry = res.ShardingTelemetry
 				}
 				missKeys := missTracker.Keys()
 				if len(missKeys) > 0 {
@@ -392,23 +430,27 @@ func cmdRun(args []string) error {
 		suiteLabel = inferSuiteName(*corpusPath)
 	}
 	meta := map[string]any{
-		"suite":              suiteLabel,
-		"bundle_path":        *bundlePath,
-		"bundle_version":     bundle.BundleVersion,
-		"bundle_git_sha":     bundle.GitSHA,
-		"bundle_git_dirty":   bundle.GitDirty,
-		"policy_digest":      bundle.PolicyDigest,
-		"mode":               map[bool]string{true: "live-db", false: "replay"}[*liveDB],
-		"provider_template":  *providerTpl,
-		"prompt_profile":     effProfile,
-		"model":              mName,
-		"base_url":           *baseURL,
-		"rounds":             *rounds,
-		"cases_selected":     len(cases),
-		"cases_executed":     totalExecuted,
-		"harness_miss_count": totalMisses,
-		"valid":              totalMisses == 0,
-		"finished_at":        time.Now().UTC().Format(time.RFC3339),
+		"suite":                 suiteLabel,
+		"bundle_path":           *bundlePath,
+		"bundle_version":        bundle.BundleVersion,
+		"bundle_git_sha":        bundle.GitSHA,
+		"bundle_git_dirty":      bundle.GitDirty,
+		"policy_digest":         bundle.PolicyDigest,
+		"mode":                  map[bool]string{true: "live-db", false: "replay"}[*liveDB],
+		"provider_template":     *providerTpl,
+		"prompt_profile":        effProfile,
+		"model":                 mName,
+		"base_url":              *baseURL,
+		"enable_rule_sharding":  effSharding.Enabled,
+		"skill_shard_size":      effSharding.SkillShardSize,
+		"exp_shard_size":        effSharding.ExpShardSize,
+		"max_shard_concurrency": effSharding.MaxShardConcurrency,
+		"rounds":                *rounds,
+		"cases_selected":        len(cases),
+		"cases_executed":        totalExecuted,
+		"harness_miss_count":    totalMisses,
+		"valid":                 totalMisses == 0,
+		"finished_at":           time.Now().UTC().Format(time.RFC3339),
 	}
 	metaRaw, _ := json.MarshalIndent(meta, "", "  ")
 	_ = os.WriteFile(filepath.Join(*outDir, "run_meta.json"), append(metaRaw, '\n'), 0o644)

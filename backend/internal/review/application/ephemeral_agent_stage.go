@@ -35,7 +35,12 @@ func (r *AgentRunner) ExecuteEphemeralRun(ctx context.Context, er *EphemeralRun)
 			zap.String("phase", "grouping"), zap.Int32("code", failureCodeOf(groupErr)),
 			zap.String("name", failureNameOf(groupErr)),
 			zap.String("error", groupErr.Error()))
-		r.ephemeralFinish(er, domain.RunEventFailed, failureCodeOf(groupErr), failureNameOf(groupErr))
+		failName := failureNameOf(groupErr)
+		var de *domain.Error
+		if errors.As(groupErr, &de) && strings.HasPrefix(de.Detail, "mixed_statement_kinds:") {
+			failName = de.Detail
+		}
+		r.ephemeralFinish(er, domain.RunEventFailed, failureCodeOf(groupErr), failName)
 		return
 	}
 	reviewErr := r.ephemeralReview(ctx, er)
@@ -409,9 +414,10 @@ func ephemeralCommitStage(s *Services, er *EphemeralRun, snap *persistence.Stage
 			Evidence: append([]string(nil), f.evidence...), CreatedAt: baseTime.Add(-time.Duration(i) * time.Microsecond),
 		})
 	}
-	// Reseal normalized context (accepted_summary/execution_validity/provenance).
+	// Reseal normalized context (accepted_summary/execution_validity/rule_sharding/provenance).
 	validityProof, hasValidityProof := out.summary["execution_validity"]
-	if out.acceptedSummary != "" || hasValidityProof || len(provenance) > 0 {
+	ruleSharding, hasRuleSharding := out.summary["rule_sharding"]
+	if out.acceptedSummary != "" || hasValidityProof || hasRuleSharding || len(provenance) > 0 {
 		contextValue, oerr := openStageReviewContext(s.Crypter, er.ID, snap.StagePosition, crypto.Envelope{
 			Ciphertext: snap.NormalizedContextCiphertext,
 			Nonce:      snap.NormalizedContextNonce,
@@ -427,6 +433,9 @@ func ephemeralCommitStage(s *Services, er *EphemeralRun, snap *persistence.Stage
 		}
 		if hasValidityProof {
 			contextValue["execution_validity"] = validityProof
+		}
+		if hasRuleSharding {
+			contextValue["rule_sharding"] = ruleSharding
 		}
 		contextValue["finding_provenance"] = provenance
 		env, serr := sealStageReviewContext(s.Crypter, er.ID, snap.StagePosition, contextValue)

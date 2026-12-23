@@ -335,12 +335,15 @@ func (s *Services) newEphemeralRun(
 		syntaxValidated bool
 	)
 	if len(in.SQL) <= ephemeralSyncSyntaxCheckMaxBytes {
-		cnt, cntErr := s.countAndValidateStatements(in.SQL, profile)
+		cnt, firstDDL, firstDML, cntErr := s.validateStatementsAndKinds(in.SQL, profile)
 		if cntErr != nil {
 			return nil, cntErr
 		}
 		if cnt < 1 || cnt > 100000 {
 			return nil, domain.ErrBatchTooLarge
+		}
+		if firstDDL > 0 && firstDML > 0 {
+			return nil, mixedStatementKindsPrecheckError(firstDDL, firstDML)
 		}
 		statementCnt = cnt
 		syntaxValidated = true

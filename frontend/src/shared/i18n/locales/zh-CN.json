@@ -168,6 +168,7 @@
     "AI_PROVIDER_FAILED": "AI服务暂不可用，请稍后重试。",
     "REVIEW_TOOL_FAILED": "审核工具执行失败，预审未完成。",
     "SUBMISSION_GATE_FAILED": "提交流程未通过审核门禁。",
+    "mixedStatementKinds": "不支持 DDL（第 {{ddl}} 条）与 DML（第 {{dml}} 条）混单，请拆分为独立工单后重新预审。",
     "FLOW_GRANT_REVOKED": "流程授权已撤销，请联系管理员。",
     "QUERY_TIMEOUT": "查询超时，请收窄条件或稍后重试。",
     "ADMIN_IMMUTABLE": "内置管理员信息不可修改。",
@@ -1456,7 +1457,18 @@
           "ai-assistant": "AI SQL 助手",
           "ai-diagnose": "慢 SQL 诊断",
           "prompttool_ai": "审核技能 AI 辅助"
-        }
+        },
+        "enableRuleSharding": "启用互斥规则分片并发",
+        "ruleShardingHint": "默认关闭。推荐仅用于本地中小参数模型（如 Vigil-4B / san profile），将高密度强制规则互斥切分并将经验规则拆至独立非阻断轨以提升召回率。",
+        "skillShardSize": "强制规则分片大小",
+        "skillShardSizeRange": "20 – 30（默认 25）",
+        "skillShardSizeInvalid": "强制规则分片大小须为 20 – 30 之间的整数。",
+        "expShardSize": "经验规则分片大小",
+        "expShardSizeRange": "10 – 30（默认 20）",
+        "expShardSizeInvalid": "经验规则分片大小须为 10 – 30 之间的整数。",
+        "maxShardConcurrency": "最大分片并发度",
+        "maxShardConcurrencyRange": "1 – 4（默认 4，硬上限 4）",
+        "maxShardConcurrencyInvalid": "最大分片并发度须为 1 – 4 之间的整数。"
       },
       "pricing": {
         "empty": "尚未配置参考费率版本。",

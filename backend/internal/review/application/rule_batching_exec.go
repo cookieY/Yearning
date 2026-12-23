@@ -11,10 +11,10 @@ import (
 	"github.com/cookieY/YearningX/backend/internal/review/privacy"
 	"github.com/cookieY/YearningX/backend/internal/review/provider"
 	"github.com/cookieY/YearningX/backend/internal/review/tool"
+	"golang.org/x/sync/errgroup"
 	"gorm.io/gorm"
 	"sort"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"time"
 )
@@ -513,6 +513,10 @@ type ruleBatchResult struct {
 	hardEvidenceIncomplete bool
 	toolExecHardIncomplete bool
 	incompleteReason       string
+	degradedExp            bool
+	latencyMS              int64
+	promptTokens           int64
+	completionTokens       int64
 	err                    error
 }
 
@@ -537,6 +541,7 @@ type stageBatchExecInput struct {
 	deadline       time.Time
 	store          *stageEvidenceStore
 	baseIncomplete bool
+	maxConcurrency int
 }
 
 // executeRuleBatches executes partitioned rule batches with bounded concurrency,
@@ -560,44 +565,45 @@ func (r *AgentRunner) executeStageWorkItems(
 	items []stageWorkItem,
 ) ([]ruleBatchResult, error) {
 	results := make([]ruleBatchResult, len(items))
-	batchCtx, cancelBatches := context.WithCancel(ctx)
-	defer cancelBatches()
+	eg, batchCtx := errgroup.WithContext(ctx)
 
 	var modelCallSeq atomic.Int64
-	concurrency := min(len(items), maxConcurrentRuleBatches)
+	limit := in.maxConcurrency
+	if limit <= 0 {
+		limit = maxConcurrentRuleBatches
+	}
+	if limit > provider.MaxMaxShardConcurrency {
+		limit = provider.MaxMaxShardConcurrency
+	}
+	concurrency := min(len(items), limit)
 	if concurrency < 1 {
 		concurrency = 1
 	}
-	sem := make(chan struct{}, concurrency)
+	eg.SetLimit(concurrency)
 
-	var wg sync.WaitGroup
 	for idx := range items {
 		itemIdx := idx
 		item := items[idx]
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			select {
-			case sem <- struct{}{}:
-				defer func() { <-sem }()
-			case <-batchCtx.Done():
-				results[itemIdx] = ruleBatchResult{err: batchCtx.Err()}
-				return
-			}
+		eg.Go(func() error {
 			res := r.executeSingleWorkItem(batchCtx, in, item, &modelCallSeq)
 			results[itemIdx] = res
 			if res.err != nil {
-				cancelBatches()
+				// Independent <exp> shards degrade gracefully without cancelling <skill> siblings.
+				if item.batch.shardKind == ruleShardExp {
+					results[itemIdx].degradedExp = true
+					return nil
+				}
+				return res.err
 			}
-		}()
+			return nil
+		})
 	}
-	wg.Wait()
+	_ = eg.Wait()
 
-	// Check for fatal errors in deterministic item order. Prefer the root cause
-	// error over sibling context.Canceled errors triggered by cancelBatches.
+	// Check fatal non-<exp> errors in deterministic item order, preferring root cause over canceled siblings.
 	var firstErr error
-	for _, res := range results {
-		if res.err == nil {
+	for i, res := range results {
+		if res.err == nil || items[i].batch.shardKind == ruleShardExp {
 			continue
 		}
 		if firstErr == nil {

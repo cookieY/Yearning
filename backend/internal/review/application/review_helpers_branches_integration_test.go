@@ -49,7 +49,7 @@ func TestFakeRunnerPureHelpers_CoverageBoost(t *testing.T) {
 			t.Fatalf("expected dml for %s, got %q", op, got)
 		}
 	}
-	for _, op := range []string{"create", "alter", "drop", "truncate", "rename"} {
+	for _, op := range []string{"create", "alter", "drop", "truncate", "rename", "comment"} {
 		if got := fingerprint.StatementClassOf(op); got != "ddl" {
 			t.Fatalf("expected ddl for %s, got %q", op, got)
 		}

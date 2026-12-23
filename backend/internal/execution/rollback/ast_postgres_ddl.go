@@ -68,6 +68,8 @@ func analyzePostgresWithAST(defaultSchema, rawSQL, trimmed string) (*ParsedState
 		return analyzePostgresRenameAST(defaultSchema, rawSQL, trimmed, stmtNode.GetRenameStmt())
 	case stmtNode.GetAlterTableStmt() != nil:
 		return analyzePostgresAlterTableAST(defaultSchema, rawSQL, trimmed, stmtNode.GetAlterTableStmt())
+	case stmtNode.GetCommentStmt() != nil:
+		return analyzePostgresCommentAST(defaultSchema, rawSQL, trimmed, stmtNode.GetCommentStmt())
 	default:
 		return nil, &CapabilityError{
 			Reason:  "unsupported_postgres_ast_statement",
@@ -402,6 +404,69 @@ func analyzePostgresRenameAST(defaultSchema, rawSQL, trimmed string, stmt *pgnod
 		return nil, &CapabilityError{
 			Reason:  "unsupported_rename_object",
 			Message: "only RENAME TABLE and RENAME COLUMN are supported when rollback protection is enabled",
+		}
+	}
+}
+
+func analyzePostgresCommentAST(defaultSchema, rawSQL, trimmed string, stmt *pgnode.CommentStmt) (*ParsedStatement, error) {
+	items := stmt.GetObject().GetList().GetItems()
+	parts := make([]string, 0, len(items))
+	for _, it := range items {
+		s := it.GetString_()
+		if s == nil || s.GetSval() == "" {
+			return nil, &CapabilityError{
+				Reason:  "unsupported_postgres_comment_target",
+				Message: "only COMMENT ON TABLE and COMMENT ON COLUMN are supported when rollback protection is enabled",
+			}
+		}
+		parts = append(parts, s.GetSval())
+	}
+	switch stmt.GetObjtype() {
+	case pgnode.ObjectType_OBJECT_TABLE:
+		if len(parts) != 1 && len(parts) != 2 {
+			return nil, &CapabilityError{
+				Reason:  "unsupported_postgres_comment_target",
+				Message: "only COMMENT ON TABLE and COMMENT ON COLUMN are supported when rollback protection is enabled",
+			}
+		}
+		schema, explicit, table := defaultSchema, false, parts[0]
+		if len(parts) == 2 {
+			schema, explicit, table = parts[0], true, parts[1]
+		}
+		return &ParsedStatement{
+			RawSQL:         rawSQL,
+			TrimmedSQL:     trimmed,
+			OperationType:  OperationTypeDDL,
+			Kind:           KindCommentTable,
+			SchemaName:     schema,
+			SchemaExplicit: explicit,
+			TableName:      table,
+		}, nil
+	case pgnode.ObjectType_OBJECT_COLUMN:
+		if len(parts) != 2 && len(parts) != 3 {
+			return nil, &CapabilityError{
+				Reason:  "unsupported_postgres_comment_target",
+				Message: "only COMMENT ON TABLE and COMMENT ON COLUMN are supported when rollback protection is enabled",
+			}
+		}
+		schema, explicit, table, col := defaultSchema, false, parts[0], parts[1]
+		if len(parts) == 3 {
+			schema, explicit, table, col = parts[0], true, parts[1], parts[2]
+		}
+		return &ParsedStatement{
+			RawSQL:         rawSQL,
+			TrimmedSQL:     trimmed,
+			OperationType:  OperationTypeDDL,
+			Kind:           KindCommentColumn,
+			SchemaName:     schema,
+			SchemaExplicit: explicit,
+			TableName:      table,
+			ColumnName:     col,
+		}, nil
+	default:
+		return nil, &CapabilityError{
+			Reason:  "unsupported_postgres_comment_target",
+			Message: "only COMMENT ON TABLE and COMMENT ON COLUMN are supported when rollback protection is enabled",
 		}
 	}
 }

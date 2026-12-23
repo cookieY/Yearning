@@ -50,11 +50,11 @@ func FirstOperationSlice(sql []byte) []byte {
 }
 
 // StatementClassOf classifies a SQL operation verb into the persisted statement_kind
-// domain ("ddl" for CREATE/ALTER/DROP/TRUNCATE/RENAME; "dml" for all other verbs,
+// domain ("ddl" for CREATE/ALTER/DROP/TRUNCATE/RENAME/COMMENT; "dml" for all other verbs,
 // including DML, SELECT/CTE reads, and GRANT/REVOKE).
 func StatementClassOf(op string) string {
 	switch strings.ToLower(op) {
-	case "create", "alter", "drop", "truncate", "rename":
+	case "create", "alter", "drop", "truncate", "rename", "comment":
 		return "ddl"
 	default:
 		return "dml"

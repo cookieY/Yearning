@@ -28,6 +28,10 @@ export interface ProviderParamErrorState {
   contextWindow: string | null;
   temperature: string | null;
   allowedHeads: string | null;
+  enableRuleSharding: string | null;
+  skillShardSize: string | null;
+  expShardSize: string | null;
+  maxShardConcurrency: string | null;
 }
 
 export function ProviderGenerationTabContent({
@@ -313,6 +317,150 @@ export function ProviderGenerationTabContent({
           <p className="text-destructive text-xs" data-testid="provider-gen-allowed-heads-error">
             {paramErrors.allowedHeads}
           </p>
+        )}
+      </div>
+      <div className="flex flex-col gap-2 rounded-md border border-border p-3" data-testid="provider-gen-rule-sharding-section">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Checkbox
+              id="provider-gen-enable-rule-sharding"
+              checked={form.enableRuleSharding}
+              onCheckedChange={(checked) => {
+                setParamErrors((current) => ({
+                  ...current,
+                  enableRuleSharding: null,
+                  skillShardSize: null,
+                  expShardSize: null,
+                  maxShardConcurrency: null,
+                }));
+                setForm((prev) => ({ ...prev, enableRuleSharding: checked }));
+              }}
+              data-testid="provider-gen-enable-rule-sharding"
+            />
+            <Label htmlFor="provider-gen-enable-rule-sharding" className="cursor-pointer font-medium">
+              {t("admin.providers.gen.enableRuleSharding")}
+            </Label>
+          </div>
+          <ParamRevertButton
+            dirty={form.enableRuleSharding !== form.initialParams.enableRuleSharding}
+            testId="provider-gen-enable-rule-sharding-revert"
+            onRevert={() => {
+              setParamErrors((current) => ({ ...current, enableRuleSharding: null }));
+              setForm((prev) => ({ ...prev, enableRuleSharding: prev.initialParams.enableRuleSharding }));
+            }}
+          />
+        </div>
+        <p className="text-muted-foreground text-xs">{t("admin.providers.gen.ruleShardingHint")}</p>
+        {paramErrors.enableRuleSharding !== null && (
+          <p className="text-destructive text-xs" data-testid="provider-gen-enable-rule-sharding-error">
+            {paramErrors.enableRuleSharding}
+          </p>
+        )}
+        {form.enableRuleSharding && (
+          <div className="mt-1 grid grid-cols-1 gap-3 sm:grid-cols-3">
+            <div className="flex flex-col gap-1">
+              <div className="flex items-center justify-between gap-1">
+                <Label htmlFor="provider-gen-skill-shard-size" className="text-xs">
+                  {t("admin.providers.gen.skillShardSize")}
+                </Label>
+                <ParamRevertButton
+                  dirty={form.skillShardSize !== form.initialParams.skillShardSize}
+                  testId="provider-gen-skill-shard-size-revert"
+                  onRevert={() => {
+                    setParamErrors((current) => ({ ...current, skillShardSize: null }));
+                    setForm((prev) => ({ ...prev, skillShardSize: prev.initialParams.skillShardSize }));
+                  }}
+                />
+              </div>
+              <NumberInput
+                id="provider-gen-skill-shard-size"
+                min={20}
+                max={30}
+                value={form.skillShardSize}
+                onChange={(event) => {
+                  setParamErrors((current) => ({ ...current, skillShardSize: null }));
+                  setForm((prev) => ({ ...prev, skillShardSize: event.target.value }));
+                }}
+                aria-invalid={paramErrors.skillShardSize !== null}
+                data-testid="provider-gen-skill-shard-size"
+                className="font-mono"
+              />
+              <span className="text-muted-foreground text-[11px]">{t("admin.providers.gen.skillShardSizeRange")}</span>
+              {paramErrors.skillShardSize !== null && (
+                <p className="text-destructive text-xs" data-testid="provider-gen-skill-shard-size-error">
+                  {paramErrors.skillShardSize}
+                </p>
+              )}
+            </div>
+            <div className="flex flex-col gap-1">
+              <div className="flex items-center justify-between gap-1">
+                <Label htmlFor="provider-gen-exp-shard-size" className="text-xs">
+                  {t("admin.providers.gen.expShardSize")}
+                </Label>
+                <ParamRevertButton
+                  dirty={form.expShardSize !== form.initialParams.expShardSize}
+                  testId="provider-gen-exp-shard-size-revert"
+                  onRevert={() => {
+                    setParamErrors((current) => ({ ...current, expShardSize: null }));
+                    setForm((prev) => ({ ...prev, expShardSize: prev.initialParams.expShardSize }));
+                  }}
+                />
+              </div>
+              <NumberInput
+                id="provider-gen-exp-shard-size"
+                min={10}
+                max={30}
+                value={form.expShardSize}
+                onChange={(event) => {
+                  setParamErrors((current) => ({ ...current, expShardSize: null }));
+                  setForm((prev) => ({ ...prev, expShardSize: event.target.value }));
+                }}
+                aria-invalid={paramErrors.expShardSize !== null}
+                data-testid="provider-gen-exp-shard-size"
+                className="font-mono"
+              />
+              <span className="text-muted-foreground text-[11px]">{t("admin.providers.gen.expShardSizeRange")}</span>
+              {paramErrors.expShardSize !== null && (
+                <p className="text-destructive text-xs" data-testid="provider-gen-exp-shard-size-error">
+                  {paramErrors.expShardSize}
+                </p>
+              )}
+            </div>
+            <div className="flex flex-col gap-1">
+              <div className="flex items-center justify-between gap-1">
+                <Label htmlFor="provider-gen-max-shard-concurrency" className="text-xs">
+                  {t("admin.providers.gen.maxShardConcurrency")}
+                </Label>
+                <ParamRevertButton
+                  dirty={form.maxShardConcurrency !== form.initialParams.maxShardConcurrency}
+                  testId="provider-gen-max-shard-concurrency-revert"
+                  onRevert={() => {
+                    setParamErrors((current) => ({ ...current, maxShardConcurrency: null }));
+                    setForm((prev) => ({ ...prev, maxShardConcurrency: prev.initialParams.maxShardConcurrency }));
+                  }}
+                />
+              </div>
+              <NumberInput
+                id="provider-gen-max-shard-concurrency"
+                min={1}
+                max={4}
+                value={form.maxShardConcurrency}
+                onChange={(event) => {
+                  setParamErrors((current) => ({ ...current, maxShardConcurrency: null }));
+                  setForm((prev) => ({ ...prev, maxShardConcurrency: event.target.value }));
+                }}
+                aria-invalid={paramErrors.maxShardConcurrency !== null}
+                data-testid="provider-gen-max-shard-concurrency"
+                className="font-mono"
+              />
+              <span className="text-muted-foreground text-[11px]">{t("admin.providers.gen.maxShardConcurrencyRange")}</span>
+              {paramErrors.maxShardConcurrency !== null && (
+                <p className="text-destructive text-xs" data-testid="provider-gen-max-shard-concurrency-error">
+                  {paramErrors.maxShardConcurrency}
+                </p>
+              )}
+            </div>
+          </div>
         )}
       </div>
     </div>

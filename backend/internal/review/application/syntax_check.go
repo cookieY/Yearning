@@ -106,35 +106,60 @@ func (v *statementSyntaxValidator) ValidateStatementWithLex(ordinal int, st chan
 	return nil
 }
 
+func mixedStatementKindsPrecheckError(firstDDL, firstDML int) error {
+	return &domain.Error{
+		Code: 1001,
+		Name: "VALIDATION_FAILED",
+		Detail: fmt.Sprintf(
+			"mixed_statement_kinds: DDL (statement #%d) and DML (statement #%d) cannot be mixed in one change order; please split into separate orders",
+			firstDDL, firstDML,
+		),
+	}
+}
+
 // countAndValidateStatements splits SQL by dialect profile, enforces batch statement count bounds,
 // and validates statement syntax using the dialect-native AST parser (TiDB parser for MySQL-family
 // dialects and official libpg_query for PostgreSQL-family dialects). Any syntax error fails fast
 // with 2003 SQL_PARSE_FAILED before invoking AI review providers.
 func (s *Services) countAndValidateStatements(sql []byte, profile fingerprint.Profile) (int, error) {
+	cnt, _, _, err := s.validateStatementsAndKinds(sql, profile)
+	return cnt, err
+}
+
+func (s *Services) validateStatementsAndKinds(sql []byte, profile fingerprint.Profile) (count, firstDDL, firstDML int, err error) {
 	split := changeset.NewSplitter(bytes.NewReader(sql), profile, 0)
 	validator := newStatementSyntaxValidator(sql, profile)
-	count := 0
 	for {
-		st, done, err := split.Next()
-		if err != nil {
-			base := domain.FailureFromFingerprintCode(fingerprintFailureName(err))
-			if detail := formatSplitterFailureDetail(sql, profile, err); detail != "" {
-				return 0, &domain.Error{Code: base.Code, Name: base.Name, Detail: detail}
+		st, done, serr := split.Next()
+		if serr != nil {
+			base := domain.FailureFromFingerprintCode(fingerprintFailureName(serr))
+			if detail := formatSplitterFailureDetail(sql, profile, serr); detail != "" {
+				return 0, 0, 0, &domain.Error{Code: base.Code, Name: base.Name, Detail: detail}
 			}
-			return 0, base
+			return 0, 0, 0, base
 		}
 		if done {
 			break
 		}
 		count++
 		if count > 100000 {
-			return 0, domain.ErrBatchTooLarge
+			return 0, 0, 0, domain.ErrBatchTooLarge
 		}
-		if err := validator.ValidateStatement(count, st); err != nil {
-			return 0, err
+		if verr := validator.ValidateStatement(count, st); verr != nil {
+			return 0, 0, 0, verr
+		}
+		switch fingerprint.StatementClassOf(operationLower(st.SQL)) {
+		case "ddl":
+			if firstDDL == 0 {
+				firstDDL = count
+			}
+		default:
+			if firstDML == 0 {
+				firstDML = count
+			}
 		}
 	}
-	return count, nil
+	return count, firstDDL, firstDML, nil
 }
 
 func validateMySQLStatementSyntax(p *parser.Parser, stmtText string) error {

@@ -166,6 +166,7 @@ type TableRollbackMetadata struct {
 	Constraints           []RollbackConstraintMeta `json:"constraints"`
 	IncomingForeignKeys   []RollbackForeignKeyMeta `json:"incoming_foreign_keys,omitempty"`
 	CreateTableDDL        string                   `json:"create_table_ddl,omitempty"`
+	TableComment          string                   `json:"table_comment,omitempty"`
 	EstimatedRows         int64                    `json:"estimated_rows"`
 }
 

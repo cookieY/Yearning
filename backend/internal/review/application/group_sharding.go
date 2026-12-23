@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"math"
+	"time"
 
 	"github.com/cookieY/YearningX/backend/internal/database"
 	"github.com/cookieY/YearningX/backend/internal/review/agent"
@@ -219,10 +220,12 @@ func mergeStageBatchResults(runID string, out *stageOutcome, batchResults []rule
 
 type stagePlanningInput struct {
 	singleBatchStageInput
-	objectScope      metadataScope
-	contextComplete  bool
-	incompleteReason string
-	out              *stageOutcome
+	objectScope         metadataScope
+	contextComplete     bool
+	incompleteReason    string
+	out                 *stageOutcome
+	mandatorySeverities map[string]string
+	advisoryCaps        map[string]string
 }
 
 type stagePlanningResult struct {
@@ -240,26 +243,29 @@ type stagePlanningResult struct {
 	groupShardCount     int
 	ruleBatchCount      int
 	workItemCount       int
+	shardingTelemetry   *RuleShardingTelemetry
 	lastResp            *provider.Response
 	lastResult          *provider.Result
 }
 
 type stagePreplanState struct {
-	budgetEp         provider.Endpoint
-	hasContextWindow bool
-	hasPolicies      bool
-	isSANChain       bool
-	isSANPrimary     bool
-	needGroupCheck   bool
-	precompiled      compiledPolicy
-	stageCatalog     database.PolicyCatalog
-	hasPrecompiled   bool
-	objectScope      metadataScope
-	policyObjects    []provider.AnonymizedObjectReference
-	prehydratedStore *stageEvidenceStore
-	evidenceRefs     []provider.NormalizedEvidenceRef
-	sanEvidenceRefs  []provider.NormalizedEvidenceRef
-	cachedSANGroups  []provider.AnonymizedGroup
+	budgetEp             provider.Endpoint
+	hasContextWindow     bool
+	hasPolicies          bool
+	isSANChain           bool
+	isSANPrimary         bool
+	needGroupCheck       bool
+	shardingCfg          provider.RuleShardingConfig
+	useExclusiveSharding bool
+	precompiled          compiledPolicy
+	stageCatalog         database.PolicyCatalog
+	hasPrecompiled       bool
+	objectScope          metadataScope
+	policyObjects        []provider.AnonymizedObjectReference
+	prehydratedStore     *stageEvidenceStore
+	evidenceRefs         []provider.NormalizedEvidenceRef
+	sanEvidenceRefs      []provider.NormalizedEvidenceRef
+	cachedSANGroups      []provider.AnonymizedGroup
 }
 
 func logAndWrapRuleBudgetError(runID string, stagePos int32, plan ruleBudgetPlan, err error) error {
@@ -360,33 +366,24 @@ func (r *AgentRunner) runAndMergeStageWorkItems(
 	pre *stagePreplanState,
 	store *stageEvidenceStore,
 	workItems []stageWorkItem,
-) ([]provider.NormalizedEvidenceRef, *provider.Response, *provider.Result, error) {
+) ([]provider.NormalizedEvidenceRef, *provider.Response, *provider.Result, *RuleShardingTelemetry, error) {
+	wallStart := time.Now()
+	maxConc := 0
+	if pre.useExclusiveSharding {
+		maxConc = pre.shardingCfg.MaxShardConcurrency
+	}
 	batchResults, batchErr := r.executeStageWorkItems(ctx, stageBatchExecInput{
-		db:             in.db,
-		run:            in.run,
-		snap:           in.snap,
-		chain:          in.chain,
-		target:         in.target,
-		targetContext:  in.targetContext,
-		groups:         in.groups,
-		sanGroups:      pre.cachedSANGroups,
-		policyObjects:  pre.policyObjects,
-		stageCatalog:   pre.stageCatalog,
-		objectScope:    pre.objectScope,
-		stageLegend:    in.stageLegend,
-		budgetSettings: in.budgetSettings,
-		runMapper:      in.runMapper,
-		binding:        in.binding,
-		outputLocale:   in.outputLocale,
-		rb:             in.rb,
-		deadline:       in.deadline,
-		store:          store,
-		baseIncomplete: in.out.evidenceIncomplete,
+		db: in.db, run: in.run, snap: in.snap, chain: in.chain, target: in.target,
+		targetContext: in.targetContext, groups: in.groups, sanGroups: pre.cachedSANGroups,
+		policyObjects: pre.policyObjects, stageCatalog: pre.stageCatalog, objectScope: pre.objectScope,
+		stageLegend: in.stageLegend, budgetSettings: in.budgetSettings, runMapper: in.runMapper,
+		binding: in.binding, outputLocale: in.outputLocale, rb: in.rb, deadline: in.deadline,
+		store: store, baseIncomplete: in.out.evidenceIncomplete, maxConcurrency: maxConc,
 	}, workItems)
 	if batchErr != nil {
-		return nil, nil, nil, batchErr
+		return nil, nil, nil, nil, batchErr
 	}
-
+	wallClockMS := time.Since(wallStart).Milliseconds()
 	evDrafts, storeCalls, storeRefs, storeIncomplete, storeReason := store.finalSnapshot()
 	in.out.evidence = append(in.out.evidence, evDrafts...)
 	in.out.toolCalls = append(in.out.toolCalls, storeCalls...)
@@ -402,8 +399,19 @@ func (r *AgentRunner) runAndMergeStageWorkItems(
 			in.out.incompleteReason = storeReason
 		}
 	}
+	if pre.useExclusiveSharding {
+		validEv := make(map[string]bool, len(storeRefs))
+		for _, ref := range storeRefs {
+			validEv[ref.EvidenceID] = true
+		}
+		lastResp, lastResult, tel := mergeExclusiveShardedResults(
+			in.run.ID, in.outputLocale, in.out, workItems, batchResults, validEv,
+			in.stageSkills, in.mandatorySeverities, in.advisoryCaps, wallClockMS,
+		)
+		return storeRefs, lastResp, lastResult, &tel, nil
+	}
 	lastResp, lastResult := mergeStageBatchResults(in.run.ID, in.out, batchResults)
-	return storeRefs, lastResp, lastResult, nil
+	return storeRefs, lastResp, lastResult, nil, nil
 }
 
 func checkStagePreplanSchemaGuard(
@@ -431,24 +439,21 @@ func (r *AgentRunner) prepareStagePolicyAndPrehydrate(
 	hasPolicies := len(in.stageSkills) > 0 || len(in.stageKnowledge) > 0
 	isSANChain := chainHasSAN(in.chain)
 	isSANPrimary := primaryEndpointIsSAN(in.chain)
+	shardingCfg := primaryRuleShardingConfig(in.chain)
+	useExclusiveSharding := shouldTriggerExclusiveRuleSharding(shardingCfg, len(in.stageSkills), len(in.stageKnowledge))
 	needGroupCheck := len(in.groups) > groupShardTriggerCount || (hasContextWindow && len(in.groups) > 1)
 	if err := checkStagePreplanSchemaGuard(in, needGroupCheck, isSANPrimary, hasContextWindow, hasPolicies); err != nil {
 		return stagePreplanState{}, err
 	}
 
 	st := stagePreplanState{
-		budgetEp:         budgetEp,
-		hasContextWindow: hasContextWindow,
-		hasPolicies:      hasPolicies,
-		isSANChain:       isSANChain,
-		isSANPrimary:     isSANPrimary,
-		needGroupCheck:   needGroupCheck,
-		objectScope:      in.objectScope,
-		evidenceRefs:     []provider.NormalizedEvidenceRef{},
-		sanEvidenceRefs:  []provider.NormalizedEvidenceRef{},
+		budgetEp: budgetEp, hasContextWindow: hasContextWindow, hasPolicies: hasPolicies,
+		isSANChain: isSANChain, isSANPrimary: isSANPrimary, needGroupCheck: needGroupCheck,
+		shardingCfg: shardingCfg, useExclusiveSharding: useExclusiveSharding, objectScope: in.objectScope,
+		evidenceRefs: []provider.NormalizedEvidenceRef{}, sanEvidenceRefs: []provider.NormalizedEvidenceRef{},
 	}
 
-	if hasPolicies && (hasContextWindow || needGroupCheck || isSANPrimary) {
+	if hasPolicies && (hasContextWindow || needGroupCheck || isSANPrimary || useExclusiveSharding) {
 		precompiled, stageCatalog, compileErr := r.compileStagePolicyWithCatalog(
 			ctx, in.snap, in.target, in.run.ID, in.stageSkills, in.stageKnowledge,
 			in.runMapper, in.binding, in.objectScope,
@@ -480,7 +485,7 @@ func (r *AgentRunner) prepareStagePolicyAndPrehydrate(
 			return stagePreplanState{}, preErr
 		}
 		st.evidenceRefs, st.sanEvidenceRefs = st.prehydratedStore.initialEvidenceSnapshot()
-		if hasContextWindow || needGroupCheck {
+		if hasContextWindow || needGroupCheck || useExclusiveSharding {
 			if _, gerr := prepareSANGroups(ctx, in.db, r.svc.Crypter, in.run.ID, in.target.Engine+"/"+in.target.CompatibilityMode, in.groups, in.runMapper, &st.cachedSANGroups); gerr != nil {
 				return stagePreplanState{}, domain.ErrCoverageIncomplete
 			}
@@ -505,7 +510,7 @@ func (r *AgentRunner) appendPlannedShardWorkItems(
 		shSAN = pre.cachedSANGroups[sh.startIdx:sh.endIdx]
 		shSANPtr = &shSAN
 	}
-	if !pre.hasContextWindow || !pre.hasPolicies {
+	if !pre.useExclusiveSharding && (!pre.hasContextWindow || !pre.hasPolicies) {
 		*workItems = append(*workItems, stageWorkItem{
 			groups:             sh.groups,
 			sanGroups:          shSAN,
@@ -522,8 +527,8 @@ func (r *AgentRunner) appendPlannedShardWorkItems(
 		return 1, 1, nil
 	}
 
-	batches, plan, planErr := planRuleBatches(
-		ctx, pre.budgetEp,
+	batches, plan, planErr := planStageRuleBatches(
+		ctx, pre,
 		in.stageSkills, pre.precompiled.skills,
 		in.stageKnowledge, pre.precompiled.knowledge,
 		buildForGroupAndBudget(sh.groups, shSANPtr, shEv, shSANEv),
@@ -619,11 +624,13 @@ func (r *AgentRunner) planAndExecuteGroupShards(
 		}
 	}
 
-	storeRefs, lastResp, lastResult, execErr := r.runAndMergeStageWorkItems(ctx, in, pre, store, workItems)
+	storeRefs, lastResp, lastResult, tel, execErr := r.runAndMergeStageWorkItems(ctx, in, pre, store, workItems)
 	if execErr != nil {
 		return stagePlanningResult{}, execErr
 	}
-	return executedStagePlanningResult(pre, storeRefs, store.explainRowsSnapshot(), store.failedExplainGroupsSnapshot(), max(1, totalShards), maxRuleBatches, len(workItems), lastResp, lastResult), nil
+	res := executedStagePlanningResult(pre, storeRefs, store.explainRowsSnapshot(), store.failedExplainGroupsSnapshot(), max(1, totalShards), maxRuleBatches, len(workItems), lastResp, lastResult)
+	res.shardingTelemetry = tel
+	return res, nil
 }
 
 func executedStagePlanningResult(
@@ -673,8 +680,8 @@ func (r *AgentRunner) planAndExecuteMultiRuleBatches(
 	pre *stagePreplanState,
 ) (stagePlanningResult, error) {
 	buildForGroupAndBudget := r.buildStageBudgetRequestFactory(in, pre.policyObjects, pre.budgetEp)
-	initialBatches, plan, planErr := planRuleBatches(
-		ctx, pre.budgetEp,
+	initialBatches, plan, planErr := planStageRuleBatches(
+		ctx, pre,
 		in.stageSkills, pre.precompiled.skills,
 		in.stageKnowledge, pre.precompiled.knowledge,
 		buildForGroupAndBudget(in.groups, &pre.cachedSANGroups, pre.evidenceRefs, pre.sanEvidenceRefs),
@@ -685,7 +692,7 @@ func (r *AgentRunner) planAndExecuteMultiRuleBatches(
 		}
 		return stagePlanningResult{}, logAndWrapRuleBudgetError(in.run.ID, in.snap.StagePosition, plan, planErr)
 	}
-	if len(initialBatches) <= 1 {
+	if !pre.useExclusiveSharding && len(initialBatches) <= 1 {
 		return singleBatchPlanningResult(pre), nil
 	}
 
@@ -700,8 +707,8 @@ func (r *AgentRunner) planAndExecuteMultiRuleBatches(
 		preEv, preSANEv := store.initialEvidenceSnapshot()
 		var finalPlan ruleBudgetPlan
 		var finalPlanErr error
-		batches, finalPlan, finalPlanErr = planRuleBatches(
-			ctx, pre.budgetEp,
+		batches, finalPlan, finalPlanErr = planStageRuleBatches(
+			ctx, pre,
 			in.stageSkills, pre.precompiled.skills,
 			in.stageKnowledge, pre.precompiled.knowledge,
 			buildForGroupAndBudget(in.groups, &pre.cachedSANGroups, preEv, preSANEv),
@@ -724,11 +731,13 @@ func (r *AgentRunner) planAndExecuteMultiRuleBatches(
 	for i := range batches {
 		items[i] = stageWorkItem{batch: batches[i]}
 	}
-	storeRefs, lastResp, lastResult, execErr := r.runAndMergeStageWorkItems(ctx, in, pre, store, items)
+	storeRefs, lastResp, lastResult, tel, execErr := r.runAndMergeStageWorkItems(ctx, in, pre, store, items)
 	if execErr != nil {
 		return stagePlanningResult{}, execErr
 	}
-	return executedStagePlanningResult(pre, storeRefs, store.explainRowsSnapshot(), store.failedExplainGroupsSnapshot(), 1, len(batches), len(items), lastResp, lastResult), nil
+	res := executedStagePlanningResult(pre, storeRefs, store.explainRowsSnapshot(), store.failedExplainGroupsSnapshot(), 1, len(batches), len(items), lastResp, lastResult)
+	res.shardingTelemetry = tel
+	return res, nil
 }
 
 func (r *AgentRunner) planAndExecuteStageBatches(
@@ -747,7 +756,7 @@ func (r *AgentRunner) planAndExecuteStageBatchesWithPreplan(
 	in stagePlanningInput,
 	pre *stagePreplanState,
 ) (stagePlanningResult, error) {
-	if !pre.hasContextWindow && !pre.needGroupCheck {
+	if !pre.useExclusiveSharding && !pre.hasContextWindow && !pre.needGroupCheck {
 		return singleBatchPlanningResult(pre), nil
 	}
 
@@ -764,7 +773,7 @@ func (r *AgentRunner) planAndExecuteStageBatchesWithPreplan(
 	if needGroupSharding {
 		return r.planAndExecuteGroupShards(ctx, in, pre, pre.prehydratedStore)
 	}
-	if !pre.hasContextWindow || !pre.hasPolicies {
+	if !pre.useExclusiveSharding && (!pre.hasContextWindow || !pre.hasPolicies) {
 		return singleBatchPlanningResult(pre), nil
 	}
 	return r.planAndExecuteMultiRuleBatches(ctx, in, pre)

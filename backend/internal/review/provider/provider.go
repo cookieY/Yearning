@@ -204,6 +204,9 @@ func PlanHash(chain []Endpoint) string {
 		if gp := GenerationParamsCanonical(e.Configuration); gp != "" {
 			fmt.Fprintf(h, "gen:%s\n", gp)
 		}
+		if sh := RuleShardingCanonical(e.Configuration); sh != "" {
+			fmt.Fprintf(h, "sharding:%s\n", sh)
+		}
 	}
 	return hex.EncodeToString(h.Sum(nil))
 }

@@ -252,6 +252,37 @@ func TestValidateProviderConfigurationGenParams(t *testing.T) {
 	if _, hasProfile := sanitized["system_prompt_profile"]; hasProfile || sanitized["max_tokens"] != 4096.0 {
 		t.Fatalf("sanitizeProviderConfiguration must drop nil override and preserve other keys: %+v", sanitized)
 	}
+	// Rule sharding configuration validation and typed read-back.
+	validSharding := map[string]any{
+		"enable_rule_sharding":  true,
+		"skill_shard_size":      25.0,
+		"exp_shard_size":        20.0,
+		"max_shard_concurrency": 4.0,
+	}
+	if err := ValidateProviderConfiguration(validSharding); err != nil {
+		t.Fatalf("valid rule sharding config must pass: %v", err)
+	}
+	for _, bad := range []map[string]any{
+		{"enable_rule_sharding": "true"},
+		{"skill_shard_size": 19.0},
+		{"skill_shard_size": 31.0},
+		{"exp_shard_size": 9.0},
+		{"exp_shard_size": 31.0},
+		{"max_shard_concurrency": 0.0},
+		{"max_shard_concurrency": 5.0},
+		{"max_shard_concurrency": 2.5},
+	} {
+		if err := ValidateProviderConfiguration(bad); err == nil {
+			t.Fatalf("invalid rule sharding config must fail: %v", bad)
+		}
+	}
+	sv := configurationView([]byte(`{"enable_rule_sharding":true,"skill_shard_size":28,"exp_shard_size":15,"max_shard_concurrency":3}`))
+	if sv == nil || sv.EnableRuleSharding == nil || !*sv.EnableRuleSharding ||
+		sv.SkillShardSize == nil || *sv.SkillShardSize != 28 ||
+		sv.ExpShardSize == nil || *sv.ExpShardSize != 15 ||
+		sv.MaxShardConcurrency == nil || *sv.MaxShardConcurrency != 3 {
+		t.Fatalf("rule sharding typed read-back mismatch: %+v", sv)
+	}
 }
 
 // TestConfigurationViewTypedReadBack Param-02: stored values are backfilled in full (including

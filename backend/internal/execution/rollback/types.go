@@ -66,6 +66,8 @@ const (
 	KindModifyColumn   StatementKind = "MODIFY_COLUMN"
 	KindAddConstraint  StatementKind = "ADD_CONSTRAINT"
 	KindDropConstraint StatementKind = "DROP_CONSTRAINT"
+	KindCommentTable   StatementKind = "COMMENT_TABLE"
+	KindCommentColumn  StatementKind = "COMMENT_COLUMN"
 )
 
 // StatementEvidence holds the rollback forensic facts and inverse SQL for a single executed statement.

@@ -57,6 +57,10 @@ export interface ProviderFormState {
   contextWindow: string;
   temperature: string;
   allowedHeads: AiProviderConfigurationAllowedHeadsItem[];
+  enableRuleSharding: boolean;
+  skillShardSize: string;
+  expShardSize: string;
+  maxShardConcurrency: string;
   /** Initial parameter snapshot: per-field undo (Revert Changes) restores to this; separated from "Use Provider Default"
       (clearing the value) semantics (deliverable: separate reverting edits from using provider defaults). */
   initialParams: {
@@ -66,6 +70,10 @@ export interface ProviderFormState {
     contextWindow: string;
     temperature: string;
     allowedHeads: AiProviderConfigurationAllowedHeadsItem[];
+    enableRuleSharding: boolean;
+    skillShardSize: string;
+    expShardSize: string;
+    maxShardConcurrency: string;
   };
 }
 
@@ -73,6 +81,12 @@ export const DEFAULT_GENERATION_PARAMS = {
   maxTokens: "8192",
   contextWindow: "32768",
   temperature: "0",
+} as const;
+
+export const DEFAULT_RULE_SHARDING = {
+  skillShardSize: "25",
+  expShardSize: "20",
+  maxShardConcurrency: "4",
 } as const;
 
 export function emptyProviderForm(): ProviderFormState {
@@ -90,6 +104,10 @@ export function emptyProviderForm(): ProviderFormState {
     contextWindow: DEFAULT_GENERATION_PARAMS.contextWindow,
     temperature: DEFAULT_GENERATION_PARAMS.temperature,
     allowedHeads: [...AI_PROVIDER_TASK_HEADS],
+    enableRuleSharding: false,
+    skillShardSize: DEFAULT_RULE_SHARDING.skillShardSize,
+    expShardSize: DEFAULT_RULE_SHARDING.expShardSize,
+    maxShardConcurrency: DEFAULT_RULE_SHARDING.maxShardConcurrency,
     initialParams: {
       systemPromptProfile: "default",
       reasoningEffort: "",
@@ -97,6 +115,10 @@ export function emptyProviderForm(): ProviderFormState {
       contextWindow: DEFAULT_GENERATION_PARAMS.contextWindow,
       temperature: DEFAULT_GENERATION_PARAMS.temperature,
       allowedHeads: [...AI_PROVIDER_TASK_HEADS],
+      enableRuleSharding: false,
+      skillShardSize: DEFAULT_RULE_SHARDING.skillShardSize,
+      expShardSize: DEFAULT_RULE_SHARDING.expShardSize,
+      maxShardConcurrency: DEFAULT_RULE_SHARDING.maxShardConcurrency,
     },
   };
 }
@@ -121,7 +143,8 @@ export function configurationWrite(form: ProviderFormState, isCreate: boolean): 
       form.maxTokens !== "" ||
       form.contextWindow !== "" ||
       form.temperature !== "" ||
-      isRestricted);
+      isRestricted ||
+      form.enableRuleSharding);
   const touched =
     hasCreateValues ||
     form.systemPromptProfile !== initial.systemPromptProfile ||
@@ -129,7 +152,12 @@ export function configurationWrite(form: ProviderFormState, isCreate: boolean): 
     form.maxTokens !== initial.maxTokens ||
     form.contextWindow !== initial.contextWindow ||
     form.temperature !== initial.temperature ||
-    !allowedHeadsEqual(allowedHeads, initialAllowedHeads);
+    !allowedHeadsEqual(allowedHeads, initialAllowedHeads) ||
+    form.enableRuleSharding !== initial.enableRuleSharding ||
+    (form.enableRuleSharding &&
+      (form.skillShardSize !== initial.skillShardSize ||
+        form.expShardSize !== initial.expShardSize ||
+        form.maxShardConcurrency !== initial.maxShardConcurrency));
   if (!touched) return undefined;
   const configuration: NonNullable<AiProviderWrite["configuration"]> = {};
   if (form.systemPromptProfile === "san") configuration.system_prompt_profile = "san";
@@ -149,6 +177,17 @@ export function configurationWrite(form: ProviderFormState, isCreate: boolean): 
   if (isRestricted) {
     configuration.allowed_heads = allowedHeads;
   }
+  if (form.enableRuleSharding) {
+    configuration.enable_rule_sharding = true;
+    const skillSz = Number(form.skillShardSize);
+    const expSz = Number(form.expShardSize);
+    const maxConc = Number(form.maxShardConcurrency);
+    if (Number.isFinite(skillSz) && form.skillShardSize.trim() !== "") configuration.skill_shard_size = skillSz;
+    if (Number.isFinite(expSz) && form.expShardSize.trim() !== "") configuration.exp_shard_size = expSz;
+    if (Number.isFinite(maxConc) && form.maxShardConcurrency.trim() !== "") configuration.max_shard_concurrency = maxConc;
+  } else if (initial.enableRuleSharding) {
+    configuration.enable_rule_sharding = false;
+  }
   return configuration;
 }
 
@@ -164,10 +203,16 @@ export function paramFieldErrors(form: ProviderFormState): {
   contextWindow: string | null;
   temperature: string | null;
   allowedHeads: string | null;
+  skillShardSize: string | null;
+  expShardSize: string | null;
+  maxShardConcurrency: string | null;
 } {
   const parsedMax = form.maxTokens.trim() === "" ? null : Number(form.maxTokens);
   const parsedContext = form.contextWindow.trim() === "" ? null : Number(form.contextWindow);
   const parsedTemp = form.temperature.trim() === "" ? null : Number(form.temperature);
+  const parsedSkillSz = form.skillShardSize.trim() === "" ? Number.NaN : Number(form.skillShardSize);
+  const parsedExpSz = form.expShardSize.trim() === "" ? Number.NaN : Number(form.expShardSize);
+  const parsedConc = form.maxShardConcurrency.trim() === "" ? Number.NaN : Number(form.maxShardConcurrency);
   return {
     maxTokens:
       parsedMax === null || (Number.isInteger(parsedMax) && parsedMax >= 256 && parsedMax <= 200000)
@@ -183,6 +228,18 @@ export function paramFieldErrors(form: ProviderFormState): {
         : "admin.providers.gen.temperatureInvalid",
     allowedHeads:
       form.allowedHeads.length === 0 ? "admin.providers.gen.allowedHeadsRequired" : null,
+    skillShardSize:
+      !form.enableRuleSharding || (Number.isInteger(parsedSkillSz) && parsedSkillSz >= 20 && parsedSkillSz <= 30)
+        ? null
+        : "admin.providers.gen.skillShardSizeInvalid",
+    expShardSize:
+      !form.enableRuleSharding || (Number.isInteger(parsedExpSz) && parsedExpSz >= 10 && parsedExpSz <= 30)
+        ? null
+        : "admin.providers.gen.expShardSizeInvalid",
+    maxShardConcurrency:
+      !form.enableRuleSharding || (Number.isInteger(parsedConc) && parsedConc >= 1 && parsedConc <= 4)
+        ? null
+        : "admin.providers.gen.maxShardConcurrencyInvalid",
   };
 }
 
@@ -202,6 +259,19 @@ export function providerFormForEdit(provider: AiProvider): ProviderFormState {
     provider.configuration?.temperature != null
       ? String(provider.configuration.temperature)
       : DEFAULT_GENERATION_PARAMS.temperature;
+  const initialEnableSharding = provider.configuration?.enable_rule_sharding === true;
+  const initialSkillShardSize =
+    provider.configuration?.skill_shard_size != null
+      ? String(provider.configuration.skill_shard_size)
+      : DEFAULT_RULE_SHARDING.skillShardSize;
+  const initialExpShardSize =
+    provider.configuration?.exp_shard_size != null
+      ? String(provider.configuration.exp_shard_size)
+      : DEFAULT_RULE_SHARDING.expShardSize;
+  const initialMaxShardConcurrency =
+    provider.configuration?.max_shard_concurrency != null
+      ? String(provider.configuration.max_shard_concurrency)
+      : DEFAULT_RULE_SHARDING.maxShardConcurrency;
   return {
     name: provider.name,
     providerKind: provider.provider_kind,
@@ -219,6 +289,10 @@ export function providerFormForEdit(provider: AiProvider): ProviderFormState {
     contextWindow: initialContextWindow,
     temperature: initialTemperature,
     allowedHeads: initialAllowedHeads,
+    enableRuleSharding: initialEnableSharding,
+    skillShardSize: initialSkillShardSize,
+    expShardSize: initialExpShardSize,
+    maxShardConcurrency: initialMaxShardConcurrency,
     initialParams: {
       systemPromptProfile: initialPromptProfile,
       reasoningEffort: provider.configuration?.reasoning_effort ?? "",
@@ -226,6 +300,10 @@ export function providerFormForEdit(provider: AiProvider): ProviderFormState {
       contextWindow: initialContextWindow,
       temperature: initialTemperature,
       allowedHeads: [...initialAllowedHeads],
+      enableRuleSharding: initialEnableSharding,
+      skillShardSize: initialSkillShardSize,
+      expShardSize: initialExpShardSize,
+      maxShardConcurrency: initialMaxShardConcurrency,
     },
   };
 }

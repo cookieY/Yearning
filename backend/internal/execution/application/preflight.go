@@ -171,6 +171,9 @@ func preflightStatementMismatchReason(f frozenStatementRow, ordinal int32, op, c
 		if op == "rename" && class == "ddl" && (f.StatementKind == "dml" || f.FingerprintQuality == fingerprint.QualityLexer) {
 			return "sql_changed_after_review: RENAME TABLE classification and fingerprint upgraded to DDL; please re-review this change order before execution"
 		}
+		if op == "comment" && class == "ddl" && f.StatementKind == "dml" {
+			return "sql_changed_after_review: COMMENT ON classification upgraded to DDL; please re-review this change order before execution"
+		}
 		if op == "create" && class == "ddl" && f.StatementKind == "ddl" && res.Validity.Unsupported == "create_table_as_select" {
 			return "sql_changed_after_review: fingerprint upgraded for CREATE TABLE ... AS SELECT; please re-review"
 		}

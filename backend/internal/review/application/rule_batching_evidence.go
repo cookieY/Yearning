@@ -91,6 +91,8 @@ type ruleBatch struct {
 	rawKnowledge      []*knowledge.Entry
 	compiledKnowledge []*knowledge.Entry
 	estimatedTokens   int
+	shardKind         ruleShardKind
+	allowedKeys       map[string]bool
 }
 
 // selectBudgetEndpoint selects the governing endpoint for context-window rule

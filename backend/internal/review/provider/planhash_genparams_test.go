@@ -68,3 +68,24 @@ func TestGenerationParamsCanonicalKnownForm(t *testing.T) {
 		t.Fatal("empty configuration must canonicalize to the empty string")
 	}
 }
+
+func TestRuleShardingCanonicalAndPlanHash(t *testing.T) {
+	if got := RuleShardingCanonical(map[string]any{ConfigKeyEnableRuleSharding: false}); got != "" {
+		t.Fatalf("disabled sharding must canonicalize empty, got %q", got)
+	}
+	if hashEndpoint(nil) != hashEndpoint(map[string]any{ConfigKeyEnableRuleSharding: false}) {
+		t.Fatal("disabled rule sharding must keep PlanHash identical to omitted config")
+	}
+	enabled := map[string]any{
+		ConfigKeyEnableRuleSharding:  true,
+		ConfigKeySkillShardSize:      float64(25),
+		ConfigKeyExpShardSize:        float64(20),
+		ConfigKeyMaxShardConcurrency: float64(4),
+	}
+	if got := RuleShardingCanonical(enabled); got != "enabled=true;skill=25;exp=20;conc=4;" {
+		t.Fatalf("unexpected canonical string: %q", got)
+	}
+	if hashEndpoint(nil) == hashEndpoint(enabled) {
+		t.Fatal("enabled rule sharding must alter PlanHash")
+	}
+}

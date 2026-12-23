@@ -9,6 +9,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"sort"
@@ -347,6 +348,7 @@ type StandaloneEvalResult struct {
 	Usage                 StandaloneEvalUsage      `json:"usage"`
 	Summary               string                   `json:"summary"`
 	LatencyMS             int64                    `json:"latency_ms"`
+	ShardingTelemetry     *RuleShardingTelemetry   `json:"sharding_telemetry,omitempty"`
 }
 
 // StandaloneEvalRunner executes reviews strictly in memory using the production AgentRunner.
@@ -649,11 +651,33 @@ func (e *StandaloneEvalRunner) buildResult(er *EphemeralRun, elapsed time.Durati
 	}
 	reasonCodes := make([]string, len(view.Gate.ReasonCodes))
 	copy(reasonCodes, view.Gate.ReasonCodes)
+	var shardingTel *RuleShardingTelemetry
+	for _, sn := range snapshots {
+		env, ok := er.ContextEnvelopes[sn.ID]
+		if !ok {
+			env = crypto.Envelope{
+				Ciphertext: sn.NormalizedContextCiphertext,
+				Nonce:      sn.NormalizedContextNonce,
+				KeyID:      sn.NormalizedContextKeyID,
+				Algorithm:  sn.NormalizedContextAlgorithm,
+			}
+		}
+		if ctxMap, cerr := openStageReviewContext(e.svc.Crypter, er.ID, sn.StagePosition, env); cerr == nil {
+			if rawTel, exists := ctxMap["rule_sharding"]; exists && rawTel != nil {
+				if b, merr := json.Marshal(rawTel); merr == nil {
+					var parsed RuleShardingTelemetry
+					if uerr := json.Unmarshal(b, &parsed); uerr == nil {
+						shardingTel = &parsed
+					}
+				}
+			}
+		}
+	}
 	return &StandaloneEvalResult{
 		RunID: er.ID, State: string(state), ErrCode: errCode, FailureReason: failure,
 		GatePassed: view.Gate.Passed, GateReasonCodes: reasonCodes, HighestSeverity: highest,
 		StatementCount: view.StatementCount, FingerprintGroupCount: view.FingerprintGroupCount,
 		Findings: findingViews, ToolCalls: tcViews, Evidence: evViews, Usage: usage, Summary: summary,
-		LatencyMS: elapsed.Milliseconds(),
+		LatencyMS: elapsed.Milliseconds(), ShardingTelemetry: shardingTel,
 	}, nil
 }

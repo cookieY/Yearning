@@ -90,6 +90,9 @@ func (r *AgentRunner) ephemeralGrouping(ctx context.Context, er *EphemeralRun) e
 	if err != nil {
 		return err
 	}
+	if analysis.firstDDLOrdinal > 0 && analysis.firstDMLOrdinal > 0 {
+		return mixedStatementKindsPrecheckError(analysis.firstDDLOrdinal, analysis.firstDMLOrdinal)
+	}
 
 	for i := range stages {
 		if stages[i].IdentityFP == nil || *stages[i].IdentityFP == "" {

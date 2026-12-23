@@ -398,6 +398,8 @@ type streamingAnalysisOptions struct {
 
 type streamedRunAnalysis struct {
 	statementCount     int32
+	firstDDLOrdinal    int
+	firstDMLOrdinal    int
 	groups             []aggregatedGroup
 	inlineStatements   []persistence.SQLStatementModel
 	repOrdinalToStmtID map[int32]string

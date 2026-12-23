@@ -75,6 +75,10 @@ type AIProviderConfigurationView struct {
 	StructuredOutputMode string   `json:"structured_output_mode,omitempty"`
 	SystemPromptProfile  *string  `json:"system_prompt_profile,omitempty"`
 	AllowedHeads         []string `json:"allowed_heads,omitempty"`
+	EnableRuleSharding   *bool    `json:"enable_rule_sharding,omitempty"`
+	SkillShardSize       *int64   `json:"skill_shard_size,omitempty"`
+	ExpShardSize         *int64   `json:"exp_shard_size,omitempty"`
+	MaxShardConcurrency  *int64   `json:"max_shard_concurrency,omitempty"`
 }
 
 // configurationView folds the row's configuration jsonb into the strongly-typed read view (stored values
@@ -124,6 +128,26 @@ func configurationView(raw []byte) *AIProviderConfigurationView {
 	}
 	if heads := provider.AllowedHeads(cfg); len(heads) > 0 {
 		out.AllowedHeads = heads
+		hasUserKey = true
+	}
+	if b, ok := cfg[provider.ConfigKeyEnableRuleSharding].(bool); ok {
+		cp := b
+		out.EnableRuleSharding = &cp
+		hasUserKey = true
+	}
+	if n, ok := provider.ParseBoundedIntConfig(cfg[provider.ConfigKeySkillShardSize], provider.MinSkillShardSize, provider.MaxSkillShardSize); ok {
+		v := int64(n)
+		out.SkillShardSize = &v
+		hasUserKey = true
+	}
+	if n, ok := provider.ParseBoundedIntConfig(cfg[provider.ConfigKeyExpShardSize], provider.MinExpShardSize, provider.MaxExpShardSize); ok {
+		v := int64(n)
+		out.ExpShardSize = &v
+		hasUserKey = true
+	}
+	if n, ok := provider.ParseBoundedIntConfig(cfg[provider.ConfigKeyMaxShardConcurrency], provider.MinMaxShardConcurrency, provider.MaxMaxShardConcurrency); ok {
+		v := int64(n)
+		out.MaxShardConcurrency = &v
 		hasUserKey = true
 	}
 	if !hasUserKey && out.StructuredOutputMode == "" {

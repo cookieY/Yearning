@@ -33,6 +33,7 @@ summary: Yearning supports automatic rollback SQL generation for both DML (up to
     - `DROP INDEX` -> `CREATE/ADD INDEX` (reconstructed from existing index metadata)
     - `MODIFY COLUMN` / `ALTER COLUMN` -> restores previous column data type, nullability, and default value
     - `ADD CONSTRAINT` / `DROP CONSTRAINT` -> inverse constraint DDL
+    - PostgreSQL `COMMENT ON TABLE` / `COMMENT ON COLUMN` -> restores the previous comment (or `IS NULL`)
     - Online Schema Change (built-in `gh-ost` `ALTER TABLE`) -> captures pre/post table schema and generates the inverse `ALTER TABLE` statement (`pt-osc` is not supported)
   - **Unsupported DDL** (marks `rollback_status = unsupported`): Data-only operations like `TRUNCATE TABLE`, whole-database drops (`DROP DATABASE` / `DROP SCHEMA`), and `DROP ... CASCADE`.
 - **How to Create a Rollback Order & All 7 Rollback Statuses**:

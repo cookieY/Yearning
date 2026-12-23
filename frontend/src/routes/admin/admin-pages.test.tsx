@@ -2306,4 +2306,73 @@ describe("provider allowed_heads task-head routing configuration", () => {
     expect(within(dialog).getByTestId("provider-gen-allowed-heads")).toHaveAttribute("aria-invalid", "false");
     expect(within(dialog).queryByTestId("provider-gen-allowed-heads-error")).not.toBeInTheDocument();
   });
+
+  it("shows rule sharding controls under all profiles, validates bounds, and submits config", async () => {
+    let postedBody: Record<string, unknown> | null = null;
+    server.use(
+      http.post(apiRoute("/admin/ai-providers"), async ({ request }) => {
+        const parsed = (await request.json()) as Record<string, unknown>;
+        postedBody = parsed;
+        return HttpResponse.json({
+          err_code: 0,
+          message: "ok",
+          data: {
+            id: "00000000-0000-4000-8000-000000000777",
+            name: "local-vigil",
+            provider_kind: "openai_compatible",
+            base_url: "https://api.example.com/v1",
+            model_name: "vigil-4b",
+            enabled: true,
+            selection_priority: 10,
+            api_key_configured: true,
+            configuration: parsed.configuration,
+            version: 1,
+            created_at: "2026-12-23T00:00:00Z",
+            updated_at: "2026-12-23T00:00:00Z",
+          },
+          request_id: "req-shard-1",
+        });
+      }),
+    );
+
+    renderPage(<AdminProvidersPage />);
+    await userEvent.click(await screen.findByTestId("provider-create"));
+    const dialog = await screen.findByRole("dialog");
+    await userEvent.type(within(dialog).getByTestId("provider-name"), "local-vigil");
+    await userEvent.type(within(dialog).getByTestId("provider-base-url"), "https://api.example.com/v1");
+    await userEvent.type(within(dialog).getByTestId("provider-api-key"), "sk-test");
+    await userEvent.type(within(dialog).getByTestId("provider-model"), "vigil-4b");
+    await userEvent.click(within(dialog).getByTestId("provider-tab-generation"));
+
+    // Visible under default profile before switching to san.
+    expect(within(dialog).getByTestId("provider-gen-rule-sharding-section")).toBeInTheDocument();
+    const toggle = within(dialog).getByTestId("provider-gen-enable-rule-sharding");
+    expect(toggle).not.toBeChecked();
+    await userEvent.click(toggle);
+    expect(within(dialog).getByTestId<HTMLInputElement>("provider-gen-skill-shard-size").value).toBe("25");
+    expect(within(dialog).getByTestId<HTMLInputElement>("provider-gen-exp-shard-size").value).toBe("20");
+    expect(within(dialog).getByTestId<HTMLInputElement>("provider-gen-max-shard-concurrency").value).toBe("4");
+
+    // Client-side validation rejects out-of-range values inline.
+    fireEvent.change(within(dialog).getByTestId("provider-gen-skill-shard-size"), { target: { value: "10" } });
+    fireEvent.change(within(dialog).getByTestId("provider-gen-max-shard-concurrency"), { target: { value: "8" } });
+    await userEvent.click(within(dialog).getByTestId("provider-submit"));
+    expect(within(dialog).getByTestId("provider-gen-skill-shard-size-error")).toBeInTheDocument();
+    expect(within(dialog).getByTestId("provider-gen-max-shard-concurrency-error")).toBeInTheDocument();
+    expect(postedBody).toBeNull();
+
+    // Revert restores valid defaults and submits expected configuration keys.
+    await userEvent.click(within(dialog).getByTestId("provider-gen-skill-shard-size-revert"));
+    await userEvent.click(within(dialog).getByTestId("provider-gen-max-shard-concurrency-revert"));
+    await userEvent.click(within(dialog).getByTestId("provider-submit"));
+    await waitFor(() => {
+      expect(postedBody).not.toBeNull();
+    });
+    expect(((postedBody as unknown as Record<string, unknown>).configuration as Record<string, unknown>)).toMatchObject({
+      enable_rule_sharding: true,
+      skill_shard_size: 25,
+      exp_shard_size: 20,
+      max_shard_concurrency: 4,
+    });
+  });
 });

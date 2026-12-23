@@ -3,7 +3,7 @@
   "sources": {
     "openapi": {
       "path": "api/openapi/yearning-v4.yaml",
-      "sha256": "c9727204dca47b19d2a17f122cde1b52ae2b9d801637773fc8bdb6995b477f3a"
+      "sha256": "b9d89e5accc59b5c6041abf45cf9af7f43b39272316d4f6abba08834b377f04e"
     },
     "error_codes": {
       "path": "api/contracts/error-codes.json",
@@ -23,21 +23,21 @@
     "version": "8.27.0",
     "version_source": "package.json",
     "lockfile": "pnpm-lock.yaml",
-    "lockfile_sha256": "38c5801471fafca319b48f25967f986325177560fe4c25812fdf33fae2a64a64"
+    "lockfile_sha256": "3977f2ac77ecf093e1a78c74320f9ee1861e9b8090d4caa1e3f806075301066b"
   },
   "generation_command": "pnpm api:generate",
   "outputs": {
     "typescript_client": {
       "path": "src/api/generated/client",
-      "sha256": "4ef28c61d893f01761931fc97909e8863083e3cc6a7388741359951975d45f04"
+      "sha256": "6ca22e2a1b62502f20b30219300af12e7121e651470ecc3241930546f5f1239f"
     },
     "zod_runtime_schemas": {
       "path": "src/api/generated/zod",
-      "sha256": "338ce5a1e6fcdc381858c0fb772a943eab2cc7c6a1a9bf4757640180b8492a36"
+      "sha256": "fe789fdecad211243f944222655f9d50aca98ade9eb20f135e950a8316347713"
     },
     "msw_mock_handlers": {
       "path": "src/api/generated/mocks",
-      "sha256": "3c0f4ab068dba4e6674ed8577809044dfc8a9c6767cfb750e442f63a92f94229"
+      "sha256": "a69cc8a6be18a11ccfbbfc5605f67eb345127a1e846f256214feadf640403aac"
     },
     "business_error_catalog": {
       "path": "src/api/generated/projections/business-error-catalog.ts",
@@ -53,5 +53,5 @@
     }
   },
   "authorization_policy_generated": false,
-  "generated_at": "2026-12-21T14:54:00.484Z"
+  "generated_at": "2026-12-23T07:02:52.181Z"
 }

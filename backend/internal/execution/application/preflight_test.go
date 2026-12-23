@@ -206,7 +206,7 @@ func TestSplitTLSPEM(t *testing.T) {
 
 // TestStatementClassOf Matches review-side classification criterion.
 func TestStatementClassOf(t *testing.T) {
-	for _, op := range []string{"create", "ALTER", "Drop", "TRUNCATE", "rename", "RENAME"} {
+	for _, op := range []string{"create", "ALTER", "Drop", "TRUNCATE", "rename", "RENAME", "comment", "COMMENT"} {
 		if fingerprint.StatementClassOf(op) != "ddl" {
 			t.Fatalf("%s must be ddl", op)
 		}
@@ -274,7 +274,68 @@ func TestPreflightRenameDDLBehavior(t *testing.T) {
 	}
 }
 
+func TestPreflightPostgresCommentDDLBehavior(t *testing.T) {
+	pgDS := &datasource.DatasourceModel{Engine: "postgresql", CompatibilityMode: "postgresql", DeploymentKind: "native"}
+	none := oscPolicy{Tool: osc.Tool("none"), Defaults: &osc.Overrides{}}
+
+	mkStmt := func(ord int32, sqlText string) PlanStatement {
+		op := strings.ToLower(string(fingerprint.FirstOperationSlice([]byte(sqlText))))
+		return PlanStatement{Ordinal: ord, Kind: fingerprint.StatementClassOf(op), Operation: op, SQL: []byte(sqlText)}
+	}
+	createTbl := mkStmt(1, "CREATE TABLE public.comment_demo (id INTEGER NOT NULL, CONSTRAINT comment_demo_pkey PRIMARY KEY (id))")
+	commentTbl := mkStmt(2, "COMMENT ON TABLE public.comment_demo IS 'Demo table'")
+	commentCol := mkStmt(3, "COMMENT ON COLUMN public.comment_demo.id IS 'PK'")
+	alterTbl := mkStmt(1, "ALTER TABLE public.comment_demo ADD COLUMN note TEXT")
+	insertDML := mkStmt(2, "INSERT INTO public.comment_demo (id) VALUES (1)")
+	updateDML := mkStmt(2, "UPDATE public.comment_demo SET id = 2 WHERE id = 1")
+
+	for _, tc := range []struct {
+		name  string
+		stmts []PlanStatement
+	}{
+		{"create_with_table_and_col_comments", []PlanStatement{createTbl, commentTbl, commentCol}},
+		{"alter_with_col_comment", []PlanStatement{alterTbl, commentCol}},
+		{"standalone_table_comment", []PlanStatement{commentTbl}},
+		{"standalone_col_comment", []PlanStatement{commentCol}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			kind, err := deriveExecutionKind(tc.stmts, pgDS, none)
+			if err != nil {
+				t.Fatalf("deriveExecutionKind: %v", err)
+			}
+			if kind != domain.KindDDL {
+				t.Fatalf("kind = %s, want %s", kind, domain.KindDDL)
+			}
+		})
+	}
+
+	for _, tc := range []struct {
+		name  string
+		stmts []PlanStatement
+	}{
+		{"create_plus_insert", []PlanStatement{createTbl, insertDML}},
+		{"comment_plus_update", []PlanStatement{commentTbl, updateDML}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := deriveExecutionKind(tc.stmts, pgDS, none)
+			var de *domain.Error
+			if !errors.As(err, &de) || de.Code != domain.CodePreflightFailed || !strings.Contains(de.Name, "mixed_statement_kinds") {
+				t.Fatalf("err = %v, want 3006 mixed_statement_kinds", err)
+			}
+		})
+	}
+}
+
 func TestPreflightStatementMismatchReason(t *testing.T) {
+	t.Run("legacy_comment_dml", func(t *testing.T) {
+		f := frozenStatementRow{Ordinal: 2, StatementKind: "dml", FingerprintQuality: fingerprint.QualityExact}
+		got := preflightStatementMismatchReason(f, 2, "comment", "ddl", fingerprint.Result{})
+		want := "sql_changed_after_review: COMMENT ON classification upgraded to DDL; please re-review this change order before execution"
+		if got != want {
+			t.Fatalf("got %q, want %q", got, want)
+		}
+	})
+
 	t.Run("legacy_rename_dml", func(t *testing.T) {
 		f := frozenStatementRow{Ordinal: 1, StatementKind: "dml", FingerprintQuality: fingerprint.QualityLexer}
 		got := preflightStatementMismatchReason(f, 1, "rename", "ddl", fingerprint.Result{})

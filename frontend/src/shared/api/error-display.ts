@@ -37,7 +37,9 @@ const SAFE_GENERIC_KEY = "errors.generic.safe";
  * A non-string value is ignored — the envelope never renders untyped data. */
 function detailOf(error: BusinessError): string | null {
   const raw = error.meta?.["detail"];
-  return typeof raw === "string" && raw !== "" ? raw : null;
+  if (typeof raw === "string" && raw !== "") return raw;
+  const reason = error.meta?.["reason"];
+  return typeof reason === "string" && reason !== "" ? reason : null;
 }
 
 /** RCP-20261102-S008: field-level VALIDATION_FAILED reasons travel in
@@ -155,6 +157,9 @@ export interface DescribeErrorTextOptions {
   detailSeparator?: string;
 }
 
+const MIXED_STATEMENT_KINDS_RE =
+  /^mixed_statement_kinds:\s*DDL\s*\(statement\s*#(\d+)\)\s*and\s*DML\s*\(statement\s*#(\d+)\)/i;
+
 /**
  * Formats an `ErrorDisplay` into a localized user-facing string with optional
  * operator diagnostic detail and trailing `request_id`.
@@ -166,6 +171,14 @@ export function describeErrorText(
   const base = i18next.t(display.messageKey);
   const includeDetail = options?.includeDetail ?? true;
   const rawDetail = includeDetail && typeof display.detail === "string" ? display.detail.trim() : "";
+  const mixedMatch = rawDetail !== "" ? MIXED_STATEMENT_KINDS_RE.exec(rawDetail) : null;
+  if (mixedMatch !== null) {
+    const text = i18next.t("errors.mixedStatementKinds", {
+      ddl: mixedMatch[1],
+      dml: mixedMatch[2],
+    });
+    return display.requestId === null ? text : `${text} (${display.requestId})`;
+  }
   const sep = options?.detailSeparator ?? ": ";
   const text = rawDetail !== "" ? `${base}${sep}${rawDetail}` : base;
   return display.requestId === null ? text : `${text} (${display.requestId})`;

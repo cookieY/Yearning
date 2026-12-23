@@ -503,3 +503,84 @@ func TestPostgreSQL17And18DMLAndDDLRollbackIntegration(t *testing.T) {
 		})
 	}
 }
+
+func TestPostgresCommentTableAndColumnRollbackIntegration(t *testing.T) {
+	cfg := testenv.RequireTargetPG(t)
+	adapter, pool, schema := openPGTestPool(t, cfg)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	table := fmt.Sprintf("yr_comment_rb_%d", time.Now().UnixNano())
+	t.Cleanup(func() {
+		_, _ = adapter.ExecuteDDLStatement(context.Background(), pool, schema, fmt.Sprintf(`DROP TABLE IF EXISTS "%s"."%s"`, schema, table))
+	})
+
+	createSQL := fmt.Sprintf(`CREATE TABLE "%s"."%s" (id INTEGER NOT NULL, CONSTRAINT "%s_pkey" PRIMARY KEY (id))`, schema, table, table)
+	commentTblSQL := fmt.Sprintf(`COMMENT ON TABLE "%s"."%s" IS 'Demo table'`, schema, table)
+	commentColSQL := fmt.Sprintf(`COMMENT ON COLUMN "%s"."%s"."id" IS 'Primary key'`, schema, table)
+
+	var evs []rollback.StatementEvidence
+	for i, sqlText := range []string{createSQL, commentTblSQL, commentColSQL} {
+		parsed, err := rollback.AnalyzeStatement("postgresql", schema, sqlText)
+		if err != nil {
+			t.Fatalf("AnalyzeStatement[%d]: %v", i+1, err)
+		}
+		pre, err := rollback.PrepareDDLPreExecution(ctx, pool, "postgresql", parsed)
+		if err != nil {
+			t.Fatalf("PrepareDDLPreExecution[%d]: %v", i+1, err)
+		}
+		execDDLOrFail(t, ctx, adapter, pool, schema, sqlText)
+		ev, err := rollback.FinalizeDDLPostExecution(ctx, pool, "postgresql", i+1, parsed, pre)
+		if err != nil {
+			t.Fatalf("FinalizeDDLPostExecution[%d]: %v", i+1, err)
+		}
+		evs = append(evs, *ev)
+	}
+
+	// Drift check: modifying table comment externally must trigger conflict error.
+	updateTblSQL := fmt.Sprintf(`COMMENT ON TABLE "%s"."%s" IS 'Updated O''Brien table'`, schema, table)
+	execDDLOrFail(t, ctx, adapter, pool, schema, updateTblSQL)
+	if err := rollback.VerifyDDLStatementPrecondition(ctx, pool, "postgresql", evs[1]); err == nil {
+		t.Fatal("expected table_comment_drifted_since_execution conflict error")
+	}
+
+	// Standalone comment update and rollback restores previous comment.
+	parsedUpd, err := rollback.AnalyzeStatement("postgresql", schema, fmt.Sprintf(`COMMENT ON TABLE "%s"."%s" IS 'Second update'`, schema, table))
+	if err != nil {
+		t.Fatalf("AnalyzeStatement update: %v", err)
+	}
+	preUpd, err := rollback.PrepareDDLPreExecution(ctx, pool, "postgresql", parsedUpd)
+	if err != nil {
+		t.Fatalf("PrepareDDLPreExecution update: %v", err)
+	}
+	execDDLOrFail(t, ctx, adapter, pool, schema, parsedUpd.RawSQL)
+	evUpd, err := rollback.FinalizeDDLPostExecution(ctx, pool, "postgresql", 1, parsedUpd, preUpd)
+	if err != nil {
+		t.Fatalf("FinalizeDDLPostExecution update: %v", err)
+	}
+	if err := rollback.VerifyDDLStatementPrecondition(ctx, pool, "postgresql", *evUpd); err != nil {
+		t.Fatalf("VerifyDDLStatementPrecondition update: %v", err)
+	}
+	for _, inv := range evUpd.InverseStatements {
+		execDDLOrFail(t, ctx, adapter, pool, schema, inv)
+	}
+	metaRestored, err := database.InspectTableRollbackMetadata(ctx, pool, nil, schema, table)
+	if err != nil || metaRestored.TableComment != "Updated O'Brien table" {
+		t.Fatalf("expected restored comment Updated O'Brien table, got %q (err=%v)", metaRestored.TableComment, err)
+	}
+
+	// Reset table comment to match original evidence, then verify full reverse rollback drops table.
+	execDDLOrFail(t, ctx, adapter, pool, schema, commentTblSQL)
+	for i := len(evs) - 1; i >= 0; i-- {
+		if err := rollback.VerifyDDLStatementPrecondition(ctx, pool, "postgresql", evs[i]); err != nil {
+			t.Fatalf("VerifyDDLStatementPrecondition reverse[%d]: %v", i, err)
+		}
+		for _, inv := range evs[i].InverseStatements {
+			execDDLOrFail(t, ctx, adapter, pool, schema, inv)
+		}
+	}
+	metaAfter, err := database.InspectTableRollbackMetadata(ctx, pool, nil, schema, table)
+	if err != nil || metaAfter.Exists {
+		t.Fatalf("expected table dropped after reverse rollback, exists=%v err=%v", metaAfter.Exists, err)
+	}
+}

@@ -43,6 +43,9 @@ type MaskPlan struct {
 	// UnnamedMasked: true if there is any unnamed expression item marked as masked (fails closed by masking
 	// all unmapped columns when star expansion shifts positional alignment).
 	UnnamedMasked bool `json:"unnamed_masked"`
+	// MaskAll: true when static analysis cannot align star expansion safely across set operations
+	// (fails closed by masking every result column when a non-empty vocabulary is configured).
+	MaskAll bool `json:"mask_all,omitempty"`
 }
 
 // keywordSkip lists SQL keywords excluded from masked column reference matching (prevents false positives
@@ -71,12 +74,36 @@ var clauseHeads = map[string]bool{
 	"for": true, "union": true, "intersect": true, "except": true,
 }
 
+// aliasStopWords lists keywords that terminate an optional table/subquery alias slot in a FROM clause.
+var aliasStopWords = map[string]bool{
+	"on": true, "using": true, "where": true, "group": true, "having": true,
+	"order": true, "limit": true, "offset": true, "fetch": true, "for": true,
+	"union": true, "intersect": true, "except": true, "join": true,
+	"inner": true, "left": true, "right": true, "full": true, "cross": true,
+	"natural": true, "straight_join": true, "window": true, "set": true,
+	"values": true, "into": true, "lateral": true, "only": true,
+	"tablesample": true,
+}
+
 // cteInfo holds propagatable masking facts for a single CTE.
 type cteInfo struct {
-	name    string
-	outputs []string // Output column names (empty string when unknown, e.g. star or unparseable item)
-	masked  []bool   // Same length as outputs
-	body    []fingerprint.Token
+	name                     string
+	outputs                  []string // Output column names (empty string when unknown, e.g. star or unparseable item)
+	explicit                 bool     // True when declared with an explicit column list `WITH x(a, b)`
+	masked                   []bool   // Same length as outputs
+	body                     []fingerprint.Token
+	unionWithStar            bool
+	firstBranchStarOrUnnamed bool
+}
+
+// subqueryInfo holds propagatable masking facts for a FROM/JOIN derived table.
+type subqueryInfo struct {
+	explicitCols             []string
+	outputs                  []string
+	masked                   []bool
+	body                     []fingerprint.Token
+	unionWithStar            bool
+	firstBranchStarOrUnnamed bool
 }
 
 // AnalyzeMasking computes the MaskPlan for a statement that has already passed CheckSingleSelect.
@@ -94,22 +121,77 @@ func AnalyzeMasking(sql string, postgres bool, vocab []string) (MaskPlan, *Error
 	// Normalize vocabulary entries to lowercase/case-fold (per RCP security impact: case-insensitive matching;
 	// callers need not pre-normalize as normalization is an invariant responsibility of the analyzer).
 	base := toSet(normalizeVocab(vocab))
+	hasVocab := len(base) > 0
 
-	// CTE collection: merge WITH chains at any depth into a statement-wide effective set (documented
-	// over-masking direction across scopes); run a second pass for RECURSIVE.
+	// Collect CTEs and derived tables (including nested derived tables and scalar subqueries in SELECT lists),
+	// then run a bounded fixed-point loop so renames propagate across arbitrary CTE/derived-table chains
+	// before top-level SELECT analysis.
 	ctes := collectCTEs(toks)
-	ctePass(ctes, base, nil)
-	maskedNames := cteMaskedNames(ctes)
-	ctePass(ctes, base, maskedNames)
-	effective := union(base, cteMaskedNames(ctes))
+	derived := collectDerivedTables(toks, ctes)
+	effective := base
+	maxPasses := len(ctes) + len(derived) + 2
+	if maxPasses > 16 {
+		maxPasses = 16
+	}
+	converged := len(ctes) == 0 && len(derived) == 0
+	for pass := 0; pass < maxPasses; pass++ {
+		prevSize := len(effective)
+		ctePass(ctes, effective, postgres, hasVocab)
+		mergeKeys(effective, cteMaskedNames(ctes))
+		derivedPass(derived, effective, postgres, hasVocab)
+		mergeKeys(effective, derivedMaskedNames(derived))
+		if pass > 0 && len(effective) == prevSize {
+			converged = true
+			break
+		}
+	}
 
-	// Combine UNION branches via positional OR.
+	// Combine top-level UNION/INTERSECT/EXCEPT branches via positional OR.
 	plan := MaskPlan{MaskedNames: normalizeVocab(vocab)}
 	for n := range cteMaskedNames(ctes) {
 		plan.MaskedNames = append(plan.MaskedNames, n)
 	}
-	for _, b := range splitBlocks(toks) {
-		plan = mergeItemPlan(plan, analyzeBlock(b, effective))
+	for n := range derivedMaskedNames(derived) {
+		plan.MaskedNames = append(plan.MaskedNames, n)
+	}
+	blocks := flattenSelectBlocks(toks)
+	topHasStar := false
+	topHasUnknownBranch := false
+	for _, b := range blocks {
+		if selectListSpan(b) == nil {
+			topHasUnknownBranch = true
+		}
+		blk := analyzeBlock(b, effective, postgres, hasVocab)
+		for _, s := range blk.stars {
+			if s {
+				topHasStar = true
+				break
+			}
+		}
+		if blk.hasTaintedAnonSRF {
+			plan.MaskAll = true
+		}
+		plan = mergeItemPlan(plan, blk)
+	}
+	if hasVocab {
+		if !converged {
+			plan.MaskAll = true
+		}
+		if len(blocks) > 1 && (topHasStar || topHasUnknownBranch) {
+			plan.MaskAll = true
+		}
+		for _, c := range ctes {
+			if c.unionWithStar && !c.explicit && c.firstBranchStarOrUnnamed {
+				plan.MaskAll = true
+				break
+			}
+		}
+		for _, d := range derived {
+			if d.unionWithStar && len(d.explicitCols) == 0 && d.firstBranchStarOrUnnamed {
+				plan.MaskAll = true
+				break
+			}
+		}
 	}
 	// Merge output names of marked ordinary items into MaskedNames: when star expansion shifts positional
 	// alignment, ` z ` in `select *, concat(a,'x') as z` is still masked by name.
@@ -118,79 +200,20 @@ func AnalyzeMasking(sql string, postgres bool, vocab []string) (MaskPlan, *Error
 			plan.MaskedNames = append(plan.MaskedNames, plan.ItemNames[i])
 		}
 	}
-	// Renamed outputs from FROM subqueries (`select * from (select secret as c ...) x`):
-	// merge masked names into MaskedNames so star-expanded columns are covered by name.
-	for _, b := range splitBlocks(toks) {
-		for _, nm := range fromSubqueryMaskedNames(b, effective) {
-			plan.MaskedNames = append(plan.MaskedNames, nm)
-		}
-	}
 	return plan, nil
-}
-
-// fromSubqueryMaskedNames collects masked output names from derived tables in the block's FROM clause.
-func fromSubqueryMaskedNames(block []fingerprint.Token, vocab map[string]bool) []string {
-	from := fromSpan(block)
-	var out []string
-	depth := 0
-	start := -1
-	for i, t := range from {
-		if t.IsPunct("(") {
-			if depth == 0 {
-				start = i + 1
-			}
-			depth++
-		} else if t.IsPunct(")") {
-			depth--
-			if depth == 0 && start >= 0 {
-				names, masked := analyzeOutputs(from[start:i], vocab)
-				for j, m := range masked {
-					if m && j < len(names) && names[j] != "" {
-						out = append(out, names[j])
-					}
-				}
-				start = -1
-			}
-		}
-	}
-	return out
-}
-
-// fromSpan extracts the token span of the first top-level FROM clause in the block.
-func fromSpan(block []fingerprint.Token) []fingerprint.Token {
-	depth := 0
-	start, end := -1, len(block)
-	for i, t := range block {
-		if t.IsPunct("(") {
-			depth++
-			continue
-		}
-		if t.IsPunct(")") {
-			depth--
-			continue
-		}
-		if depth != 0 || t.Kind != fingerprint.TokWord {
-			continue
-		}
-		if t.Text == "from" && start < 0 {
-			start = i + 1
-			continue
-		}
-		if start >= 0 && clauseHeads[t.Text] {
-			end = i
-			break
-		}
-	}
-	if start < 0 {
-		return nil
-	}
-	return block[start:end]
 }
 
 // ColumnMask computes at runtime whether each actual result column must be masked.
 // Uses direct positional mapping when no star expansion occurred (len(columns) == ItemCount); otherwise
 // evaluates against MaskedNames, failing closed by masking all unmapped columns if UnnamedMasked is set.
 func (p MaskPlan) ColumnMask(columnNames []string) []bool {
+	out := make([]bool, len(columnNames))
+	if p.MaskAll {
+		for i := range out {
+			out[i] = true
+		}
+		return out
+	}
 	nameSet := toSet(p.MaskedNames)
 	itemNames := map[string]bool{}
 	for _, n := range p.ItemNames {
@@ -198,7 +221,6 @@ func (p MaskPlan) ColumnMask(columnNames []string) []bool {
 			itemNames[FoldIdentifier(n)] = true
 		}
 	}
-	out := make([]bool, len(columnNames))
 	for j, col := range columnNames {
 		lower := col
 		if m := lookupLower(col); m != "" {
@@ -268,10 +290,11 @@ func mergeItemPlan(plan MaskPlan, blk itemPlan) MaskPlan {
 
 // itemPlan holds the item-level analysis result for a single SELECT block.
 type itemPlan struct {
-	masked        []bool
-	stars         []bool
-	names         []string
-	unnamedMasked bool
+	masked            []bool
+	stars             []bool
+	names             []string
+	unnamedMasked     bool
+	hasTaintedAnonSRF bool
 }
 
 // ---- CTE collection and propagation ----
@@ -320,7 +343,7 @@ func collectCTEs(toks []fingerprint.Token) []*cteInfo {
 				break
 			}
 			out = append(out, &cteInfo{
-				name: name, outputs: explicit, body: toks[pos+1 : end],
+				name: name, outputs: explicit, explicit: len(explicit) > 0, body: toks[pos+1 : end],
 			})
 			pos = end + 1
 			if pos < len(toks) && toks[pos].IsPunct(",") {
@@ -334,29 +357,60 @@ func collectCTEs(toks []fingerprint.Token) []*cteInfo {
 }
 
 // ctePass computes output masks for each CTE against the current effective vocabulary (visible in declaration
-// order; a second pass covers recursive references with the full set).
-func ctePass(ctes []*cteInfo, base, extra map[string]bool) {
-	effective := base
-	if extra != nil {
-		effective = union(base, extra)
-	}
-	for idx, c := range ctes {
-		names, masked := analyzeOutputs(c.body, effective)
-		if len(c.outputs) > 0 {
-			// Explicit column list: map body outputs by position.
-			exp := make([]bool, len(c.outputs))
-			for i := range c.outputs {
-				if i < len(masked) {
-					exp[i] = masked[i]
-				}
-			}
-			c.masked = exp
+// order; repeated passes propagate recursive and cross-CTE/derived-table references).
+func ctePass(ctes []*cteInfo, base map[string]bool, postgres, hasVocab bool) {
+	effective := union(base, nil)
+	for _, c := range ctes {
+		names, masked, firstStarIdx, unionWithStar, firstStarOrUnnamed := analyzeOutputsMulti(c.body, effective, postgres, hasVocab)
+		c.unionWithStar = unionWithStar
+		c.firstBranchStarOrUnnamed = firstStarOrUnnamed
+		if c.explicit {
+			c.masked = mapExplicitOutputs(len(c.outputs), masked, firstStarIdx, unionWithStar, hasVocab)
 		} else {
 			c.outputs, c.masked = names, masked
 		}
-		// Subsequent CTEs can see all previously derived CTE results.
-		effective = union(effective, cteMaskedNames(ctes[:idx+1]))
+		for i, n := range c.outputs {
+			if n != "" && i < len(c.masked) && c.masked[i] {
+				effective[FoldIdentifier(n)] = true
+			}
+		}
 	}
+}
+
+// derivedPass computes output masks for each derived table in reverse (inner-to-outer) order so nested
+// chains propagate upward in minimal passes.
+func derivedPass(derived []*subqueryInfo, base map[string]bool, postgres, hasVocab bool) {
+	effective := union(base, nil)
+	for idx := len(derived) - 1; idx >= 0; idx-- {
+		d := derived[idx]
+		names, masked, firstStarIdx, unionWithStar, firstStarOrUnnamed := analyzeOutputsMulti(d.body, effective, postgres, hasVocab)
+		d.unionWithStar = unionWithStar
+		d.firstBranchStarOrUnnamed = firstStarOrUnnamed
+		if len(d.explicitCols) > 0 {
+			d.outputs = d.explicitCols
+			d.masked = mapExplicitOutputs(len(d.explicitCols), masked, firstStarIdx, unionWithStar, hasVocab)
+		} else {
+			d.outputs, d.masked = names, masked
+		}
+		for i, n := range d.outputs {
+			if n != "" && i < len(d.masked) && d.masked[i] {
+				effective[FoldIdentifier(n)] = true
+			}
+		}
+	}
+}
+
+func mapExplicitOutputs(colCount int, masked []bool, firstStarIdx int, unionWithStar, hasVocab bool) []bool {
+	exp := make([]bool, colCount)
+	for i := range exp {
+		if i < len(masked) && masked[i] {
+			exp[i] = true
+		}
+		if hasVocab && (unionWithStar || (firstStarIdx >= 0 && i >= firstStarIdx)) {
+			exp[i] = true
+		}
+	}
+	return exp
 }
 
 // cteMaskedNames returns the set of CTE output column names marked as masked.
@@ -372,7 +426,88 @@ func cteMaskedNames(ctes []*cteInfo) map[string]bool {
 	return out
 }
 
+// derivedMaskedNames returns the set of derived-table output column names marked as masked.
+func derivedMaskedNames(derived []*subqueryInfo) map[string]bool {
+	out := map[string]bool{}
+	for _, d := range derived {
+		for i, n := range d.outputs {
+			if n != "" && i < len(d.masked) && d.masked[i] {
+				out[FoldIdentifier(n)] = true
+			}
+		}
+	}
+	return out
+}
+
 // ---- Block and SELECT list analysis ----
+
+func isQueryTrailingClause(word string) bool {
+	switch word {
+	case "order", "limit", "offset", "fetch", "for":
+		return true
+	default:
+		return false
+	}
+}
+
+// stripOuterParens removes redundant parentheses wrapping a full query or a query followed by trailing
+// query-level clauses (ORDER/LIMIT/OFFSET/FETCH/FOR), preserving `(SELECT ...) UNION (SELECT ...)`.
+func stripOuterParens(toks []fingerprint.Token) []fingerprint.Token {
+	for len(toks) >= 2 && toks[0].IsPunct("(") {
+		end, ok := matchParen(toks, 0)
+		if !ok {
+			break
+		}
+		if end == len(toks)-1 {
+			toks = toks[1:end]
+			continue
+		}
+		if end+1 < len(toks) && toks[end+1].Kind == fingerprint.TokWord && isQueryTrailingClause(toks[end+1].Text) {
+			toks = toks[1:end]
+			continue
+		}
+		break
+	}
+	return toks
+}
+
+// isQueryExpr reports whether toks (parenthesized interior) represents a SELECT/WITH/TABLE/VALUES
+// query or a parenthesized set operation such as `(SELECT ...) UNION (SELECT ...)`.
+func isQueryExpr(toks []fingerprint.Token) bool {
+	stripped := stripOuterParens(toks)
+	if len(stripped) == 0 {
+		return false
+	}
+	if w := tokenWord(stripped, 0); w == "select" || w == "with" || w == "table" || w == "values" {
+		return true
+	}
+	return len(splitBlocks(stripped)) > 1
+}
+
+// flattenSelectBlocks recursively strips outer parentheses, skips WITH prefixes, and splits all
+// UNION/INTERSECT/EXCEPT branches into leaf SELECT blocks.
+func flattenSelectBlocks(toks []fingerprint.Token) [][]fingerprint.Token {
+	toks = stripOuterParens(toks)
+	if len(toks) == 0 {
+		return nil
+	}
+	if tokenWord(toks, 0) == "with" {
+		pos := skipWITHPrefix(toks)
+		if pos >= len(toks) {
+			return nil
+		}
+		return flattenSelectBlocks(toks[pos:])
+	}
+	parts := splitBlocks(toks)
+	if len(parts) > 1 {
+		var out [][]fingerprint.Token
+		for _, p := range parts {
+			out = append(out, flattenSelectBlocks(p)...)
+		}
+		return out
+	}
+	return [][]fingerprint.Token{toks}
+}
 
 // splitBlocks splits tokens by top-level UNION/INTERSECT/EXCEPT (ignoring parenthesized subqueries
 // and consuming ALL in UNION ALL so it does not leak into the next block).
@@ -390,7 +525,7 @@ func splitBlocks(toks []fingerprint.Token) [][]fingerprint.Token {
 			case "union", "intersect", "except":
 				blocks = append(blocks, toks[start:i])
 				start = i + 1
-				if start < len(toks) && toks[start].IsWord("all") {
+				if start < len(toks) && (toks[start].IsWord("all") || toks[start].IsWord("distinct")) {
 					start++
 				}
 			}
@@ -400,9 +535,10 @@ func splitBlocks(toks []fingerprint.Token) [][]fingerprint.Token {
 	return blocks
 }
 
-// selectListSpan locates the top-level SELECT list token span within a block (skipping any WITH prefix
-// and DISTINCT/ALL modifiers, returning the SELECT list token slice).
+// selectListSpan locates the top-level SELECT list token span within a block (stripping wrapping
+// parentheses, skipping any WITH prefix and DISTINCT/ALL modifiers).
 func selectListSpan(toks []fingerprint.Token) []fingerprint.Token {
+	toks = stripOuterParens(toks)
 	pos := 0
 	if tokenWord(toks, 0) == "with" {
 		pos = skipWITHPrefix(toks)
@@ -413,6 +549,11 @@ func selectListSpan(toks []fingerprint.Token) []fingerprint.Token {
 	pos++
 	if w := tokenWord(toks, pos); w == "distinct" || w == "all" {
 		pos++
+		if w == "distinct" && tokenWord(toks, pos) == "on" && pos+1 < len(toks) && toks[pos+1].IsPunct("(") {
+			if end, ok := matchParen(toks, pos+1); ok {
+				pos = end + 1
+			}
+		}
 	}
 	listEnd := len(toks)
 	depth := 0
@@ -431,14 +572,21 @@ func selectListSpan(toks []fingerprint.Token) []fingerprint.Token {
 }
 
 // analyzeBlock analyzes a single SELECT block.
-func analyzeBlock(block []fingerprint.Token, vocab map[string]bool) itemPlan {
+func analyzeBlock(block []fingerprint.Token, vocab map[string]bool, postgres, hasVocab bool) itemPlan {
 	list := selectListSpan(block)
 	if list == nil {
 		return itemPlan{}
 	}
-	out := itemPlan{}
+	var scope fromAliasScope
+	if postgres && hasVocab {
+		scope = extractFromAliases(fromSpan(block), vocab)
+	}
+	out := itemPlan{hasTaintedAnonSRF: scope.taintedAnonSRF}
 	for _, item := range splitTopLevel(list) {
 		name, masked, star := analyzeItem(item, vocab)
+		if !masked && postgres && hasVocab && (containsWholeRowRef(item, scope.aliases, vocab) || containsTaintedSRFRef(item, scope.taintedSRFs)) {
+			masked = true
+		}
 		out.names = append(out.names, name)
 		out.masked = append(out.masked, masked)
 		out.stars = append(out.stars, star)
@@ -449,18 +597,61 @@ func analyzeBlock(block []fingerprint.Token, vocab map[string]bool) itemPlan {
 	return out
 }
 
-// analyzeOutputs analyzes CTE body or subquery outputs: returns output names and mask flags (without star expansion differences).
-func analyzeOutputs(body []fingerprint.Token, vocab map[string]bool) (names []string, masked []bool) {
-	list := selectListSpan(body)
-	if list == nil {
-		return nil, nil
+// analyzeOutputsMulti analyzes all set-operation branches of a CTE body or derived table.
+func analyzeOutputsMulti(body []fingerprint.Token, vocab map[string]bool, postgres, hasVocab bool) (names []string, masked []bool, firstStarIdx int, unionWithStar, firstBranchStarOrUnnamed bool) {
+	firstStarIdx = -1
+	blocks := flattenSelectBlocks(body)
+	if len(blocks) == 0 {
+		return nil, nil, -1, false, false
 	}
-	for _, item := range splitTopLevel(list) {
-		name := outputName(item)
-		names = append(names, name)
-		masked = append(masked, (name != "" && vocab[FoldIdentifier(name)]) || containsMaskedRef(item, vocab))
+	var agg MaskPlan
+	hasUnknownBranch := false
+	for bIdx, blk := range blocks {
+		if selectListSpan(blk) == nil {
+			hasUnknownBranch = true
+			if bIdx == 0 {
+				firstBranchStarOrUnnamed = true
+			}
+			continue
+		}
+		bp := analyzeBlock(blk, vocab, postgres, hasVocab)
+		if bp.hasTaintedAnonSRF && hasVocab {
+			hasUnknownBranch = true
+		}
+		firstStarIdx, firstBranchStarOrUnnamed = trackBranchStarsAndNames(bIdx, bp, firstStarIdx, firstBranchStarOrUnnamed)
+		agg = mergeItemPlan(agg, bp)
 	}
-	return names, masked
+	names = agg.ItemNames
+	masked = agg.ItemMasked
+	if hasVocab && (hasUnknownBranch || (len(blocks) > 1 && firstStarIdx >= 0)) {
+		unionWithStar = true
+		for i := range masked {
+			masked[i] = true
+		}
+		if hasUnknownBranch && firstStarIdx < 0 {
+			firstStarIdx = 0
+		}
+	}
+	return names, masked, firstStarIdx, unionWithStar, firstBranchStarOrUnnamed
+}
+
+func trackBranchStarsAndNames(bIdx int, bp itemPlan, firstStarIdx int, firstBranchStarOrUnnamed bool) (int, bool) {
+	for i, s := range bp.stars {
+		if s && (firstStarIdx < 0 || i < firstStarIdx) {
+			firstStarIdx = i
+		}
+		if bIdx == 0 && s {
+			firstBranchStarOrUnnamed = true
+		}
+	}
+	if bIdx == 0 {
+		for _, n := range bp.names {
+			if n == "" || keywordSkip[FoldIdentifier(n)] {
+				return firstStarIdx, true
+			}
+		}
+	}
+	return firstStarIdx, firstBranchStarOrUnnamed
 }
 
 // analyzeItem evaluates a single SELECT list item: returns its output name, mask flag, and star flag.
@@ -545,107 +736,6 @@ func containsMaskedRef(item []fingerprint.Token, vocab map[string]bool) bool {
 
 // ---- Helpers ----
 
-func skipWITHPrefix(toks []fingerprint.Token) int {
-	pos := 1
-	if tokenWord(toks, pos) == "recursive" {
-		pos++
-	}
-	for {
-		if tokenWord(toks, pos) == "" {
-			return pos
-		}
-		pos++
-		if pos < len(toks) && toks[pos].IsPunct("(") {
-			end, ok := matchParen(toks, pos)
-			if !ok {
-				return len(toks)
-			}
-			pos = end + 1
-		}
-		if tokenWord(toks, pos) != "as" {
-			return pos
-		}
-		pos++
-		if tokenWord(toks, pos) == "not" {
-			pos++
-		}
-		if tokenWord(toks, pos) == "materialized" {
-			pos++
-		}
-		if pos >= len(toks) || !toks[pos].IsPunct("(") {
-			return pos
-		}
-		end, ok := matchParen(toks, pos)
-		if !ok {
-			return len(toks)
-		}
-		pos = end + 1
-		if pos < len(toks) && toks[pos].IsPunct(",") {
-			pos++
-			continue
-		}
-		return pos
-	}
-}
-
-// parenWords extracts a top-level comma-separated sequence of identifier words inside parentheses (for explicit CTE column lists).
-func parenWords(toks []fingerprint.Token, start, end int) []string {
-	var out []string
-	for i := start; i < end; i++ {
-		if toks[i].Kind == fingerprint.TokWord {
-			out = append(out, toks[i].Text)
-		}
-	}
-	return out
-}
-
-// splitTopLevel splits a token slice by top-level commas.
-func splitTopLevel(toks []fingerprint.Token) [][]fingerprint.Token {
-	var out [][]fingerprint.Token
-	start := 0
-	depth := 0
-	for i, t := range toks {
-		if t.IsPunct("(") {
-			depth++
-		} else if t.IsPunct(")") {
-			depth--
-		} else if depth == 0 && t.IsPunct(",") {
-			out = append(out, toks[start:i])
-			start = i + 1
-		}
-	}
-	if start < len(toks) {
-		out = append(out, toks[start:])
-	}
-	return out
-}
-
-func toSet(words []string) map[string]bool {
-	out := map[string]bool{}
-	for _, w := range words {
-		if w != "" {
-			out[FoldIdentifier(w)] = true
-		}
-	}
-	return out
-}
-
-// normalizeVocab normalizes vocabulary entries into Unicode case-folded keys (sharing the same domain as token words and column names).
-func normalizeVocab(words []string) []string {
-	out := make([]string, 0, len(words))
-	for _, w := range words {
-		out = append(out, lookupLower(w))
-	}
-	return out
-}
-
-func union(a, b map[string]bool) map[string]bool {
-	out := make(map[string]bool, len(a)+len(b))
-	for k := range a {
-		out[k] = true
-	}
-	for k := range b {
-		out[k] = true
-	}
-	return out
+func isIdentToken(t fingerprint.Token) bool {
+	return t.Kind == fingerprint.TokWord || t.Kind == fingerprint.TokQuotedIdent
 }

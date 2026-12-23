@@ -83,6 +83,10 @@ export function ProviderFormDialog({
     contextWindow: null,
     temperature: null,
     allowedHeads: null,
+    enableRuleSharding: null,
+    skillShardSize: null,
+    expShardSize: null,
+    maxShardConcurrency: null,
   });
 
   const mutation = editing === null ? createMutation : replaceMutation;
@@ -132,7 +136,10 @@ export function ProviderFormDialog({
       params.maxTokens !== null ||
       params.contextWindow !== null ||
       params.temperature !== null ||
-      params.allowedHeads !== null
+      params.allowedHeads !== null ||
+      params.skillShardSize !== null ||
+      params.expShardSize !== null ||
+      params.maxShardConcurrency !== null
     ) {
       setParamErrors({
         systemPromptProfile: null,
@@ -140,11 +147,25 @@ export function ProviderFormDialog({
         contextWindow: params.contextWindow !== null ? t(params.contextWindow) : null,
         temperature: params.temperature !== null ? t(params.temperature) : null,
         allowedHeads: params.allowedHeads !== null ? t(params.allowedHeads) : null,
+        enableRuleSharding: null,
+        skillShardSize: params.skillShardSize !== null ? t(params.skillShardSize) : null,
+        expShardSize: params.expShardSize !== null ? t(params.expShardSize) : null,
+        maxShardConcurrency: params.maxShardConcurrency !== null ? t(params.maxShardConcurrency) : null,
       });
       setActiveTab("generation");
       return;
     }
-    setParamErrors({ systemPromptProfile: null, maxTokens: null, contextWindow: null, temperature: null, allowedHeads: null });
+    setParamErrors({
+      systemPromptProfile: null,
+      maxTokens: null,
+      contextWindow: null,
+      temperature: null,
+      allowedHeads: null,
+      enableRuleSharding: null,
+      skillShardSize: null,
+      expShardSize: null,
+      maxShardConcurrency: null,
+    });
     const apiKey =
       form.apiKey === ""
         ? undefined
@@ -179,6 +200,10 @@ export function ProviderFormDialog({
             contextWindow: display.fields.context_window?.[0] ?? null,
             temperature: display.fields.temperature?.[0] ?? null,
             allowedHeads: display.fields.allowed_heads?.[0] ?? null,
+            enableRuleSharding: display.fields.enable_rule_sharding?.[0] ?? null,
+            skillShardSize: display.fields.skill_shard_size?.[0] ?? null,
+            expShardSize: display.fields.exp_shard_size?.[0] ?? null,
+            maxShardConcurrency: display.fields.max_shard_concurrency?.[0] ?? null,
           });
           appToast.error(t(display.messageKey));
         },
@@ -214,6 +239,10 @@ export function ProviderFormDialog({
               contextWindow: display.fields.context_window?.[0] ?? null,
               temperature: display.fields.temperature?.[0] ?? null,
               allowedHeads: display.fields.allowed_heads?.[0] ?? null,
+              enableRuleSharding: display.fields.enable_rule_sharding?.[0] ?? null,
+              skillShardSize: display.fields.skill_shard_size?.[0] ?? null,
+              expShardSize: display.fields.exp_shard_size?.[0] ?? null,
+              maxShardConcurrency: display.fields.max_shard_concurrency?.[0] ?? null,
             });
             appToast.error(t(display.messageKey));
           },

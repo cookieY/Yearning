@@ -273,10 +273,34 @@ func ValidateProviderConfiguration(cfg map[string]any) error {
 					Detail: err.Error(),
 					Fields: map[string][]string{provider.ConfigKeyAllowedHeads: {err.Error()}}}
 			}
+		case provider.ConfigKeyEnableRuleSharding:
+			if _, ok := v.(bool); !ok {
+				return &domain.Error{Code: 1001, Name: "VALIDATION_FAILED",
+					Detail: "enable_rule_sharding must be a boolean",
+					Fields: map[string][]string{provider.ConfigKeyEnableRuleSharding: {"must be a boolean"}}}
+			}
+		case provider.ConfigKeySkillShardSize:
+			if _, ok := provider.ParseBoundedIntConfig(v, provider.MinSkillShardSize, provider.MaxSkillShardSize); !ok {
+				return &domain.Error{Code: 1001, Name: "VALIDATION_FAILED",
+					Detail: "skill_shard_size must be an integer between 20 and 30",
+					Fields: map[string][]string{provider.ConfigKeySkillShardSize: {"must be an integer between 20 and 30"}}}
+			}
+		case provider.ConfigKeyExpShardSize:
+			if _, ok := provider.ParseBoundedIntConfig(v, provider.MinExpShardSize, provider.MaxExpShardSize); !ok {
+				return &domain.Error{Code: 1001, Name: "VALIDATION_FAILED",
+					Detail: "exp_shard_size must be an integer between 10 and 30",
+					Fields: map[string][]string{provider.ConfigKeyExpShardSize: {"must be an integer between 10 and 30"}}}
+			}
+		case provider.ConfigKeyMaxShardConcurrency:
+			if _, ok := provider.ParseBoundedIntConfig(v, provider.MinMaxShardConcurrency, provider.MaxMaxShardConcurrency); !ok {
+				return &domain.Error{Code: 1001, Name: "VALIDATION_FAILED",
+					Detail: "max_shard_concurrency must be an integer between 1 and 4",
+					Fields: map[string][]string{provider.ConfigKeyMaxShardConcurrency: {"must be an integer between 1 and 4"}}}
+			}
 		default:
 			return &domain.Error{Code: 1001, Name: "VALIDATION_FAILED",
-				Detail: fmt.Sprintf("unknown configuration key %q (allowed: max_tokens, context_window, temperature, reasoning_effort, system_prompt_profile, allowed_heads)", k),
-				Fields: map[string][]string{k: {"unknown configuration key (allowed: max_tokens, context_window, temperature, reasoning_effort, system_prompt_profile, allowed_heads)"}}}
+				Detail: fmt.Sprintf("unknown configuration key %q (allowed: max_tokens, context_window, temperature, reasoning_effort, system_prompt_profile, allowed_heads, enable_rule_sharding, skill_shard_size, exp_shard_size, max_shard_concurrency)", k),
+				Fields: map[string][]string{k: {"unknown configuration key (allowed: max_tokens, context_window, temperature, reasoning_effort, system_prompt_profile, allowed_heads, enable_rule_sharding, skill_shard_size, exp_shard_size, max_shard_concurrency)"}}}
 		}
 	}
 	return nil

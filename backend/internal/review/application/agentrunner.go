@@ -109,6 +109,8 @@ func (r *AgentRunner) reviewStageCore(ctx context.Context, db *gorm.DB, run *per
 		contextComplete:       contextComplete,
 		incompleteReason:      incompleteReason,
 		out:                   out,
+		mandatorySeverities:   stageMandatorySeverities,
+		advisoryCaps:          stageAdvisoryCaps,
 	}
 	pre, preErr := r.prepareStagePolicyAndPrehydrate(ctx, planInput)
 	if preErr != nil {
@@ -243,6 +245,7 @@ func (r *AgentRunner) reviewStageCore(ctx context.Context, db *gorm.DB, run *per
 		}
 		out.summary = map[string]any{"stage_position": snap.StagePosition, "model_outcome": out.outcome,
 			"evidence_unavailable": out.evidenceUnavailable, "execution_validity": validityProof}
+		attachRuleShardingSummary(out, run.ID, snap.StagePosition, planRes.shardingTelemetry)
 		return out.outcome, commit(ctx, out)
 	}
 	mapGovernedStageFindings(out, lastResp.Findings, groups, evidenceRefs, stageMandatorySeverities, stageAdvisoryCaps, stageSkills, outputLocale)
@@ -278,6 +281,19 @@ func (r *AgentRunner) reviewStageCore(ctx context.Context, db *gorm.DB, run *per
 	} else if pruned > 0 && len(out.findings) == 0 && out.outcome != "partial" {
 		out.acceptedSummary = deterministicGuardPassedSummary(outputLocale)
 		out.acceptedOutputLocale = outputLocale
+	} else if tel := planRes.shardingTelemetry; tel != nil {
+		// Re-synthesize from final post-guard governed findings so summary counts always match enforced severities.
+		blockingCount, advisoryCount := 0, 0
+		for _, f := range out.findings {
+			if domain.SeverityRank(f.severity) >= domain.SeverityRank(domain.BlockSeverityThreshold) {
+				blockingCount++
+			} else {
+				advisoryCount++
+			}
+		}
+		allExpDegraded := tel.SkillShardCount == 0 && tel.ExpShardCount > 0 && tel.DegradedExpShards == tel.ExpShardCount
+		out.acceptedSummary = synthesizeShardedSummary(outputLocale, out.outcome, blockingCount, advisoryCount, allExpDegraded)
+		out.acceptedOutputLocale = outputLocale
 	}
 	providerName, modelName, fallbackCount := providerNameOf(chain), "unknown", 0
 	if lastResult != nil {
@@ -301,7 +317,30 @@ func (r *AgentRunner) reviewStageCore(ctx context.Context, db *gorm.DB, run *per
 		"evidence_incomplete":  out.evidenceIncomplete,
 		"execution_validity":   validityProof,
 	}
+	attachRuleShardingSummary(out, run.ID, snap.StagePosition, planRes.shardingTelemetry)
 	return out.outcome, commit(ctx, out)
+}
+
+func attachRuleShardingSummary(out *stageOutcome, runID string, stagePos int32, tel *RuleShardingTelemetry) {
+	out.summary["sharding_enabled"] = tel != nil && tel.ShardingEnabled
+	if tel == nil {
+		return
+	}
+	out.summary["rule_sharding"] = tel
+	zap.L().Info("review_rule_sharding_completed",
+		zap.String("review_run_id", runID),
+		zap.Int32("stage_position", stagePos),
+		zap.Bool("sharding_enabled", tel.ShardingEnabled),
+		zap.Int("skill_shard_count", tel.SkillShardCount),
+		zap.Int("exp_shard_count", tel.ExpShardCount),
+		zap.Int64("total_prompt_tokens", tel.TotalPromptTokens),
+		zap.Int64("total_completion_tokens", tel.TotalCompletionTokens),
+		zap.Int64s("shard_latencies_ms", tel.ShardLatenciesMS),
+		zap.Int64("wall_clock_ms", tel.WallClockMS),
+		zap.Int("degraded_exp_shards", tel.DegradedExpShards),
+		zap.Int("anti_bleed_dropped_count", tel.AntiBleedDroppedCount),
+		zap.Int("exp_clamped_count", tel.ExpClampedCount),
+		zap.Int("merged_dedup_count", tel.MergedDedupCount))
 }
 
 func mapGovernedStageFindings(

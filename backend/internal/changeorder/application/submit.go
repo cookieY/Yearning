@@ -203,6 +203,11 @@ func (s *Services) submitOnce(ctx context.Context, tx *gorm.DB, actor Actor, in 
 			}
 		}
 	}
+	// 10.2 Single execution kind check: reject true mixed DDL/DML orders before approval
+	// so users receive actionable statement ordinals instead of failing at execution preflight.
+	if err := s.checkSingleStatementKind(ctx, tx, run.ID); err != nil {
+		return nil, err
+	}
 	stepsByPos, err := s.loadFlowApprovalSteps(ctx, tx, draft.FlowID)
 	if err != nil {
 		return nil, err
@@ -549,6 +554,35 @@ func (s *Services) assertFlowActorsExist(ctx context.Context, tx *gorm.DB,
 		return domain.ErrSubmissionGate("template_actor_missing")
 	}
 	return nil
+}
+
+// checkSingleStatementKind rejects change orders that mix DDL and DML statements before entering approval.
+// Uses two bounded LIMIT 1 probes backed by sql_statements_run_ddl_idx and unique(review_run_id, ordinal).
+func (s *Services) checkSingleStatementKind(ctx context.Context, tx *gorm.DB, reviewRunID string) error {
+	var firstDDL []int32
+	if err := tx.WithContext(ctx).Raw(`
+		select ordinal from sql_statements
+		where review_run_id = ? and statement_kind = 'ddl'
+		order by ordinal limit 1`, reviewRunID).Scan(&firstDDL).Error; err != nil {
+		return err
+	}
+	if len(firstDDL) == 0 {
+		return nil
+	}
+	var firstDML []int32
+	if err := tx.WithContext(ctx).Raw(`
+		select ordinal from sql_statements
+		where review_run_id = ? and statement_kind = 'dml'
+		order by ordinal limit 1`, reviewRunID).Scan(&firstDML).Error; err != nil {
+		return err
+	}
+	if len(firstDML) == 0 {
+		return nil
+	}
+	return domain.ErrSubmissionGate(fmt.Sprintf(
+		"mixed_statement_kinds: DDL (statement #%d) and DML (statement #%d) cannot be mixed in one change order; please split into separate orders",
+		firstDDL[0], firstDML[0],
+	))
 }
 
 // userDisplayNames batch-reads usernames and display names (for snapshot freezing).

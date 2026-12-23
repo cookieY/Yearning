@@ -325,6 +325,37 @@ func VerifyDDLStatementPrecondition(
 				Message: fmt.Sprintf("constraint %s already exists on %s.%s", ev.ConstraintName, ev.SchemaName, ev.TableName),
 			}
 		}
+
+	case KindCommentTable:
+		if !curMeta.Exists {
+			return &ConflictError{Reason: "target_table_missing", Message: fmt.Sprintf("table %s.%s no longer exists", ev.SchemaName, ev.TableName)}
+		}
+		if ev.SchemaAfter != nil && curMeta.TableComment != ev.SchemaAfter.TableComment {
+			return &ConflictError{
+				Reason:  "table_comment_drifted_since_execution",
+				Message: fmt.Sprintf("table comment on %s.%s was modified after the original ticket executed", ev.SchemaName, ev.TableName),
+			}
+		}
+
+	case KindCommentColumn:
+		if !curMeta.Exists {
+			return &ConflictError{Reason: "target_table_missing", Message: fmt.Sprintf("table %s.%s no longer exists", ev.SchemaName, ev.TableName)}
+		}
+		curCol, ok := curMeta.ColumnByName(ev.ColumnName)
+		if !ok {
+			return &ConflictError{
+				Reason:  "commented_column_missing",
+				Message: fmt.Sprintf("column %s no longer exists on %s.%s", ev.ColumnName, ev.SchemaName, ev.TableName),
+			}
+		}
+		if ev.SchemaAfter != nil {
+			if afterCol, okA := ev.SchemaAfter.ColumnByName(ev.ColumnName); okA && curCol.Comment != afterCol.Comment {
+				return &ConflictError{
+					Reason:  "column_comment_drifted_since_execution",
+					Message: fmt.Sprintf("column comment on %s.%s.%s was modified after the original ticket executed", ev.SchemaName, ev.TableName, ev.ColumnName),
+				}
+			}
+		}
 	}
 
 	return nil

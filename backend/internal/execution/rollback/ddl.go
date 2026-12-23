@@ -239,6 +239,28 @@ func PrepareDDLPreExecution(
 				Message: fmt.Sprintf("constraint %s (%s) on %s.%s cannot be deterministically reconstructed", conMeta.Name, conMeta.Type, parsed.SchemaName, parsed.TableName),
 			}
 		}
+
+	case KindCommentTable:
+		if !metaBefore.Exists {
+			return metaBefore, &CapabilityError{
+				Reason:  "target_table_not_found",
+				Message: fmt.Sprintf("table %s.%s does not exist before COMMENT ON TABLE", parsed.SchemaName, parsed.TableName),
+			}
+		}
+
+	case KindCommentColumn:
+		if !metaBefore.Exists {
+			return metaBefore, &CapabilityError{
+				Reason:  "target_table_not_found",
+				Message: fmt.Sprintf("table %s.%s does not exist before COMMENT ON COLUMN", parsed.SchemaName, parsed.TableName),
+			}
+		}
+		if _, exists := metaBefore.ColumnByName(parsed.ColumnName); !exists {
+			return metaBefore, &CapabilityError{
+				Reason:  "comment_column_not_found",
+				Message: fmt.Sprintf("column %s does not exist on %s.%s", parsed.ColumnName, parsed.SchemaName, parsed.TableName),
+			}
+		}
 	}
 
 	return metaBefore, nil
@@ -350,9 +372,40 @@ func verifyDiffAndGenerateInverseDDL(
 		}
 		return []string{buildAddConstraintDDL(engine, qualTable, beforeCon)}, nil
 
+	case KindCommentTable:
+		if !after.Exists {
+			return nil, fmt.Errorf("rollback: table %s.%s missing after COMMENT ON TABLE", parsed.SchemaName, parsed.TableName)
+		}
+		return []string{formatPostgresCommentDDL("TABLE", qualTable, "", before.TableComment)}, nil
+
+	case KindCommentColumn:
+		if !after.Exists {
+			return nil, fmt.Errorf("rollback: table %s.%s missing after COMMENT ON COLUMN", parsed.SchemaName, parsed.TableName)
+		}
+		beforeCol, okB := before.ColumnByName(parsed.ColumnName)
+		if !okB {
+			return nil, fmt.Errorf("rollback: pre-execution column %s missing for COMMENT ON COLUMN", parsed.ColumnName)
+		}
+		if _, okA := after.ColumnByName(parsed.ColumnName); !okA {
+			return nil, fmt.Errorf("rollback: column %s missing after COMMENT ON COLUMN", parsed.ColumnName)
+		}
+		return []string{formatPostgresCommentDDL("COLUMN", qualTable, QuoteIdent(engine, beforeCol.Name), beforeCol.Comment)}, nil
+
 	default:
 		return nil, &CapabilityError{Reason: "unsupported_ddl_kind", Message: "unsupported DDL kind"}
 	}
+}
+
+func formatPostgresCommentDDL(targetKind, qualTable, quotedCol, comment string) string {
+	target := qualTable
+	if quotedCol != "" {
+		target = qualTable + "." + quotedCol
+	}
+	if comment == "" {
+		return fmt.Sprintf("COMMENT ON %s %s IS NULL;", targetKind, target)
+	}
+	escaped := strings.ReplaceAll(comment, "'", "''")
+	return fmt.Sprintf("COMMENT ON %s %s IS '%s';", targetKind, target, escaped)
 }
 
 var charLenRegex = regexp.MustCompile(`(?i)(?:varchar|character varying|char|character)\s*\(\s*(\d+)\s*\)`)

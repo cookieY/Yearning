@@ -5,6 +5,7 @@ package domain
 
 import (
 	"reflect"
+	"strconv"
 	"testing"
 )
 
@@ -228,5 +229,229 @@ func TestMaskingUnnamedFailClosed(t *testing.T) {
 	got := maskOf(t, sql, vocab, []string{"id", "secret", "?column?"})
 	if !got[2] {
 		t.Errorf("unnamed masked expression lost under star: %v", got)
+	}
+}
+
+func TestMaskingDerivedSubqueryDoubleRename(t *testing.T) {
+	vocab := []string{"phone"}
+	// GHSA-62w7-pjf3-r2ph #1: double rename through derived table.
+	if got := maskOf(t, "select x.c as d from (select phone as c from users) x", vocab, []string{"d"}); !got[0] {
+		t.Errorf("derived double rename d not masked: %v", got)
+	}
+	// Three-level nested derived-table rename.
+	nested := "select z.e as f from (select y.d as e from (select x.c as d from (select phone as c from users) x) y) z"
+	if got := maskOf(t, nested, vocab, []string{"f"}); !got[0] {
+		t.Errorf("nested derived rename f not masked: %v", got)
+	}
+	// Non-sensitive sibling column remains unmasked.
+	if got := maskOf(t, "select x.c as d, x.b from (select phone as c, b from users) x", vocab, []string{"d", "b"}); !reflect.DeepEqual(got, []bool{true, false}) {
+		t.Errorf("derived double rename sibling = %v; want [true false]", got)
+	}
+}
+
+func TestMaskingExplicitColumnListOverStar(t *testing.T) {
+	vocab := []string{"phone"}
+	// GHSA-62w7-pjf3-r2ph #2: CTE and derived-table explicit column lists over SELECT *.
+	if got := maskOf(t, "with x(a, b, c) as (select * from users) select c from x", vocab, []string{"c"}); !got[0] {
+		t.Errorf("CTE column list over * missed c: %v", got)
+	}
+	if got := maskOf(t, "select c from (select * from users) as x(a, b, c)", vocab, []string{"c"}); !got[0] {
+		t.Errorf("derived column list over * missed c: %v", got)
+	}
+	if got := maskOfDialect(t, `with x("a", "b", "c") as (select * from users) select "c" from x`, true, vocab, []string{"c"}); !got[0] {
+		t.Errorf("quoted CTE column list over * missed c: %v", got)
+	}
+	// Prefix columns strictly before the first star stay unmasked.
+	if got := maskOf(t, "with x(id, b, c) as (select id, u.* from users u) select id, c from x", vocab, []string{"id", "c"}); !reflect.DeepEqual(got, []bool{false, true}) {
+		t.Errorf("prefix before star = %v; want [false true]", got)
+	}
+}
+
+func TestMaskingUnionWithStar(t *testing.T) {
+	vocab := []string{"phone"}
+	// GHSA-62w7-pjf3-r2ph #3: UNION mixing literals/star with SELECT * fails closed.
+	if got := maskOf(t, "select 1 as a, 'x' as b, 'y' as c union all select * from users", vocab, []string{"a", "b", "c"}); !reflect.DeepEqual(got, []bool{true, true, true}) {
+		t.Errorf("union with * not fully masked: %v", got)
+	}
+	if got := maskOf(t, "select * from safe_t union all select * from users", vocab, []string{"id", "note", "phone"}); !reflect.DeepEqual(got, []bool{true, true, true}) {
+		t.Errorf("union with dual * not fully masked: %v", got)
+	}
+	if got := maskOf(t, "with c as (select 1 as a, 2 as b union all select * from users) select b from c", vocab, []string{"b"}); !got[0] {
+		t.Errorf("CTE union with * missed b: %v", got)
+	}
+	if got := maskOf(t, "with c as (select * from safe_t union all select * from users) select note from c", vocab, []string{"note"}); !got[0] {
+		t.Errorf("CTE union with dual * missed note: %v", got)
+	}
+	// Regressions: single SELECT * still masks only sensitive columns; WHERE EXISTS stays unmasked.
+	if got := maskOf(t, "select * from users", vocab, []string{"id", "phone", "name"}); !reflect.DeepEqual(got, []bool{false, true, false}) {
+		t.Errorf("single select * over-masked: %v", got)
+	}
+	if got := maskOf(t, "select id from orders where exists (select * from users)", vocab, []string{"id"}); got[0] {
+		t.Errorf("WHERE EXISTS wrongly masked id: %v", got)
+	}
+	// Empty vocab never triggers fail-closed MaskAll.
+	if got := maskOf(t, "select 1 as a, 2 as b union all select * from users", nil, []string{"a", "b"}); reflect.DeepEqual(got, []bool{true, true}) {
+		t.Errorf("empty vocab wrongly masked union with *: %v", got)
+	}
+}
+
+func TestMaskingPostgresWholeRowExpressions(t *testing.T) {
+	vocab := []string{"phone"}
+	// GHSA-62w7-pjf3-r2ph #4: PostgreSQL whole-row serialization and bare relation references.
+	if got := maskOfDialect(t, "select row_to_json(u) from users u", true, vocab, []string{"row_to_json"}); !got[0] {
+		t.Errorf("row_to_json(u) not masked: %v", got)
+	}
+	multi := "select to_json(u), to_jsonb(u), u::text, cast(u as text), u from users u"
+	if got := maskOfDialect(t, multi, true, vocab, []string{"j1", "j2", "t1", "t2", "row"}); !reflect.DeepEqual(got, []bool{true, true, true, true, true}) {
+		t.Errorf("whole-row variants = %v; want all true", got)
+	}
+	if got := maskOfDialect(t, "select row_to_json(users) from public.users", true, vocab, []string{"j"}); !got[0] {
+		t.Errorf("schema-qualified table whole-row ref not masked: %v", got)
+	}
+	if got := maskOfDialect(t, "select x.j as k from (select row_to_json(u) as j from users u) x", true, vocab, []string{"k"}); !got[0] {
+		t.Errorf("derived renamed whole-row ref not masked: %v", got)
+	}
+	if got := maskOfDialect(t, "select u.id, row_to_json(u) as raw from users u", true, vocab, []string{"id", "raw"}); !reflect.DeepEqual(got, []bool{false, true}) {
+		t.Errorf("sibling column next to row_to_json = %v; want [false true]", got)
+	}
+	if got := maskOfDialect(t, "select u.id as u, (select count(*) from orders) as cnt from users u", true, vocab, []string{"u", "cnt"}); !reflect.DeepEqual(got, []bool{false, false}) {
+		t.Errorf("alias matching table name or scalar count wrongly masked: %v", got)
+	}
+	if got := maskOfDialect(t, "select (select row_to_json(u2) from users u2 limit 1) as raw from users u", true, vocab, []string{"raw"}); !got[0] {
+		t.Errorf("scalar subquery row_to_json(u2) not masked: %v", got)
+	}
+	// Empty vocab never masks whole-row expressions.
+	if got := maskOfDialect(t, "select row_to_json(u) from users u", true, nil, []string{"row_to_json"}); got[0] {
+		t.Errorf("empty vocab wrongly masked row_to_json(u): %v", got)
+	}
+}
+
+func TestMaskingUnionInDerivedAndCTE(t *testing.T) {
+	vocab := []string{"phone"}
+	// GHSA-wfp4-fww8-3752 #1: UNION inside derived table / CTE must inspect every branch.
+	if got := maskOf(t, "select a from (select 1 as a union select phone from users) x", vocab, []string{"a"}); !got[0] {
+		t.Errorf("derived union second branch missed: %v", got)
+	}
+	if got := maskOf(t, "with c as (select 1 as a union all select phone from users) select a from c", vocab, []string{"a"}); !got[0] {
+		t.Errorf("CTE union second branch missed: %v", got)
+	}
+	if got := maskOf(t, "select a, b from (select 1 as a, 2 as b union all select phone, note from users) x", vocab, []string{"a", "b"}); !reflect.DeepEqual(got, []bool{true, false}) {
+		t.Errorf("derived union multi-col = %v; want [true false]", got)
+	}
+}
+
+func TestMaskingParenthesizedSetBranches(t *testing.T) {
+	vocab := []string{"phone"}
+	// GHSA-wfp4-fww8-3752 #2: parenthesized set-operation branches must not be skipped.
+	if got := maskOf(t, "select 1 as a union (select phone from users)", vocab, []string{"a"}); !got[0] {
+		t.Errorf("parenthesized second UNION branch missed: %v", got)
+	}
+	if got := maskOf(t, "(select 1 as a) union all (select phone from users) order by a limit 5", vocab, []string{"a"}); !got[0] {
+		t.Errorf("parenthesized both UNION branches with trailing ORDER/LIMIT missed: %v", got)
+	}
+	if got := maskOf(t, "select a from (select 1 as a union (select phone from users)) x", vocab, []string{"a"}); !got[0] {
+		t.Errorf("derived parenthesized UNION branch missed: %v", got)
+	}
+	if got := maskOf(t, "with c as ((select 1 as a) union (select phone from users)) select a from c", vocab, []string{"a"}); !got[0] {
+		t.Errorf("CTE parenthesized UNION branch missed: %v", got)
+	}
+}
+
+func TestMaskingAdversarialReviewRegressions(t *testing.T) {
+	vocab := []string{"phone"}
+
+	// Finding 1 [High]: parenthesized set-operation subqueries.
+	if got := maskOf(t, "select a from ((select 1 as a) union (select phone from users)) as x", vocab, []string{"a"}); !got[0] {
+		t.Errorf("parenthesized set-op derived table missed a: %v", got)
+	}
+	if got := maskOf(t, "select a from ((select 1 as a, 2 as b) union all (select * from users)) as x", vocab, []string{"a"}); !got[0] {
+		t.Errorf("parenthesized set-op derived table with * missed a: %v", got)
+	}
+	if got := maskOf(t, "select c from ((select 1, 2) union (select 3, phone from users)) as x(a, c)", vocab, []string{"c"}); !got[0] {
+		t.Errorf("parenthesized set-op derived table with explicit cols missed c: %v", got)
+	}
+	pgScalarSetOp := "select ((select row_to_json(u2) from users u2 limit 1) union (select '{}'::json limit 1) limit 1) as raw from users u"
+	if got := maskOfDialect(t, pgScalarSetOp, true, vocab, []string{"raw"}); !got[0] {
+		t.Errorf("PG scalar set-op subquery missed row_to_json(u2): %v", got)
+	}
+
+	// Finding 2 [High]: UNION/INTERSECT/EXCEPT DISTINCT.
+	if got := maskOf(t, "select 1 as a union distinct select phone from users", vocab, []string{"a"}); !got[0] {
+		t.Errorf("UNION DISTINCT second branch missed: %v", got)
+	}
+	if got := maskOf(t, "select 1 as a union distinct select * from users", vocab, []string{"a"}); !got[0] {
+		t.Errorf("UNION DISTINCT with * missed: %v", got)
+	}
+	if got := maskOf(t, "select 1 as a intersect distinct (select phone from users)", vocab, []string{"a"}); !got[0] {
+		t.Errorf("INTERSECT DISTINCT parenthesized branch missed: %v", got)
+	}
+	if got := maskOf(t, "select a from (select 1 as a union distinct select phone from users) x", vocab, []string{"a"}); !got[0] {
+		t.Errorf("derived UNION DISTINCT missed: %v", got)
+	}
+
+	// Finding 3 [High]: non-SELECT set-operation branches (TABLE tbl, VALUES).
+	if got := maskOf(t, "select 1 as a, 'x' as b, 'y' as c union all table users", vocab, []string{"a", "b", "c"}); !reflect.DeepEqual(got, []bool{true, true, true}) {
+		t.Errorf("UNION ALL TABLE users not fully masked: %v", got)
+	}
+	if got := maskOf(t, "select 1 as a, 'x' as b, 'y' as c union all (table users)", vocab, []string{"a", "b", "c"}); !reflect.DeepEqual(got, []bool{true, true, true}) {
+		t.Errorf("UNION ALL (TABLE users) not fully masked: %v", got)
+	}
+	if got := maskOf(t, "select a from (select 1 as a, 'x' as b, 'y' as c union all table users) x", vocab, []string{"a"}); !got[0] {
+		t.Errorf("derived UNION ALL TABLE users missed: %v", got)
+	}
+
+	// Finding 4 [High]: PostgreSQL tainted set-returning / LATERAL table functions.
+	for _, sql := range []string{
+		"select r from users u, lateral json_each(row_to_json(u)) as r",
+		"select value from users u, lateral json_each(row_to_json(u)) as r",
+		"select r from users u, lateral jsonb_each_text(to_jsonb(u)) as r",
+		"select r.val from users u, lateral json_to_record(row_to_json(u)) as r(id int, val text)",
+		"select row_to_json(r) from users u, lateral json_to_record(row_to_json(u)) as r(id int, val text)",
+	} {
+		if got := maskOfDialect(t, sql, true, vocab, []string{"out"}); !got[0] {
+			t.Errorf("PG tainted SRF not masked: %q -> %v", sql, got)
+		}
+	}
+	if got := maskOfDialect(t, "select g from generate_series(1, 10) g", true, vocab, []string{"g"}); got[0] {
+		t.Errorf("harmless generate_series wrongly masked: %v", got)
+	}
+
+	// Finding 5 [Medium]: PostgreSQL SELECT DISTINCT ON (...) *.
+	pgDistinctOn := "select distinct on (id) 1 as a, 2 as b from t union all select distinct on (id) * from users"
+	if got := maskOfDialect(t, pgDistinctOn, true, vocab, []string{"a", "b"}); !reflect.DeepEqual(got, []bool{true, true}) {
+		t.Errorf("PG DISTINCT ON with * not fully masked: %v", got)
+	}
+
+	// Finding 6 [Medium]: deep (18-level) nested derived-table rename chain.
+	deep := "select phone as c1 from users"
+	for lvl := 2; lvl <= 18; lvl++ {
+		deep = "select c" + strconv.Itoa(lvl-1) + " as c" + strconv.Itoa(lvl) + " from (" + deep + ") s" + strconv.Itoa(lvl-1)
+	}
+	if got := maskOf(t, deep, vocab, []string{"c18"}); !got[0] {
+		t.Errorf("18-level nested derived rename missed c18: %v", got)
+	}
+
+	// Finding 7 [Medium]: PostgreSQL TABLESAMPLE and inheritance table*.
+	if got := maskOfDialect(t, "select row_to_json(u) from users tablesample system (10) as u", true, vocab, []string{"row_to_json"}); !got[0] {
+		t.Errorf("PG TABLESAMPLE dropped alias u: %v", got)
+	}
+	if got := maskOfDialect(t, "select row_to_json(u) from users* u", true, vocab, []string{"row_to_json"}); !got[0] {
+		t.Errorf("PG inheritance users* dropped alias u: %v", got)
+	}
+
+	// Finding 8 [Medium]: keywordSkip names in branch 0 of UNION+*.
+	if got := maskOf(t, "with c as (select 1 as filter, 2 as rows union all select * from users) select filter as x, rows as y from c", vocab, []string{"x", "y"}); !reflect.DeepEqual(got, []bool{true, true}) {
+		t.Errorf("keywordSkip column names in UNION+* bypassed masking: %v", got)
+	}
+
+	// Finding R2-1 [High]: FROM-less scalar subquery and standalone SRF with scalar whole-row arg.
+	if got := maskOfDialect(t, "select (select row_to_json(u) from users u limit 1) as raw", true, vocab, []string{"raw"}); !got[0] {
+		t.Errorf("FROM-less scalar row_to_json(u) not masked: %v", got)
+	}
+	if got := maskOfDialect(t, "select r.val from json_to_record((select row_to_json(u) from users u limit 1)) as r(id int, val text)", true, vocab, []string{"val"}); !got[0] {
+		t.Errorf("standalone SRF over scalar row_to_json(u) not masked: %v", got)
+	}
+	if got := maskOfDialect(t, "select row_to_json(u) from users tablesample pg_catalog.system (10) as u", true, vocab, []string{"row_to_json"}); !got[0] {
+		t.Errorf("PG schema-qualified TABLESAMPLE dropped alias u: %v", got)
 	}
 }

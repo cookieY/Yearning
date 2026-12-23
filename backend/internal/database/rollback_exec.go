@@ -304,19 +304,21 @@ func inspectPostgresTableRollbackMetadata(ctx context.Context, q sqlQueryer, sch
 	var relKind string
 	var relTuples float64
 	err := q.QueryRowContext(ctx, `
-		SELECT c.oid::bigint, c.relkind::text, CASE WHEN c.reltuples < 0 THEN 0 ELSE c.reltuples END
+		SELECT c.oid::bigint, c.relkind::text, CASE WHEN c.reltuples < 0 THEN 0 ELSE c.reltuples END,
+		       COALESCE(pg_catalog.obj_description(c.oid, 'pg_class'), '')
 		FROM pg_catalog.pg_class c
 		JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
 		WHERE n.nspname = $1 AND c.relname = $2`,
-		schemaName, tableName).Scan(&relOID, &relKind, &relTuples)
+		schemaName, tableName).Scan(&relOID, &relKind, &relTuples, &meta.TableComment)
 	if errors.Is(err, sql.ErrNoRows) && allowFallback {
 		var resolvedSchema string
 		err = q.QueryRowContext(ctx, `
-			SELECT c.oid::bigint, n.nspname, c.relkind::text, CASE WHEN c.reltuples < 0 THEN 0 ELSE c.reltuples END
+			SELECT c.oid::bigint, n.nspname, c.relkind::text, CASE WHEN c.reltuples < 0 THEN 0 ELSE c.reltuples END,
+			       COALESCE(pg_catalog.obj_description(c.oid, 'pg_class'), '')
 			FROM pg_catalog.pg_class c
 			JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
 			WHERE c.relname = $1 AND pg_catalog.pg_table_is_visible(c.oid)`,
-			tableName).Scan(&relOID, &resolvedSchema, &relKind, &relTuples)
+			tableName).Scan(&relOID, &resolvedSchema, &relKind, &relTuples, &meta.TableComment)
 		if err == nil && resolvedSchema != "" {
 			meta.SchemaName = resolvedSchema
 		}

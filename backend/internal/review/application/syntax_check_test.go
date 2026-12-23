@@ -244,3 +244,52 @@ func TestCountAndValidateStatements_MySQL8019RowAliasAndPG18NotNull(t *testing.T
 		}
 	}
 }
+
+func TestValidateStatementsAndKinds_PrecheckMixedDDLDML(t *testing.T) {
+	svc := &Services{}
+	pgProfile, _ := fingerprint.ParseProfile("postgresql/postgresql")
+
+	t.Run("mixed_ddl_dml_detected_with_ordinals", func(t *testing.T) {
+		cnt, firstDDL, firstDML, err := svc.validateStatementsAndKinds(
+			[]byte("CREATE TABLE public.t (id INT PRIMARY KEY);\nINSERT INTO public.t VALUES (1);"),
+			pgProfile,
+		)
+		if err != nil {
+			t.Fatalf("unexpected err: %v", err)
+		}
+		if cnt != 2 || firstDDL != 1 || firstDML != 2 {
+			t.Fatalf("got cnt=%d firstDDL=%d firstDML=%d, want 2/1/2", cnt, firstDDL, firstDML)
+		}
+		var de *domain.Error
+		if merr := mixedStatementKindsPrecheckError(firstDDL, firstDML); !errors.As(merr, &de) ||
+			de.Code != 1001 || !strings.Contains(de.Detail, "mixed_statement_kinds") ||
+			!strings.Contains(de.Detail, "#1") || !strings.Contains(de.Detail, "#2") ||
+			de.BizMeta()["detail"] != de.Detail {
+			t.Fatalf("unexpected mixed error: %+v", merr)
+		}
+	})
+
+	t.Run("pg_create_table_with_comments_stays_pure_ddl", func(t *testing.T) {
+		sqlText := "CREATE TABLE public.comment_demo (id INTEGER NOT NULL, CONSTRAINT comment_demo_pkey PRIMARY KEY (id));\n" +
+			"COMMENT ON TABLE public.comment_demo IS 'Demo table';\n" +
+			"COMMENT ON COLUMN public.comment_demo.id IS 'PK';"
+		cnt, firstDDL, firstDML, err := svc.validateStatementsAndKinds([]byte(sqlText), pgProfile)
+		if err != nil {
+			t.Fatalf("unexpected err: %v", err)
+		}
+		if cnt != 3 || firstDDL != 1 || firstDML != 0 {
+			t.Fatalf("got cnt=%d firstDDL=%d firstDML=%d, want 3/1/0", cnt, firstDDL, firstDML)
+		}
+	})
+
+	t.Run("syntax_error_not_masked_by_mixed_kinds", func(t *testing.T) {
+		_, _, _, err := svc.validateStatementsAndKinds(
+			[]byte("CREATE TABLE public.t (id INT PRIMARY KEY);\nINSERT INTO public.t VALUES (1);\nSELEC BROKEN ???;"),
+			pgProfile,
+		)
+		var de *domain.Error
+		if !errors.As(err, &de) || de.Code != domain.CodeSQLParseFailed {
+			t.Fatalf("expected 2003 SQL_PARSE_FAILED, got %v", err)
+		}
+	})
+}

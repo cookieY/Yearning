@@ -260,4 +260,38 @@ describe("describeErrorText", () => {
       ),
     ).toBe(`${base} (${REQUEST_ID})`);
   });
+
+  it("localizes mixed_statement_kinds detail for precheck and submit errors", async () => {
+    const prev = i18next.language;
+    try {
+      await i18next.changeLanguage("en-US");
+      expect(
+        describeErrorText({
+          messageKey: "errors.VALIDATION_FAILED",
+          requestId: REQUEST_ID,
+          detail: "mixed_statement_kinds: DDL (statement #1) and DML (statement #2) cannot be mixed in one change order; please split into separate orders",
+        }),
+      ).toBe(
+        `DDL (statement #1) and DML (statement #2) cannot be mixed in one change order; please split into separate orders. (${REQUEST_ID})`,
+      );
+      await i18next.changeLanguage("zh-CN");
+      const submitDisplay = describeBusinessError(
+        new BusinessError({
+          err_code: 2013,
+          message: "SUBMISSION_GATE_FAILED",
+          request_id: REQUEST_ID,
+          retryable: false,
+          meta: {
+            reason: "mixed_statement_kinds: DDL (statement #3) and DML (statement #1) cannot be mixed in one change order; please split into separate orders",
+          },
+        }),
+        "submitAssistantSqlDraftOrder",
+      );
+      expect(describeErrorText(submitDisplay)).toBe(
+        `不支持 DDL（第 3 条）与 DML（第 1 条）混单，请拆分为独立工单后重新预审。 (${REQUEST_ID})`,
+      );
+    } finally {
+      await i18next.changeLanguage(prev);
+    }
+  });
 });

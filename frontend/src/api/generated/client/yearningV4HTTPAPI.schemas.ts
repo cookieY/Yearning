@@ -1281,6 +1281,26 @@ export interface AiProviderConfigurationWrite {
   system_prompt_profile?: AiProviderConfigurationWriteSystemPromptProfile;
   /** Optional list of canonical AI task heads permitted to dispatch to this provider. Omitted or empty clears restrictions so all heads are served. */
   allowed_heads?: AiProviderConfigurationWriteAllowedHeadsItem[];
+  /** Optional exclusive rule sharding toggle (default false). Recommended for local small/mid-size models such as Vigil-4B (san profile). */
+  enable_rule_sharding?: boolean;
+  /**
+     * Maximum mandatory skill rules per exclusive shard when rule sharding is enabled (default 25).
+     * @minimum 20
+     * @maximum 30
+     */
+  skill_shard_size?: number;
+  /**
+     * Maximum advisory experience entries per independent non-blocking shard when rule sharding is enabled (default 20).
+     * @minimum 10
+     * @maximum 30
+     */
+  exp_shard_size?: number;
+  /**
+     * Maximum concurrent shard model calls when rule sharding is enabled (default 4, hard cap 4).
+     * @minimum 1
+     * @maximum 4
+     */
+  max_shard_concurrency?: number;
 }
 
 export interface AiProviderWrite {
@@ -1376,6 +1396,26 @@ export interface AiProviderConfiguration {
   structured_output_mode?: AiProviderConfigurationStructuredOutputMode;
   /** Optional allowlist of canonical AI task heads permitted to dispatch to this provider. Omitted or empty permits all heads. */
   allowed_heads?: AiProviderConfigurationAllowedHeadsItem[];
+  /** Optional exclusive rule sharding toggle (default false). Recommended for local small/mid-size models such as Vigil-4B (san profile). */
+  enable_rule_sharding?: boolean;
+  /**
+     * Maximum mandatory skill rules per exclusive shard when rule sharding is enabled (default 25).
+     * @minimum 20
+     * @maximum 30
+     */
+  skill_shard_size?: number;
+  /**
+     * Maximum advisory experience entries per independent non-blocking shard when rule sharding is enabled (default 20).
+     * @minimum 10
+     * @maximum 30
+     */
+  exp_shard_size?: number;
+  /**
+     * Maximum concurrent shard model calls when rule sharding is enabled (default 4, hard cap 4).
+     * @minimum 1
+     * @maximum 4
+     */
+  max_shard_concurrency?: number;
 }
 
 export interface AiProviderRateWindow {

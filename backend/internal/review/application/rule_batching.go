@@ -473,6 +473,7 @@ type workItemTurnState struct {
 	schemaRetries            int
 	schemaPending            bool
 	consecutiveNoOpToolTurns int
+	expNoToolsRetried        bool
 }
 
 func newWorkItemTurnState(in stageBatchExecInput, item stageWorkItem) *workItemTurnState {
@@ -495,6 +496,12 @@ func newWorkItemTurnState(in stageBatchExecInput, item stageWorkItem) *workItemT
 	if item.sanGroups != nil {
 		localSANGroups = item.sanGroups
 	}
+	// Decouple independent advisory <exp> shards from top-level evidence_incomplete
+	// so partial-state prompt priors never suppress <exp> findings.
+	baseIncomplete := in.baseIncomplete
+	if item.batch.shardKind == ruleShardExp {
+		baseIncomplete = false
+	}
 	return &workItemTurnState{
 		groups:           groups,
 		localSANGroups:   localSANGroups,
@@ -502,7 +509,7 @@ func newWorkItemTurnState(in stageBatchExecInput, item stageWorkItem) *workItemT
 		batchEvidence:    batchEvidence,
 		batchSANEvidence: batchSANEvidence,
 		seenEvidence:     seenEvidence,
-		res:              ruleBatchResult{evidenceIncomplete: in.baseIncomplete},
+		res:              ruleBatchResult{evidenceIncomplete: baseIncomplete},
 	}
 }
 
@@ -611,6 +618,12 @@ func finalizeWorkItemResult(st *workItemTurnState) ruleBatchResult {
 	if st.res.outcome == "" && st.res.lastResp != nil {
 		st.res.outcome = st.res.lastResp.Outcome
 	}
+	if st.batch.shardKind == ruleShardExp {
+		if st.res.lastResp == nil || len(st.res.lastResp.ToolRequests) > 0 {
+			st.res.degradedExp = true
+		}
+		return st.res
+	}
 	if st.res.lastResp == nil || len(st.res.lastResp.ToolRequests) > 0 {
 		st.res.evidenceIncomplete = true
 		st.res.hardEvidenceIncomplete = true
@@ -628,7 +641,11 @@ func (r *AgentRunner) executeSingleWorkItem(
 	item stageWorkItem,
 	modelCallSeq *atomic.Int64,
 ) ruleBatchResult {
+	started := time.Now()
 	st := newWorkItemTurnState(in, item)
+	defer func() {
+		st.res.latencyMS = time.Since(started).Milliseconds()
+	}()
 	for turn := 0; turn < in.rb.MaxModelTurns; turn++ {
 		if ctx.Err() != nil {
 			st.res.err = ctx.Err()
@@ -639,6 +656,10 @@ func (r *AgentRunner) executeSingleWorkItem(
 				st.res.err = &domain.Error{Code: 2009, Name: "REVIEW_SCHEMA_INVALID"}
 				return st.res
 			}
+			if st.batch.shardKind == ruleShardExp {
+				st.res.degradedExp = true
+				break
+			}
 			st.res.outcome = "partial"
 			st.res.hardEvidenceIncomplete = true
 			if st.res.incompleteReason == "" {
@@ -647,6 +668,10 @@ func (r *AgentRunner) executeSingleWorkItem(
 			break
 		}
 		if st.batchCalls >= in.rb.MaxModelCalls {
+			if st.batch.shardKind == ruleShardExp {
+				st.res.degradedExp = true
+				break
+			}
 			st.res.outcome = "partial"
 			st.res.hardEvidenceIncomplete = true
 			if st.res.incompleteReason == "" {
@@ -655,6 +680,10 @@ func (r *AgentRunner) executeSingleWorkItem(
 			break
 		}
 		turnOut := r.invokeStageModelTurn(ctx, r.buildWorkItemTurnInput(in, st, turn, modelCallSeq))
+		if turnOut.result != nil {
+			st.res.promptTokens += int64(turnOut.result.Usage.InputTokens)
+			st.res.completionTokens += int64(turnOut.result.Usage.OutputTokens)
+		}
 		if turnOut.err != nil {
 			st.res.err = turnOut.err
 			return st.res
@@ -674,6 +703,15 @@ func (r *AgentRunner) executeSingleWorkItem(
 		st.localePending = false
 		st.schemaPending = false
 		if len(turnOut.result.Response.ToolRequests) == 0 {
+			break
+		}
+		if st.batch.shardKind == ruleShardExp {
+			if !st.expNoToolsRetried && turn+1 < in.rb.MaxModelTurns && st.batchCalls < in.rb.MaxModelCalls && time.Now().Before(in.deadline) {
+				st.expNoToolsRetried = true
+				st.consecutiveNoOpToolTurns = 1
+				continue
+			}
+			st.res.degradedExp = true
 			break
 		}
 		stop, toolErr := applyWorkItemToolTurn(ctx, in, st, turnOut.result)

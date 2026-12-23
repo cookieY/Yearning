@@ -424,6 +424,8 @@ func analyzeRunStatementsStreaming(opts streamingAnalysisOptions) (*streamedRunA
 	}
 
 	ordinal := 0
+	firstDDLOrdinal := 0
+	firstDMLOrdinal := 0
 	for {
 		st, done, ferr := split.Next()
 		if ferr != nil {
@@ -462,6 +464,11 @@ func analyzeRunStatementsStreaming(opts streamingAnalysisOptions) (*streamedRunA
 		}
 		op := operationLower(st.SQL)
 		class := fingerprint.StatementClassOf(op)
+		if class == "ddl" && firstDDLOrdinal == 0 {
+			firstDDLOrdinal = ordinal
+		} else if class != "ddl" && firstDMLOrdinal == 0 {
+			firstDMLOrdinal = ordinal
+		}
 		noWhere := (op == "update" || op == "delete") && !hasWhereClause(st.SQL)
 		statementObjects := objectsAtStatementOrdinal(res.Objects, int32(ordinal))
 
@@ -586,6 +593,8 @@ func analyzeRunStatementsStreaming(opts streamingAnalysisOptions) (*streamedRunA
 	}
 	return &streamedRunAnalysis{
 		statementCount:     int32(ordinal),
+		firstDDLOrdinal:    firstDDLOrdinal,
+		firstDMLOrdinal:    firstDMLOrdinal,
 		groups:             aggs,
 		inlineStatements:   inlineStatements,
 		repOrdinalToStmtID: repOrdinalToStmtID,

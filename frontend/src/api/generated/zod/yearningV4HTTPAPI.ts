@@ -4031,6 +4031,14 @@ export const listAiProvidersResponseOneDataItemsItemConfigurationContextWindowMa
 export const listAiProvidersResponseOneDataItemsItemConfigurationTemperatureMin = 0;
 export const listAiProvidersResponseOneDataItemsItemConfigurationTemperatureMax = 2;
 
+export const listAiProvidersResponseOneDataItemsItemConfigurationSkillShardSizeMin = 20;
+export const listAiProvidersResponseOneDataItemsItemConfigurationSkillShardSizeMax = 30;
+
+export const listAiProvidersResponseOneDataItemsItemConfigurationExpShardSizeMin = 10;
+export const listAiProvidersResponseOneDataItemsItemConfigurationExpShardSizeMax = 30;
+
+export const listAiProvidersResponseOneDataItemsItemConfigurationMaxShardConcurrencyMax = 4;
+
 
 
 
@@ -4054,7 +4062,11 @@ export const ListAiProvidersResponse = zod.union([zod.object({
   "temperature": zod.number().min(listAiProvidersResponseOneDataItemsItemConfigurationTemperatureMin).max(listAiProvidersResponseOneDataItemsItemConfigurationTemperatureMax).optional(),
   "system_prompt_profile": zod.enum(['default', 'san']).optional().describe('Prompt and privacy mode (\'default\' for standard SQL redaction, or \'san\' for local Raw-SQL Native mode). Omitted means \'default\'.'),
   "structured_output_mode": zod.enum(['json_schema', 'json_object']).optional().describe('Server-managed system key negotiated by the enable probe; never accepted on write.'),
-  "allowed_heads": zod.array(zod.enum(['ai-review', 'ai-assistant', 'ai-diagnose', 'prompttool_ai'])).optional().describe('Optional allowlist of canonical AI task heads permitted to dispatch to this provider. Omitted or empty permits all heads.')
+  "allowed_heads": zod.array(zod.enum(['ai-review', 'ai-assistant', 'ai-diagnose', 'prompttool_ai'])).optional().describe('Optional allowlist of canonical AI task heads permitted to dispatch to this provider. Omitted or empty permits all heads.'),
+  "enable_rule_sharding": zod.boolean().optional().describe('Optional exclusive rule sharding toggle (default false). Recommended for local small\/mid-size models such as Vigil-4B (san profile).'),
+  "skill_shard_size": zod.int().min(listAiProvidersResponseOneDataItemsItemConfigurationSkillShardSizeMin).max(listAiProvidersResponseOneDataItemsItemConfigurationSkillShardSizeMax).optional().describe('Maximum mandatory skill rules per exclusive shard when rule sharding is enabled (default 25).'),
+  "exp_shard_size": zod.int().min(listAiProvidersResponseOneDataItemsItemConfigurationExpShardSizeMin).max(listAiProvidersResponseOneDataItemsItemConfigurationExpShardSizeMax).optional().describe('Maximum advisory experience entries per independent non-blocking shard when rule sharding is enabled (default 20).'),
+  "max_shard_concurrency": zod.int().min(1).max(listAiProvidersResponseOneDataItemsItemConfigurationMaxShardConcurrencyMax).optional().describe('Maximum concurrent shard model calls when rule sharding is enabled (default 4, hard cap 4).')
 }).optional().describe('Typed read-back of the stored provider configuration. Absent keys mean not configured (the request omits them; provider-side defaults apply and are never fabricated as values). structured_output_mode is the server-negotiated system key, read-only for clients.'),
   "version": zod.int().min(1),
   "created_at": zod.iso.datetime({"offset":true}),
@@ -4095,6 +4107,14 @@ export const createAiProviderBodyOneConfigurationOneContextWindowMax = 214748364
 export const createAiProviderBodyOneConfigurationOneTemperatureMin = 0;
 export const createAiProviderBodyOneConfigurationOneTemperatureMax = 2;
 
+export const createAiProviderBodyOneConfigurationOneSkillShardSizeMin = 20;
+export const createAiProviderBodyOneConfigurationOneSkillShardSizeMax = 30;
+
+export const createAiProviderBodyOneConfigurationOneExpShardSizeMin = 10;
+export const createAiProviderBodyOneConfigurationOneExpShardSizeMax = 30;
+
+export const createAiProviderBodyOneConfigurationOneMaxShardConcurrencyMax = 4;
+
 
 
 export const CreateAiProviderBody = zod.object({
@@ -4113,7 +4133,11 @@ export const CreateAiProviderBody = zod.object({
   "context_window": zod.int().min(1).max(createAiProviderBodyOneConfigurationOneContextWindowMax).optional().describe('Optional model context window size in tokens (0 or omitted means unspecified). When both max_tokens and context_window are configured, requests dynamically cap max_tokens to stay within context_window.'),
   "temperature": zod.number().min(createAiProviderBodyOneConfigurationOneTemperatureMin).max(createAiProviderBodyOneConfigurationOneTemperatureMax).optional().describe('0 is a valid explicit value and is never treated as omitted.'),
   "system_prompt_profile": zod.enum(['default', 'san']).optional().describe('Prompt and privacy mode (\'default\' for standard SQL redaction, or \'san\' for local Raw-SQL Native mode). Omit to use \'default\'.'),
-  "allowed_heads": zod.array(zod.enum(['ai-review', 'ai-assistant', 'ai-diagnose', 'prompttool_ai'])).optional().describe('Optional list of canonical AI task heads permitted to dispatch to this provider. Omitted or empty clears restrictions so all heads are served.')
+  "allowed_heads": zod.array(zod.enum(['ai-review', 'ai-assistant', 'ai-diagnose', 'prompttool_ai'])).optional().describe('Optional list of canonical AI task heads permitted to dispatch to this provider. Omitted or empty clears restrictions so all heads are served.'),
+  "enable_rule_sharding": zod.boolean().optional().describe('Optional exclusive rule sharding toggle (default false). Recommended for local small\/mid-size models such as Vigil-4B (san profile).'),
+  "skill_shard_size": zod.int().min(createAiProviderBodyOneConfigurationOneSkillShardSizeMin).max(createAiProviderBodyOneConfigurationOneSkillShardSizeMax).optional().describe('Maximum mandatory skill rules per exclusive shard when rule sharding is enabled (default 25).'),
+  "exp_shard_size": zod.int().min(createAiProviderBodyOneConfigurationOneExpShardSizeMin).max(createAiProviderBodyOneConfigurationOneExpShardSizeMax).optional().describe('Maximum advisory experience entries per independent non-blocking shard when rule sharding is enabled (default 20).'),
+  "max_shard_concurrency": zod.int().min(1).max(createAiProviderBodyOneConfigurationOneMaxShardConcurrencyMax).optional().describe('Maximum concurrent shard model calls when rule sharding is enabled (default 4, hard cap 4).')
 }).describe('User-writable generation parameters. Providing this object replaces the stored user overrides as a whole (keys omitted inside a provided object are cleared); omitting the configuration field entirely preserves the stored configuration (M2 keep semantics). Unknown keys, including the system-managed structured_output_mode, are rejected.').optional().describe('Explicit full replacement of the user generation-parameter overrides (M2 semantics). Omitted preserves the stored configuration; an empty object is an explicit clear of all user overrides and triggers real change detection and probe re-negotiation. The system-managed structured_output_mode key is rejected here and only written by the server probe.')
 }).and(zod.looseObject({
 
@@ -4126,6 +4150,14 @@ export const createAiProviderResponseOneDataConfigurationContextWindowMax = 2147
 
 export const createAiProviderResponseOneDataConfigurationTemperatureMin = 0;
 export const createAiProviderResponseOneDataConfigurationTemperatureMax = 2;
+
+export const createAiProviderResponseOneDataConfigurationSkillShardSizeMin = 20;
+export const createAiProviderResponseOneDataConfigurationSkillShardSizeMax = 30;
+
+export const createAiProviderResponseOneDataConfigurationExpShardSizeMin = 10;
+export const createAiProviderResponseOneDataConfigurationExpShardSizeMax = 30;
+
+export const createAiProviderResponseOneDataConfigurationMaxShardConcurrencyMax = 4;
 
 
 
@@ -4149,7 +4181,11 @@ export const CreateAiProviderResponse = zod.union([zod.object({
   "temperature": zod.number().min(createAiProviderResponseOneDataConfigurationTemperatureMin).max(createAiProviderResponseOneDataConfigurationTemperatureMax).optional(),
   "system_prompt_profile": zod.enum(['default', 'san']).optional().describe('Prompt and privacy mode (\'default\' for standard SQL redaction, or \'san\' for local Raw-SQL Native mode). Omitted means \'default\'.'),
   "structured_output_mode": zod.enum(['json_schema', 'json_object']).optional().describe('Server-managed system key negotiated by the enable probe; never accepted on write.'),
-  "allowed_heads": zod.array(zod.enum(['ai-review', 'ai-assistant', 'ai-diagnose', 'prompttool_ai'])).optional().describe('Optional allowlist of canonical AI task heads permitted to dispatch to this provider. Omitted or empty permits all heads.')
+  "allowed_heads": zod.array(zod.enum(['ai-review', 'ai-assistant', 'ai-diagnose', 'prompttool_ai'])).optional().describe('Optional allowlist of canonical AI task heads permitted to dispatch to this provider. Omitted or empty permits all heads.'),
+  "enable_rule_sharding": zod.boolean().optional().describe('Optional exclusive rule sharding toggle (default false). Recommended for local small\/mid-size models such as Vigil-4B (san profile).'),
+  "skill_shard_size": zod.int().min(createAiProviderResponseOneDataConfigurationSkillShardSizeMin).max(createAiProviderResponseOneDataConfigurationSkillShardSizeMax).optional().describe('Maximum mandatory skill rules per exclusive shard when rule sharding is enabled (default 25).'),
+  "exp_shard_size": zod.int().min(createAiProviderResponseOneDataConfigurationExpShardSizeMin).max(createAiProviderResponseOneDataConfigurationExpShardSizeMax).optional().describe('Maximum advisory experience entries per independent non-blocking shard when rule sharding is enabled (default 20).'),
+  "max_shard_concurrency": zod.int().min(1).max(createAiProviderResponseOneDataConfigurationMaxShardConcurrencyMax).optional().describe('Maximum concurrent shard model calls when rule sharding is enabled (default 4, hard cap 4).')
 }).optional().describe('Typed read-back of the stored provider configuration. Absent keys mean not configured (the request omits them; provider-side defaults apply and are never fabricated as values). structured_output_mode is the server-negotiated system key, read-only for clients.'),
   "version": zod.int().min(1),
   "created_at": zod.iso.datetime({"offset":true}),
@@ -4181,6 +4217,14 @@ export const getAiProviderResponseOneDataConfigurationContextWindowMax = 2147483
 export const getAiProviderResponseOneDataConfigurationTemperatureMin = 0;
 export const getAiProviderResponseOneDataConfigurationTemperatureMax = 2;
 
+export const getAiProviderResponseOneDataConfigurationSkillShardSizeMin = 20;
+export const getAiProviderResponseOneDataConfigurationSkillShardSizeMax = 30;
+
+export const getAiProviderResponseOneDataConfigurationExpShardSizeMin = 10;
+export const getAiProviderResponseOneDataConfigurationExpShardSizeMax = 30;
+
+export const getAiProviderResponseOneDataConfigurationMaxShardConcurrencyMax = 4;
+
 
 
 
@@ -4203,7 +4247,11 @@ export const GetAiProviderResponse = zod.union([zod.object({
   "temperature": zod.number().min(getAiProviderResponseOneDataConfigurationTemperatureMin).max(getAiProviderResponseOneDataConfigurationTemperatureMax).optional(),
   "system_prompt_profile": zod.enum(['default', 'san']).optional().describe('Prompt and privacy mode (\'default\' for standard SQL redaction, or \'san\' for local Raw-SQL Native mode). Omitted means \'default\'.'),
   "structured_output_mode": zod.enum(['json_schema', 'json_object']).optional().describe('Server-managed system key negotiated by the enable probe; never accepted on write.'),
-  "allowed_heads": zod.array(zod.enum(['ai-review', 'ai-assistant', 'ai-diagnose', 'prompttool_ai'])).optional().describe('Optional allowlist of canonical AI task heads permitted to dispatch to this provider. Omitted or empty permits all heads.')
+  "allowed_heads": zod.array(zod.enum(['ai-review', 'ai-assistant', 'ai-diagnose', 'prompttool_ai'])).optional().describe('Optional allowlist of canonical AI task heads permitted to dispatch to this provider. Omitted or empty permits all heads.'),
+  "enable_rule_sharding": zod.boolean().optional().describe('Optional exclusive rule sharding toggle (default false). Recommended for local small\/mid-size models such as Vigil-4B (san profile).'),
+  "skill_shard_size": zod.int().min(getAiProviderResponseOneDataConfigurationSkillShardSizeMin).max(getAiProviderResponseOneDataConfigurationSkillShardSizeMax).optional().describe('Maximum mandatory skill rules per exclusive shard when rule sharding is enabled (default 25).'),
+  "exp_shard_size": zod.int().min(getAiProviderResponseOneDataConfigurationExpShardSizeMin).max(getAiProviderResponseOneDataConfigurationExpShardSizeMax).optional().describe('Maximum advisory experience entries per independent non-blocking shard when rule sharding is enabled (default 20).'),
+  "max_shard_concurrency": zod.int().min(1).max(getAiProviderResponseOneDataConfigurationMaxShardConcurrencyMax).optional().describe('Maximum concurrent shard model calls when rule sharding is enabled (default 4, hard cap 4).')
 }).optional().describe('Typed read-back of the stored provider configuration. Absent keys mean not configured (the request omits them; provider-side defaults apply and are never fabricated as values). structured_output_mode is the server-negotiated system key, read-only for clients.'),
   "version": zod.int().min(1),
   "created_at": zod.iso.datetime({"offset":true}),
@@ -4250,6 +4298,14 @@ export const replaceAiProviderBodyConfigurationOneContextWindowMax = 2147483647;
 export const replaceAiProviderBodyConfigurationOneTemperatureMin = 0;
 export const replaceAiProviderBodyConfigurationOneTemperatureMax = 2;
 
+export const replaceAiProviderBodyConfigurationOneSkillShardSizeMin = 20;
+export const replaceAiProviderBodyConfigurationOneSkillShardSizeMax = 30;
+
+export const replaceAiProviderBodyConfigurationOneExpShardSizeMin = 10;
+export const replaceAiProviderBodyConfigurationOneExpShardSizeMax = 30;
+
+export const replaceAiProviderBodyConfigurationOneMaxShardConcurrencyMax = 4;
+
 
 
 export const ReplaceAiProviderBody = zod.object({
@@ -4268,7 +4324,11 @@ export const ReplaceAiProviderBody = zod.object({
   "context_window": zod.int().min(1).max(replaceAiProviderBodyConfigurationOneContextWindowMax).optional().describe('Optional model context window size in tokens (0 or omitted means unspecified). When both max_tokens and context_window are configured, requests dynamically cap max_tokens to stay within context_window.'),
   "temperature": zod.number().min(replaceAiProviderBodyConfigurationOneTemperatureMin).max(replaceAiProviderBodyConfigurationOneTemperatureMax).optional().describe('0 is a valid explicit value and is never treated as omitted.'),
   "system_prompt_profile": zod.enum(['default', 'san']).optional().describe('Prompt and privacy mode (\'default\' for standard SQL redaction, or \'san\' for local Raw-SQL Native mode). Omit to use \'default\'.'),
-  "allowed_heads": zod.array(zod.enum(['ai-review', 'ai-assistant', 'ai-diagnose', 'prompttool_ai'])).optional().describe('Optional list of canonical AI task heads permitted to dispatch to this provider. Omitted or empty clears restrictions so all heads are served.')
+  "allowed_heads": zod.array(zod.enum(['ai-review', 'ai-assistant', 'ai-diagnose', 'prompttool_ai'])).optional().describe('Optional list of canonical AI task heads permitted to dispatch to this provider. Omitted or empty clears restrictions so all heads are served.'),
+  "enable_rule_sharding": zod.boolean().optional().describe('Optional exclusive rule sharding toggle (default false). Recommended for local small\/mid-size models such as Vigil-4B (san profile).'),
+  "skill_shard_size": zod.int().min(replaceAiProviderBodyConfigurationOneSkillShardSizeMin).max(replaceAiProviderBodyConfigurationOneSkillShardSizeMax).optional().describe('Maximum mandatory skill rules per exclusive shard when rule sharding is enabled (default 25).'),
+  "exp_shard_size": zod.int().min(replaceAiProviderBodyConfigurationOneExpShardSizeMin).max(replaceAiProviderBodyConfigurationOneExpShardSizeMax).optional().describe('Maximum advisory experience entries per independent non-blocking shard when rule sharding is enabled (default 20).'),
+  "max_shard_concurrency": zod.int().min(1).max(replaceAiProviderBodyConfigurationOneMaxShardConcurrencyMax).optional().describe('Maximum concurrent shard model calls when rule sharding is enabled (default 4, hard cap 4).')
 }).describe('User-writable generation parameters. Providing this object replaces the stored user overrides as a whole (keys omitted inside a provided object are cleared); omitting the configuration field entirely preserves the stored configuration (M2 keep semantics). Unknown keys, including the system-managed structured_output_mode, are rejected.').optional().describe('Explicit full replacement of the user generation-parameter overrides (M2 semantics). Omitted preserves the stored configuration; an empty object is an explicit clear of all user overrides and triggers real change detection and probe re-negotiation. The system-managed structured_output_mode key is rejected here and only written by the server probe.')
 })
 
@@ -4279,6 +4339,14 @@ export const replaceAiProviderResponseOneDataConfigurationContextWindowMax = 214
 
 export const replaceAiProviderResponseOneDataConfigurationTemperatureMin = 0;
 export const replaceAiProviderResponseOneDataConfigurationTemperatureMax = 2;
+
+export const replaceAiProviderResponseOneDataConfigurationSkillShardSizeMin = 20;
+export const replaceAiProviderResponseOneDataConfigurationSkillShardSizeMax = 30;
+
+export const replaceAiProviderResponseOneDataConfigurationExpShardSizeMin = 10;
+export const replaceAiProviderResponseOneDataConfigurationExpShardSizeMax = 30;
+
+export const replaceAiProviderResponseOneDataConfigurationMaxShardConcurrencyMax = 4;
 
 
 
@@ -4302,7 +4370,11 @@ export const ReplaceAiProviderResponse = zod.union([zod.object({
   "temperature": zod.number().min(replaceAiProviderResponseOneDataConfigurationTemperatureMin).max(replaceAiProviderResponseOneDataConfigurationTemperatureMax).optional(),
   "system_prompt_profile": zod.enum(['default', 'san']).optional().describe('Prompt and privacy mode (\'default\' for standard SQL redaction, or \'san\' for local Raw-SQL Native mode). Omitted means \'default\'.'),
   "structured_output_mode": zod.enum(['json_schema', 'json_object']).optional().describe('Server-managed system key negotiated by the enable probe; never accepted on write.'),
-  "allowed_heads": zod.array(zod.enum(['ai-review', 'ai-assistant', 'ai-diagnose', 'prompttool_ai'])).optional().describe('Optional allowlist of canonical AI task heads permitted to dispatch to this provider. Omitted or empty permits all heads.')
+  "allowed_heads": zod.array(zod.enum(['ai-review', 'ai-assistant', 'ai-diagnose', 'prompttool_ai'])).optional().describe('Optional allowlist of canonical AI task heads permitted to dispatch to this provider. Omitted or empty permits all heads.'),
+  "enable_rule_sharding": zod.boolean().optional().describe('Optional exclusive rule sharding toggle (default false). Recommended for local small\/mid-size models such as Vigil-4B (san profile).'),
+  "skill_shard_size": zod.int().min(replaceAiProviderResponseOneDataConfigurationSkillShardSizeMin).max(replaceAiProviderResponseOneDataConfigurationSkillShardSizeMax).optional().describe('Maximum mandatory skill rules per exclusive shard when rule sharding is enabled (default 25).'),
+  "exp_shard_size": zod.int().min(replaceAiProviderResponseOneDataConfigurationExpShardSizeMin).max(replaceAiProviderResponseOneDataConfigurationExpShardSizeMax).optional().describe('Maximum advisory experience entries per independent non-blocking shard when rule sharding is enabled (default 20).'),
+  "max_shard_concurrency": zod.int().min(1).max(replaceAiProviderResponseOneDataConfigurationMaxShardConcurrencyMax).optional().describe('Maximum concurrent shard model calls when rule sharding is enabled (default 4, hard cap 4).')
 }).optional().describe('Typed read-back of the stored provider configuration. Absent keys mean not configured (the request omits them; provider-side defaults apply and are never fabricated as values). structured_output_mode is the server-negotiated system key, read-only for clients.'),
   "version": zod.int().min(1),
   "created_at": zod.iso.datetime({"offset":true}),

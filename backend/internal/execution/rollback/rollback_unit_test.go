@@ -486,3 +486,108 @@ func TestSealAndOpenEvidenceBundle(t *testing.T) {
 		t.Fatalf("expected wrong evidenceID AAD to fail decryption")
 	}
 }
+
+func TestPostgresCommentASTAndInverseDDL(t *testing.T) {
+	t.Run("analyze_supported_targets", func(t *testing.T) {
+		cases := []struct {
+			name     string
+			sql      string
+			wantKind StatementKind
+			wantSch  string
+			wantExp  bool
+			wantTbl  string
+			wantCol  string
+		}{
+			{"qual_table_text", "COMMENT ON TABLE public.comment_demo IS 'Demo table';", KindCommentTable, "public", true, "comment_demo", ""},
+			{"unqual_table_null", "COMMENT ON TABLE comment_demo IS NULL;", KindCommentTable, "app", false, "comment_demo", ""},
+			{"unqual_table_empty", "-- note\nCOMMENT ON TABLE comment_demo IS '';", KindCommentTable, "app", false, "comment_demo", ""},
+			{"qual_col_quoted", `COMMENT ON COLUMN "Analytics"."OrderItems"."NoteCol" IS 'item note';`, KindCommentColumn, "Analytics", true, "OrderItems", "NoteCol"},
+			{"unqual_col", "COMMENT ON COLUMN comment_demo.id IS 'PK';", KindCommentColumn, "app", false, "comment_demo", "id"},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				parsed, err := AnalyzeStatement("postgresql", "app", tc.sql)
+				if err != nil {
+					t.Fatalf("AnalyzeStatement(%q) failed: %v", tc.sql, err)
+				}
+				if parsed.OperationType != OperationTypeDDL || parsed.Kind != tc.wantKind ||
+					parsed.SchemaName != tc.wantSch || parsed.SchemaExplicit != tc.wantExp ||
+					parsed.TableName != tc.wantTbl || parsed.ColumnName != tc.wantCol {
+					t.Fatalf("unexpected parsed result: %+v", parsed)
+				}
+			})
+		}
+	})
+
+	t.Run("analyze_rejects_unsupported_targets", func(t *testing.T) {
+		for _, sqlText := range []string{
+			"COMMENT ON FUNCTION public.fn() IS 'nope';",
+			"COMMENT ON INDEX public.idx_a IS 'nope';",
+			"COMMENT ON SCHEMA public IS 'nope';",
+			"COMMENT ON TABLE cat.public.comment_demo IS 'nope';",
+			"COMMENT ON COLUMN cat.public.comment_demo.id IS 'nope';",
+		} {
+			_, err := AnalyzeStatement("postgresql", "public", sqlText)
+			if err == nil {
+				t.Fatalf("expected rejection for %q", sqlText)
+			}
+		}
+	})
+
+	t.Run("inverse_ddl_escaping_and_bundle_reverse_order", func(t *testing.T) {
+		beforeEmpty := &database.TableRollbackMetadata{
+			Exists: true, SchemaName: "public", TableName: "comment_demo",
+			Columns: []database.RollbackColumnMeta{{Name: "NoteCol", Comment: ""}},
+		}
+		afterSet := &database.TableRollbackMetadata{
+			Exists: true, SchemaName: "public", TableName: "comment_demo",
+			TableComment: "Demo table",
+			Columns:      []database.RollbackColumnMeta{{Name: "NoteCol", Comment: "item note"}},
+		}
+
+		tblParsed, _ := AnalyzeStatement("postgresql", "public", "COMMENT ON TABLE public.comment_demo IS 'Demo table';")
+		tblInv, err := verifyDiffAndGenerateInverseDDL("postgresql", tblParsed, beforeEmpty, afterSet)
+		if err != nil || len(tblInv) != 1 || tblInv[0] != `COMMENT ON TABLE "public"."comment_demo" IS NULL;` {
+			t.Fatalf("unexpected table inverse: %v err=%v", tblInv, err)
+		}
+
+		colParsed, _ := AnalyzeStatement("postgresql", "public", `COMMENT ON COLUMN public.comment_demo.notecol IS 'item note';`)
+		colInv, err := verifyDiffAndGenerateInverseDDL("postgresql", colParsed, beforeEmpty, afterSet)
+		if err != nil || len(colInv) != 1 || colInv[0] != `COMMENT ON COLUMN "public"."comment_demo"."NoteCol" IS NULL;` {
+			t.Fatalf("unexpected column inverse: %v err=%v", colInv, err)
+		}
+
+		beforeQuoted := &database.TableRollbackMetadata{
+			Exists: true, SchemaName: "public", TableName: "comment_demo",
+			TableComment: "O'Brien's table",
+			Columns:      []database.RollbackColumnMeta{{Name: "NoteCol", Comment: "user's note"}},
+		}
+		tblInvQ, err := verifyDiffAndGenerateInverseDDL("postgresql", tblParsed, beforeQuoted, afterSet)
+		if err != nil || len(tblInvQ) != 1 || tblInvQ[0] != `COMMENT ON TABLE "public"."comment_demo" IS 'O''Brien''s table';` {
+			t.Fatalf("unexpected escaped table inverse: %v err=%v", tblInvQ, err)
+		}
+		colInvQ, err := verifyDiffAndGenerateInverseDDL("postgresql", colParsed, beforeQuoted, afterSet)
+		if err != nil || len(colInvQ) != 1 || colInvQ[0] != `COMMENT ON COLUMN "public"."comment_demo"."NoteCol" IS 'user''s note';` {
+			t.Fatalf("unexpected escaped column inverse: %v err=%v", colInvQ, err)
+		}
+
+		bundle := AssembleOrderEvidenceBundle("ddl", []StatementEvidence{
+			{Ordinal: 1, Kind: KindCreateTable, InverseStatements: []string{`DROP TABLE "public"."comment_demo";`}},
+			{Ordinal: 2, Kind: KindCommentTable, InverseStatements: tblInv},
+			{Ordinal: 3, Kind: KindCommentColumn, InverseStatements: colInv},
+		})
+		wantOrder := []string{
+			`COMMENT ON COLUMN "public"."comment_demo"."NoteCol" IS NULL;`,
+			`COMMENT ON TABLE "public"."comment_demo" IS NULL;`,
+			`DROP TABLE "public"."comment_demo";`,
+		}
+		if len(bundle.RollbackStatements) != len(wantOrder) {
+			t.Fatalf("unexpected bundle rollback count: %+v", bundle.RollbackStatements)
+		}
+		for i, want := range wantOrder {
+			if bundle.RollbackStatements[i] != want {
+				t.Fatalf("bundle[%d] = %q, want %q", i, bundle.RollbackStatements[i], want)
+			}
+		}
+	})
+}

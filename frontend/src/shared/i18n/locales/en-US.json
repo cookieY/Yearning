@@ -168,6 +168,7 @@
     "AI_PROVIDER_FAILED": "AI provider unreachable or errored. Try again shortly.",
     "REVIEW_TOOL_FAILED": "Review tool execution failed; precheck incomplete.",
     "SUBMISSION_GATE_FAILED": "CR blocked by submission gate.",
+    "mixedStatementKinds": "DDL (statement #{{ddl}}) and DML (statement #{{dml}}) cannot be mixed in one change order; please split into separate orders.",
     "FLOW_GRANT_REVOKED": "Workflow grant revoked. Contact an Admin.",
     "QUERY_TIMEOUT": "Query timed out. Narrow filters or add selective predicates.",
     "ADMIN_IMMUTABLE": "Built-in Admin account is immutable.",
@@ -1456,7 +1457,18 @@
           "ai-assistant": "AI SQL Assistant",
           "ai-diagnose": "SQL Diagnostics",
           "prompttool_ai": "Skill AI Authoring"
-        }
+        },
+        "enableRuleSharding": "Enable exclusive rule sharding",
+        "ruleShardingHint": "Off by default. Recommended for local small/mid-size models (e.g., Vigil-4B / san profile) to partition mandatory rules exclusively and run advisory experience rules on a separate non-blocking track.",
+        "skillShardSize": "Skill shard size",
+        "skillShardSizeRange": "20 – 30 (default 25)",
+        "skillShardSizeInvalid": "Skill shard size must be an integer between 20 and 30.",
+        "expShardSize": "Experience shard size",
+        "expShardSizeRange": "10 – 30 (default 20)",
+        "expShardSizeInvalid": "Experience shard size must be an integer between 10 and 30.",
+        "maxShardConcurrency": "Max shard concurrency",
+        "maxShardConcurrencyRange": "1 – 4 (default 4, hard cap 4)",
+        "maxShardConcurrencyInvalid": "Max shard concurrency must be an integer between 1 and 4."
       },
       "pricing": {
         "empty": "No token rates set.",
