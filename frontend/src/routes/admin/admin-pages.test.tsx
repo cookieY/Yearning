@@ -2349,20 +2349,31 @@ describe("provider allowed_heads task-head routing configuration", () => {
     const toggle = within(dialog).getByTestId("provider-gen-enable-rule-sharding");
     expect(toggle).not.toBeChecked();
     await userEvent.click(toggle);
+    const strategyTrigger = within(dialog).getByTestId("provider-gen-sharding-strategy");
+    expect(strategyTrigger).toHaveTextContent(/UUID 机械均分|Legacy UUID/);
     expect(within(dialog).getByTestId<HTMLInputElement>("provider-gen-skill-shard-size").value).toBe("25");
     expect(within(dialog).getByTestId<HTMLInputElement>("provider-gen-exp-shard-size").value).toBe("20");
     expect(within(dialog).getByTestId<HTMLInputElement>("provider-gen-max-shard-concurrency").value).toBe("4");
 
-    // Client-side validation rejects out-of-range values inline.
-    fireEvent.change(within(dialog).getByTestId("provider-gen-skill-shard-size"), { target: { value: "10" } });
+    // Client-side validation rejects out-of-range values inline (skill_shard_size > 40).
+    fireEvent.change(within(dialog).getByTestId("provider-gen-skill-shard-size"), { target: { value: "41" } });
     fireEvent.change(within(dialog).getByTestId("provider-gen-max-shard-concurrency"), { target: { value: "8" } });
     await userEvent.click(within(dialog).getByTestId("provider-submit"));
     expect(within(dialog).getByTestId("provider-gen-skill-shard-size-error")).toBeInTheDocument();
     expect(within(dialog).getByTestId("provider-gen-max-shard-concurrency-error")).toBeInTheDocument();
     expect(postedBody).toBeNull();
 
-    // Revert restores valid defaults and submits expected configuration keys.
-    await userEvent.click(within(dialog).getByTestId("provider-gen-skill-shard-size-revert"));
+    // Switch strategy to semantic and test revert back to legacy_uuid.
+    await userEvent.click(strategyTrigger);
+    await userEvent.click(await screen.findByRole("option", { name: /语义分组|Semantic grouping/ }));
+    expect(within(dialog).getByTestId("provider-gen-sharding-strategy")).toHaveTextContent(/语义分组|Semantic grouping/);
+    await userEvent.click(within(dialog).getByTestId("provider-gen-sharding-strategy-revert"));
+    expect(within(dialog).getByTestId("provider-gen-sharding-strategy")).toHaveTextContent(/UUID 机械均分|Legacy UUID/);
+
+    // Re-select semantic, set valid skill_shard_size=35, revert concurrency, and submit.
+    await userEvent.click(within(dialog).getByTestId("provider-gen-sharding-strategy"));
+    await userEvent.click(await screen.findByRole("option", { name: /语义分组|Semantic grouping/ }));
+    fireEvent.change(within(dialog).getByTestId("provider-gen-skill-shard-size"), { target: { value: "35" } });
     await userEvent.click(within(dialog).getByTestId("provider-gen-max-shard-concurrency-revert"));
     await userEvent.click(within(dialog).getByTestId("provider-submit"));
     await waitFor(() => {
@@ -2370,7 +2381,8 @@ describe("provider allowed_heads task-head routing configuration", () => {
     });
     expect(((postedBody as unknown as Record<string, unknown>).configuration as Record<string, unknown>)).toMatchObject({
       enable_rule_sharding: true,
-      skill_shard_size: 25,
+      sharding_strategy: "semantic",
+      skill_shard_size: 35,
       exp_shard_size: 20,
       max_shard_concurrency: 4,
     });

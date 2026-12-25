@@ -110,6 +110,8 @@ func TestValidateCursorStatement(t *testing.T) {
 		"select 1 # note; here",
 		"/* leading */ select 1",
 		"select 1 -- trailing",
+		"EXPLAIN SELECT * FROM demo_db.demo_table LIMIT 10",
+		"EXPLAIN WITH c AS (SELECT 1) SELECT * FROM c",
 	}
 	for _, s := range ok {
 		if err := validateCursorStatement(s, false); err != nil {
@@ -123,10 +125,41 @@ func TestValidateCursorStatement(t *testing.T) {
 		"SELECT 1; ",
 		"",
 		"select 1; select 2",
+		"EXPLAIN ANALYZE SELECT 1",
+		"EXPLAIN FORMAT=JSON SELECT 1",
+		"EXPLAIN FOR CONNECTION 1",
+		"EXPLAIN FOR SCHEMA db SELECT 1",
+		"EXPLAIN UPDATE t SET x = 1",
+		"EXPLAIN users",
+		"EXPLAIN SELECT sleep(1)",
+		"EXPLAIN SELECT * FROM t INTO OUTFILE '/x'",
 	}
 	for _, s := range bad {
 		if err := validateCursorStatement(s, false); err == nil {
 			t.Fatalf("%q must be rejected", s)
+		}
+	}
+	for _, s := range []string{
+		"EXPLAIN SELECT 1",
+		"EXPLAIN WITH c AS (SELECT 1) SELECT * FROM c",
+	} {
+		if err := validateCursorStatement(s, true); err != nil {
+			t.Fatalf("PostgreSQL %q should pass: %v", s, err)
+		}
+	}
+	for _, s := range []string{
+		"EXPLAIN ANALYZE SELECT 1",
+		"EXPLAIN ANALYSE SELECT 1",
+		"EXPLAIN (ANALYZE) SELECT 1",
+		"EXPLAIN (FORMAT JSON) SELECT 1",
+		"EXPLAIN VERBOSE SELECT 1",
+		"EXPLAIN UPDATE t SET x = 1",
+		"EXPLAIN SELECT pg_sleep(1)",
+		`EXPLAIN SELECT "pg_read_file"('/etc/passwd')`,
+		"EXPLAIN SELECT 1 INTO t",
+	} {
+		if err := validateCursorStatement(s, true); err == nil {
+			t.Fatalf("PostgreSQL %q must be rejected", s)
 		}
 	}
 }

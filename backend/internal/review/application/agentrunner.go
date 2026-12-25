@@ -4,6 +4,7 @@ package application
 
 import (
 	"context"
+	"errors"
 	"github.com/cookieY/YearningX/backend/internal/crypto"
 	"github.com/cookieY/YearningX/backend/internal/review/agent"
 	"github.com/cookieY/YearningX/backend/internal/review/domain"
@@ -11,7 +12,6 @@ import (
 	"github.com/cookieY/YearningX/backend/internal/review/persistence"
 	"github.com/cookieY/YearningX/backend/internal/review/privacy"
 	"github.com/cookieY/YearningX/backend/internal/review/provider"
-	"github.com/cookieY/YearningX/backend/internal/review/tool"
 	"go.uber.org/zap"
 	"gorm.io/gorm"
 	"time"
@@ -60,8 +60,16 @@ func (r *AgentRunner) reviewStageCore(ctx context.Context, db *gorm.DB, run *per
 	}
 	stageKnowledge := append([]*knowledge.Entry(nil), inj.KnowledgeByStage[snap.ID]...)
 	knowledge.SortByDeterminism(stageKnowledge)
+	stageKnowledge = filterStageKnowledge(stageKnowledge, groups)
 	if err := validateStagePolicyParameters(run.ID, snap.StagePosition, stageSkills, stageKnowledge); err != nil {
 		return "", err
+	}
+	llmSkills := stageSkills
+	strippedBuiltinCount := 0
+	if primaryStripDeterministicBuiltinEnabled(chain) && len(stageSkills) > 0 {
+		var strippedKeys []string
+		llmSkills, strippedKeys = partitionDeterministicStrippedSkills(stageSkills, groups, stageEngine)
+		strippedBuiltinCount = len(strippedKeys)
 	}
 	stageMandatorySeverities := inj.mandatorySeveritiesByStage[snap.ID]
 	stageAdvisoryCaps := inj.advisoryKnowledgeCapsByStage[snap.ID]
@@ -85,23 +93,25 @@ func (r *AgentRunner) reviewStageCore(ctx context.Context, db *gorm.DB, run *per
 	binding := schemaBindings[snap.StagePosition]
 
 	baseInput := singleBatchStageInput{
-		db:             db,
-		run:            run,
-		snap:           snap,
-		chain:          chain,
-		target:         target,
-		targetContext:  targetContext,
-		groups:         groups,
-		stageSkills:    stageSkills,
-		stageKnowledge: stageKnowledge,
-		stageLegend:    stageLegend,
-		budgetSettings: budgetSettings,
-		runMapper:      runMapper,
-		binding:        binding,
-		outputLocale:   outputLocale,
-		rb:             rb,
-		deadline:       deadline,
-		validity:       validity,
+		db:                   db,
+		run:                  run,
+		snap:                 snap,
+		chain:                chain,
+		target:               target,
+		targetContext:        targetContext,
+		groups:               groups,
+		stageSkills:          stageSkills,
+		llmSkills:            llmSkills,
+		strippedBuiltinCount: strippedBuiltinCount,
+		stageKnowledge:       stageKnowledge,
+		stageLegend:          stageLegend,
+		budgetSettings:       budgetSettings,
+		runMapper:            runMapper,
+		binding:              binding,
+		outputLocale:         outputLocale,
+		rb:                   rb,
+		deadline:             deadline,
+		validity:             validity,
 	}
 	planInput := stagePlanningInput{
 		singleBatchStageInput: baseInput,
@@ -121,6 +131,11 @@ func (r *AgentRunner) reviewStageCore(ctx context.Context, db *gorm.DB, run *per
 		return "", ffErr
 	}
 	if preRes.blocked {
+		return out.outcome, commit(ctx, out)
+	}
+	if passedShortCircuit, passErr := r.tryPreAIDeterministicPassShortCircuit(ctx, planInput, &pre, preRes, schemaBindings, validity); passErr != nil {
+		return "", passErr
+	} else if passedShortCircuit {
 		return out.outcome, commit(ctx, out)
 	}
 	planRes, planErr := r.planAndExecuteStageBatchesWithPreplan(ctx, planInput, &pre)
@@ -156,8 +171,12 @@ func (r *AgentRunner) reviewStageCore(ctx context.Context, db *gorm.DB, run *per
 	lastResult := planRes.lastResult
 	lastResp := planRes.lastResp
 	provenInvalidShortCircuit := false
+	repetitionLoopAborted := false
+	repetitionLoopFallbackUsed := false
 
 	if planRes.runSingleBatch {
+		baseEvLen := len(out.evidence)
+		baseToolLen := len(out.toolCalls)
 		factByHash := map[string]string{}
 		seenStoredCalls := map[string]bool{}
 		var prehydratedBySig map[string]cachedEvidenceEntry
@@ -184,17 +203,48 @@ func (r *AgentRunner) reviewStageCore(ctx context.Context, db *gorm.DB, run *per
 		}
 		baseInput.precompiled = planRes.precompiled
 		baseInput.hasPrecompiled = planRes.hasPrecompiled
-		if err := r.runSingleBatchStage(ctx, baseInput, singleState); err != nil {
-			return "", err
+		singleErr := r.runSingleBatchStage(ctx, baseInput, singleState)
+		if errors.Is(singleErr, provider.ErrRepetitionLoopAborted) {
+			repetitionLoopAborted = true
+			repetitionLoopFallbackUsed = true
+			fb, fbErr := r.executeSingleBatchRepetitionFallback(
+				ctx, planInput, baseInput, &pre, preRes, singleState, baseEvLen, baseToolLen,
+			)
+			if fbErr != nil {
+				return "", fbErr
+			}
+			if fb.usedSharding {
+				planRes = fb.planRes
+				objectScope = fb.planRes.objectScope
+				policyObjects = fb.planRes.policyObjects
+				evidenceRefs = append(fb.planRes.evidenceRefs, preRes.addedEvidence...)
+				sanEvidenceRefs = append(fb.planRes.sanEvidenceRefs, preRes.addedSANEvidence...)
+				cachedSANGroups = fb.planRes.cachedSANGroups
+				mergeExplainRowMaps(explainRowsByGroup, failedExplainGroups, fb.planRes.explainRowsByGroup, fb.planRes.failedExplainGroups)
+				lastResult = fb.planRes.lastResult
+				lastResp = fb.planRes.lastResp
+			} else {
+				objectScope = singleState.objectScope
+				policyObjects = singleState.policyObjects
+				evidenceRefs = singleState.evidenceRefs
+				sanEvidenceRefs = singleState.sanEvidenceRefs
+				explainRowsByGroup = singleState.explainRowsByGroup
+				lastResult = singleState.lastResult
+				lastResp = singleState.lastResp
+				provenInvalidShortCircuit = singleState.provenInvalidShortCircuit
+			}
+		} else if singleErr != nil {
+			return "", singleErr
+		} else {
+			objectScope = singleState.objectScope
+			policyObjects = singleState.policyObjects
+			evidenceRefs = singleState.evidenceRefs
+			sanEvidenceRefs = singleState.sanEvidenceRefs
+			explainRowsByGroup = singleState.explainRowsByGroup
+			lastResult = singleState.lastResult
+			lastResp = singleState.lastResp
+			provenInvalidShortCircuit = singleState.provenInvalidShortCircuit
 		}
-		objectScope = singleState.objectScope
-		policyObjects = singleState.policyObjects
-		evidenceRefs = singleState.evidenceRefs
-		sanEvidenceRefs = singleState.sanEvidenceRefs
-		explainRowsByGroup = singleState.explainRowsByGroup
-		lastResult = singleState.lastResult
-		lastResp = singleState.lastResp
-		provenInvalidShortCircuit = singleState.provenInvalidShortCircuit
 	} else {
 		evidenceRefs = append(evidenceRefs, preRes.addedEvidence...)
 		sanEvidenceRefs = append(sanEvidenceRefs, preRes.addedSANEvidence...)
@@ -244,7 +294,12 @@ func (r *AgentRunner) reviewStageCore(ctx context.Context, db *gorm.DB, run *per
 			}
 		}
 		out.summary = map[string]any{"stage_position": snap.StagePosition, "model_outcome": out.outcome,
-			"evidence_unavailable": out.evidenceUnavailable, "execution_validity": validityProof}
+			"evidence_unavailable": out.evidenceUnavailable, "execution_validity": validityProof,
+			"stripped_builtin_count": strippedBuiltinCount}
+		if repetitionLoopAborted {
+			out.summary["repetition_loop_aborted"] = true
+			out.summary["repetition_loop_fallback_used"] = repetitionLoopFallbackUsed
+		}
 		attachRuleShardingSummary(out, run.ID, snap.StagePosition, planRes.shardingTelemetry)
 		return out.outcome, commit(ctx, out)
 	}
@@ -300,22 +355,28 @@ func (r *AgentRunner) reviewStageCore(ctx context.Context, db *gorm.DB, run *per
 		providerName, modelName, fallbackCount = lastResult.ProviderName, lastResult.ModelName, lastResult.FallbackCount
 	}
 	out.summary = map[string]any{
-		"stage_position":       snap.StagePosition,
-		"datasource_id":        snap.DatasourceID,
-		"model_outcome":        out.outcome,
-		"provider_name":        providerName,
-		"model_name":           modelName,
-		"fallback_count":       fallbackCount,
-		"findings":             len(out.findings),
-		"tool_calls":           len(out.toolCalls),
-		"knowledge_entries":    len(stageKnowledge),
-		"skills":               len(stageSkills),
-		"rule_batches":         planRes.ruleBatchCount,
-		"group_shards":         planRes.groupShardCount,
-		"work_items":           planRes.workItemCount,
-		"evidence_unavailable": out.evidenceUnavailable,
-		"evidence_incomplete":  out.evidenceIncomplete,
-		"execution_validity":   validityProof,
+		"stage_position":         snap.StagePosition,
+		"datasource_id":          snap.DatasourceID,
+		"model_outcome":          out.outcome,
+		"provider_name":          providerName,
+		"model_name":             modelName,
+		"fallback_count":         fallbackCount,
+		"findings":               len(out.findings),
+		"tool_calls":             len(out.toolCalls),
+		"knowledge_entries":      len(stageKnowledge),
+		"skills":                 len(stageSkills),
+		"llm_skills":             len(llmSkills),
+		"stripped_builtin_count": strippedBuiltinCount,
+		"rule_batches":           planRes.ruleBatchCount,
+		"group_shards":           planRes.groupShardCount,
+		"work_items":             planRes.workItemCount,
+		"evidence_unavailable":   out.evidenceUnavailable,
+		"evidence_incomplete":    out.evidenceIncomplete,
+		"execution_validity":     validityProof,
+	}
+	if repetitionLoopAborted {
+		out.summary["repetition_loop_aborted"] = true
+		out.summary["repetition_loop_fallback_used"] = repetitionLoopFallbackUsed
 	}
 	attachRuleShardingSummary(out, run.ID, snap.StagePosition, planRes.shardingTelemetry)
 	return out.outcome, commit(ctx, out)
@@ -331,8 +392,13 @@ func attachRuleShardingSummary(out *stageOutcome, runID string, stagePos int32, 
 		zap.String("review_run_id", runID),
 		zap.Int32("stage_position", stagePos),
 		zap.Bool("sharding_enabled", tel.ShardingEnabled),
+		zap.String("sharding_strategy", tel.ShardingStrategy),
+		zap.Int("sharding_min_total_rules", tel.ShardingMinTotalRules),
+		zap.Int("stripped_builtin_count", tel.StrippedBuiltinCount),
 		zap.Int("skill_shard_count", tel.SkillShardCount),
 		zap.Int("exp_shard_count", tel.ExpShardCount),
+		zap.Int("broadcast_exemption_count", tel.BroadcastExemptionCount),
+		zap.Ints("shard_rule_counts", tel.ShardRuleCounts),
 		zap.Int64("total_prompt_tokens", tel.TotalPromptTokens),
 		zap.Int64("total_completion_tokens", tel.TotalCompletionTokens),
 		zap.Int64s("shard_latencies_ms", tel.ShardLatenciesMS),
@@ -550,10 +616,14 @@ func (r *AgentRunner) resolveSingleBatchPolicy(
 	if turn == 0 && in.hasPrecompiled {
 		return in.precompiled, nil
 	}
-	compiled, compileErr := r.compileStagePolicy(ctx, in.snap, in.target, in.run.ID, in.stageSkills, in.stageKnowledge,
+	activeSkills := in.llmSkills
+	if activeSkills == nil && in.strippedBuiltinCount == 0 {
+		activeSkills = in.stageSkills
+	}
+	compiled, compileErr := r.compileStagePolicy(ctx, in.snap, in.target, in.run.ID, activeSkills, in.stageKnowledge,
 		in.runMapper, in.binding, st.objectScope)
 	if compileErr != nil {
-		return compiledPolicy{}, logPolicyCompileFailure(in.run.ID, in.snap.StagePosition, len(in.stageSkills), len(in.stageKnowledge), compileErr)
+		return compiledPolicy{}, logPolicyCompileFailure(in.run.ID, in.snap.StagePosition, len(activeSkills), len(in.stageKnowledge), compileErr)
 	}
 	return compiled, nil
 }
@@ -566,12 +636,16 @@ func (r *AgentRunner) invokeSingleBatchTurn(
 	turn int,
 	localePending, schemaPending, duplicateToolRetry bool,
 ) stageModelTurnOutcome {
+	activeSkills := in.llmSkills
+	if activeSkills == nil && in.strippedBuiltinCount == 0 {
+		activeSkills = in.stageSkills
+	}
 	buildReqForEndpoint := func(reqCtx context.Context, ep provider.Endpoint) (provider.Request, error) {
 		req := newBaseStagePromptRequest(
 			in.db, in.run, in.target, in.targetContext, in.groups, compiled.objects,
 			in.runMapper, in.stageLegend, in.outputLocale, st.out.evidenceIncomplete, st.cachedSANGroups,
 		)
-		req.rawSkills = in.stageSkills
+		req.rawSkills = activeSkills
 		req.compiledSkills = compiled.skills
 		req.rawKnowledge = in.stageKnowledge
 		req.compiledKnowledge = compiled.knowledge
@@ -601,156 +675,8 @@ func (r *AgentRunner) invokeSingleBatchTurn(
 		},
 		buildReq: buildReqForEndpoint,
 		sendGuard: func(sendCtx context.Context) error {
-			_, err := r.compileStagePolicy(sendCtx, in.snap, in.target, in.run.ID, in.stageSkills, in.stageKnowledge, in.runMapper, in.binding, st.objectScope)
+			_, err := r.compileStagePolicy(sendCtx, in.snap, in.target, in.run.ID, activeSkills, in.stageKnowledge, in.runMapper, in.binding, st.objectScope)
 			return err
 		},
 	})
-}
-
-func (r *AgentRunner) collectSingleBatchLiveToolCalls(
-	in singleBatchStageInput,
-	st *singleBatchStageState,
-	result *provider.Result,
-) []boundSingleBatchToolCall {
-	isSAN := resultEndpointIsSAN(in.chain, result)
-	liveCalls := make([]boundSingleBatchToolCall, 0, len(result.Response.ToolRequests))
-	for _, tr := range result.Response.ToolRequests {
-		signature, err := toolRequestSignature(tr)
-		if err != nil {
-			st.out.evidenceIncomplete = true
-			setIncompleteReason(st.out, "tool_execution_failed")
-			continue
-		}
-		storedID := storedToolCallID(in.run.ID, in.snap.ID, tr.ToolCallID, signature)
-		if prior, seen := st.executedCalls[tr.ToolCallID]; seen {
-			if prior != signature {
-				st.out.evidenceIncomplete = true
-				setIncompleteReason(st.out, "tool_execution_failed")
-				recordRejectedSingleBatchToolCall(in, st, storedID, tr.ToolName, true)
-			}
-			continue
-		}
-
-		callArgs := tr.Arguments
-		translationOK := true
-		if isSAN {
-			callArgs, translationOK = translateSANToolArgsToTokens(tr.Arguments, in.runMapper, in.binding)
-		}
-		if hitPrehydratedSingleBatchCall(st, tr.ToolCallID, tr.ToolName, signature, callArgs, translationOK) {
-			continue
-		}
-		if st.toolCalls >= in.rb.MaxToolCalls {
-			st.out.evidenceIncomplete = true
-			st.out.hardEvidenceIncomplete = true
-			setIncompleteReason(st.out, "tool_execution_failed")
-			break
-		}
-
-		st.executedCalls[tr.ToolCallID] = signature
-		st.seenStoredCalls[storedID] = true
-		st.toolCalls++
-		scoped := validateToolCallScope(in.binding, in.runMapper, st.objectScope, r.registry, tr.ToolName, callArgs, translationOK)
-		if !scoped.valid {
-			st.out.evidenceIncomplete = true
-			if scoped.hardReject {
-				st.out.hardEvidenceIncomplete = true
-			}
-			setIncompleteReason(st.out, "tool_execution_failed")
-			recordRejectedSingleBatchToolCall(in, st, storedID, tr.ToolName, false)
-			continue
-		}
-		reqCopy := tr
-		reqCopy.Arguments = callArgs
-		liveCalls = append(liveCalls, boundSingleBatchToolCall{
-			req: reqCopy, args: scoped.resolved, modelArgs: scoped.modelArgs, storedID: storedID,
-		})
-	}
-	return liveCalls
-}
-
-func (r *AgentRunner) executeSingleBatchLiveToolCalls(
-	ctx context.Context,
-	in singleBatchStageInput,
-	st *singleBatchStageState,
-	seenEvidenceIDs map[string]bool,
-	seenEvidenceRefKeys map[string]bool,
-	liveCalls []boundSingleBatchToolCall,
-) error {
-	factSrc, closeSrc, ferr := r.deps.FactSourceFor(ctx, in.snap.DatasourceID, in.target, in.run.ID)
-	if ferr != nil {
-		st.out.evidenceIncomplete = true
-		st.out.hardEvidenceIncomplete = true
-		if st.out.incompleteReason == "" {
-			st.out.incompleteReason = factSourceFailureReason(ferr)
-		}
-		for _, bc := range liveCalls {
-			recordRejectedSingleBatchToolCall(in, st, bc.storedID, bc.req.ToolName, false)
-		}
-		return nil
-	}
-	defer closeSrc()
-	factSrc = bindSchemaFactSource(factSrc, in.binding)
-	for _, bc := range liveCalls {
-		// Short-circuit diagnostics (e.g. safe_explain) once object-existence facts
-		// already prove execution is invalid, preventing missing-object tool errors.
-		if bc.req.ToolName == tool.NameSafeExplain && (st.out.provenInvalidExecution || stageExecutionProvenInvalid(ctx, in, st.evidenceRefs)) {
-			st.out.provenInvalidExecution = true
-			continue
-		}
-		execOut, execErr := r.executeValidatedToolCall(
-			ctx, factSrc, bc.storedID, bc.req.ToolName, bc.args, bc.req.Arguments, bc.modelArgs, in.runMapper, in.binding,
-		)
-		st.out.toolCalls = append(st.out.toolCalls, persistence.ReviewToolCallModel{
-			ID: execOut.res.ToolCallID, ReviewRunID: in.run.ID, StageReviewID: &in.snap.ID,
-			ToolKind: string(execOut.res.ToolKind), ToolName: execOut.res.ToolName,
-			Success: execOut.res.Success, ErrorCode: execOut.res.ErrorCode,
-			StartedAt: execOut.res.StartedAt, FinishedAt: execOut.res.FinishedAt,
-		})
-		if !execOut.res.Success {
-			if bc.req.ToolName == tool.NameSafeExplain && st.failedExplainGroups != nil {
-				if groupID, _ := bc.req.Arguments["group_id"].(string); groupID != "" {
-					st.failedExplainGroups[groupID] = true
-				}
-			}
-			st.out.evidenceIncomplete = true
-			st.out.toolExecHardIncomplete = true
-			setIncompleteReason(st.out, "tool_execution_failed")
-			continue
-		}
-		if execErr != nil {
-			return execErr
-		}
-		if execOut.metadataIncomplete {
-			st.out.evidenceIncomplete = true
-			st.out.hardEvidenceIncomplete = true
-			setIncompleteReason(st.out, "coverage_incomplete")
-		} else if execOut.rowEstimateIncomplete && stageRequiresTableRowEstimate(in.stageSkills, in.stageKnowledge) {
-			st.out.evidenceIncomplete = true
-			st.out.hardEvidenceIncomplete = true
-			setIncompleteReason(st.out, "table_statistics_unknown")
-		}
-		if bc.req.ToolName == "safe_explain" {
-			groupID, _ := bc.req.Arguments["group_id"].(string)
-			recordExplainRowsMap(st.explainRowsByGroup, groupID, execOut.res.NormalizedFact)
-		}
-		factID := execOut.factID
-		if priorFactID, ok := st.factByHash[execOut.mac]; ok {
-			factID = priorFactID
-		} else {
-			st.factByHash[execOut.mac] = factID
-			st.out.evidence = append(st.out.evidence, evidenceDraft{
-				factID: factID, source: "tool_call/" + execOut.res.ToolCallID, env: execOut.env, mac: execOut.mac, raw: execOut.rawFact,
-			})
-		}
-		seenEvidenceIDs[factID] = true
-		refKey := factID + "\x00" + execOut.res.ToolName
-		if !seenEvidenceRefKeys[refKey] {
-			seenEvidenceRefKeys[refKey] = true
-			st.evidenceRefs = append(st.evidenceRefs, provider.NormalizedEvidenceRef{
-				EvidenceID: factID, FactKind: execOut.res.ToolName, Fact: execOut.res.NormalizedFact})
-			st.sanEvidenceRefs = append(st.sanEvidenceRefs, provider.NormalizedEvidenceRef{
-				EvidenceID: factID, FactKind: execOut.res.ToolName, Fact: execOut.sanFact})
-		}
-	}
-	return nil
 }

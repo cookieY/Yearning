@@ -279,11 +279,17 @@ func ValidateProviderConfiguration(cfg map[string]any) error {
 					Detail: "enable_rule_sharding must be a boolean",
 					Fields: map[string][]string{provider.ConfigKeyEnableRuleSharding: {"must be a boolean"}}}
 			}
+		case provider.ConfigKeyShardingStrategy:
+			if _, ok := provider.ValidateShardingStrategy(v); !ok {
+				return &domain.Error{Code: 1001, Name: "VALIDATION_FAILED",
+					Detail: "sharding_strategy must be one of legacy_uuid, semantic",
+					Fields: map[string][]string{provider.ConfigKeyShardingStrategy: {"must be one of legacy_uuid, semantic"}}}
+			}
 		case provider.ConfigKeySkillShardSize:
 			if _, ok := provider.ParseBoundedIntConfig(v, provider.MinSkillShardSize, provider.MaxSkillShardSize); !ok {
 				return &domain.Error{Code: 1001, Name: "VALIDATION_FAILED",
-					Detail: "skill_shard_size must be an integer between 20 and 30",
-					Fields: map[string][]string{provider.ConfigKeySkillShardSize: {"must be an integer between 20 and 30"}}}
+					Detail: "skill_shard_size must be an integer between 20 and 40",
+					Fields: map[string][]string{provider.ConfigKeySkillShardSize: {"must be an integer between 20 and 40"}}}
 			}
 		case provider.ConfigKeyExpShardSize:
 			if _, ok := provider.ParseBoundedIntConfig(v, provider.MinExpShardSize, provider.MaxExpShardSize); !ok {
@@ -297,10 +303,28 @@ func ValidateProviderConfiguration(cfg map[string]any) error {
 					Detail: "max_shard_concurrency must be an integer between 1 and 4",
 					Fields: map[string][]string{provider.ConfigKeyMaxShardConcurrency: {"must be an integer between 1 and 4"}}}
 			}
+		case provider.ConfigKeyShardingMinTotalRules:
+			if _, ok := provider.ParseBoundedIntConfig(v, provider.MinShardingMinTotalRules, provider.MaxShardingMinTotalRules); !ok {
+				return &domain.Error{Code: 1001, Name: "VALIDATION_FAILED",
+					Detail: "sharding_min_total_rules must be an integer between 0 and 60",
+					Fields: map[string][]string{provider.ConfigKeyShardingMinTotalRules: {"must be an integer between 0 and 60"}}}
+			}
+		case provider.ConfigKeyStripDeterministicBuiltinRules:
+			if _, ok := v.(bool); !ok {
+				return &domain.Error{Code: 1001, Name: "VALIDATION_FAILED",
+					Detail: "strip_deterministic_builtin_rules must be a boolean",
+					Fields: map[string][]string{provider.ConfigKeyStripDeterministicBuiltinRules: {"must be a boolean"}}}
+			}
+		case provider.ConfigKeyEnableStreamLoopBreaker:
+			if _, ok := v.(bool); !ok {
+				return &domain.Error{Code: 1001, Name: "VALIDATION_FAILED",
+					Detail: "enable_stream_loop_breaker must be a boolean",
+					Fields: map[string][]string{provider.ConfigKeyEnableStreamLoopBreaker: {"must be a boolean"}}}
+			}
 		default:
 			return &domain.Error{Code: 1001, Name: "VALIDATION_FAILED",
-				Detail: fmt.Sprintf("unknown configuration key %q (allowed: max_tokens, context_window, temperature, reasoning_effort, system_prompt_profile, allowed_heads, enable_rule_sharding, skill_shard_size, exp_shard_size, max_shard_concurrency)", k),
-				Fields: map[string][]string{k: {"unknown configuration key (allowed: max_tokens, context_window, temperature, reasoning_effort, system_prompt_profile, allowed_heads, enable_rule_sharding, skill_shard_size, exp_shard_size, max_shard_concurrency)"}}}
+				Detail: fmt.Sprintf("unknown configuration key %q (allowed: max_tokens, context_window, temperature, reasoning_effort, system_prompt_profile, allowed_heads, enable_rule_sharding, sharding_strategy, skill_shard_size, exp_shard_size, max_shard_concurrency, sharding_min_total_rules, strip_deterministic_builtin_rules, enable_stream_loop_breaker)", k),
+				Fields: map[string][]string{k: {"unknown configuration key (allowed: max_tokens, context_window, temperature, reasoning_effort, system_prompt_profile, allowed_heads, enable_rule_sharding, sharding_strategy, skill_shard_size, exp_shard_size, max_shard_concurrency, sharding_min_total_rules, strip_deterministic_builtin_rules, enable_stream_loop_breaker)"}}}
 		}
 	}
 	return nil

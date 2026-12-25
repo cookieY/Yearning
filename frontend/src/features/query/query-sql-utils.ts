@@ -109,10 +109,22 @@ function tokenizeSqlForTarget(sql: string): SqlToken[] {
       while (i < len && sql[i] !== "\n") i += 1;
       continue;
     }
-    // Block comments (/* ... */)
+    // Block comments (/* ... */); expand MySQL executable comments (/*!...*/ / /*M!...*/)
+    // so tokens such as `/*!50000 EXPLAIN */ SELECT ...` match backend lexical expansion.
     if (ch === "/" && next === "*") {
+      const isExecComment =
+        sql[i + 2] === "!" || (sql[i + 2] === "M" && sql[i + 3] === "!");
+      if (isExecComment) {
+        i += sql[i + 2] === "!" ? 3 : 4;
+        while (i < len && /[0-9]/.test(sql[i] ?? "")) i += 1;
+        continue;
+      }
       i += 2;
       while (i < len && !(sql[i] === "*" && sql[i + 1] === "/")) i += 1;
+      i += 2;
+      continue;
+    }
+    if (ch === "*" && next === "/") {
       i += 2;
       continue;
     }
@@ -213,6 +225,15 @@ function readTargetAfterFrom(tokens: SqlToken[], fromIndex: number): QueryStatem
 }
 
 /**
+ * Returns true when the statement begins with a bare `EXPLAIN` keyword outside
+ * leading comments/strings.
+ */
+export function isExplainSelectStatement(sql: string): boolean {
+  const tokens = tokenizeSqlForTarget(sql);
+  return tokens[0]?.kind === "word" && tokens[0].value.toLowerCase() === "explain";
+}
+
+/**
  * Extracts the primary target schema and table from a SELECT statement.
  * Prefers the first top-level (paren depth 0) FROM table reference so CTEs
  * and scalar subqueries in SELECT lists resolve to the outer queried table;
@@ -273,6 +294,9 @@ export function buildResultTabLabels(
       base = target.table;
     } else {
       base = fallbackLabel(index);
+    }
+    if (isExplainSelectStatement(item.sql)) {
+      base = `EXPLAIN ${base}`;
     }
 
     const key = base.toLowerCase();

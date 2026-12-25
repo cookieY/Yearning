@@ -190,6 +190,22 @@ describe("gate: query allows single SELECT only with unbounded-total pagination"
     expect(await screen.findByText("\u5df2\u6309\u654f\u611f\u5b57\u6bb5\u7b56\u7565\u8131\u654f")).toBeVisible();
   });
 
+  it("renders MySQL EXPLAIN SELECT plan results without false masked-column badges (Issue #1281)", async () => {
+    seedQueryScenario("query-session");
+    stubSession(false);
+    renderAt("/query/sessions/6f0f2b3c-5555-4555-8555-000000000101");
+    await screen.findByTestId("query-workspace");
+    await chooseSchema("app");
+    const textarea = screen.getByTestId("query-sql-editor");
+    await userEvent.type(textarea, "EXPLAIN SELECT id, email FROM app.users LIMIT 10");
+    await userEvent.click(screen.getByTestId("query-run"));
+    const loaded = await screen.findByTestId(/query-result-loaded-/);
+    await waitFor(() => {
+      expect(loaded).toHaveTextContent("\u5df2\u8bfb\u53d6 1 \u884c");
+    });
+    expect(screen.queryByText("\u5df2\u6309\u654f\u611f\u5b57\u6bb5\u7b56\u7565\u8131\u654f")).not.toBeInTheDocument();
+  });
+
   it("shows SHOW FULL FIELDS parity columns in the structure dialog (§18.51)", async () => {
     seedQueryScenario("query-session");
     stubSession(false);

@@ -4,7 +4,9 @@ package application
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -341,6 +343,7 @@ func TestStandaloneEvalRunnerRuleShardingTelemetry(t *testing.T) {
 		Configuration: map[string]any{
 			"system_prompt_profile":              "san",
 			provider.ConfigKeyEnableRuleSharding: true,
+			provider.ConfigKeyShardingStrategy:   provider.ShardingStrategySemantic,
 		},
 	}
 	runner, err := NewStandaloneEvalRunner(StandaloneEvalConfig{
@@ -371,8 +374,17 @@ func TestStandaloneEvalRunnerRuleShardingTelemetry(t *testing.T) {
 	if res.ShardingTelemetry == nil || !res.ShardingTelemetry.ShardingEnabled {
 		t.Fatalf("expected enabled ShardingTelemetry, got %+v (state=%s err=%d reason=%s usage=%+v summary=%+v tools=%d ev=%d)", res.ShardingTelemetry, res.State, res.ErrCode, res.FailureReason, res.Usage, res.Summary, len(res.ToolCalls), len(res.Evidence))
 	}
+	if res.ShardingTelemetry.ShardingStrategy != provider.ShardingStrategySemantic {
+		t.Fatalf("expected sharding_strategy=semantic, got %q", res.ShardingTelemetry.ShardingStrategy)
+	}
 	if res.ShardingTelemetry.SkillShardCount != 1 || res.ShardingTelemetry.ExpShardCount != 1 {
 		t.Fatalf("unexpected shard counts: %+v", res.ShardingTelemetry)
+	}
+	if len(res.ShardingTelemetry.ShardRuleCounts) != 2 || res.ShardingTelemetry.ShardRuleCounts[0] != 1 || res.ShardingTelemetry.ShardRuleCounts[1] != 1 {
+		t.Fatalf("unexpected shard_rule_counts: %v", res.ShardingTelemetry.ShardRuleCounts)
+	}
+	if res.ShardingTelemetry.BroadcastExemptionCount != 0 {
+		t.Fatalf("single skill shard must not broadcast exemptions, got %d", res.ShardingTelemetry.BroadcastExemptionCount)
 	}
 	if len(res.ShardingTelemetry.ShardLatenciesMS) != 2 || res.ShardingTelemetry.ShardLatenciesMS[0] <= 0 || res.ShardingTelemetry.ShardLatenciesMS[1] <= 0 {
 		t.Fatalf("expected positive shard_latencies_ms for both shards, got %v", res.ShardingTelemetry.ShardLatenciesMS)
@@ -380,4 +392,230 @@ func TestStandaloneEvalRunnerRuleShardingTelemetry(t *testing.T) {
 	if res.Usage.Turns != 2 {
 		t.Fatalf("expected 2 model turns (1 skill + 1 exp shard), got %d", res.Usage.Turns)
 	}
+}
+
+type evalSeqProvider struct {
+	calls atomic.Int64
+	fn    func(call int64, req provider.Request) (provider.CallOutcome, error)
+}
+
+func (p *evalSeqProvider) ValidateConfiguration(context.Context) error { return nil }
+func (p *evalSeqProvider) NegotiateOutputMode(context.Context) (string, error) {
+	return provider.OutputModeJSONSchema, nil
+}
+func (p *evalSeqProvider) Health(context.Context) error { return nil }
+func (p *evalSeqProvider) ReviewStructured(_ context.Context, req provider.Request) (provider.CallOutcome, error) {
+	return p.fn(p.calls.Add(1), req)
+}
+
+func makeTestEvalFlow(dbName string, promptTools []FrozenPromptTool, knowledgeEntries []FrozenKnowledgeEntry) (*RecordedFlowMetadata, string, string) {
+	fp := hashutil.SHA256Hex([]byte("eval-ds-fp-p0p1"))
+	ruleHash := hashutil.SHA256Hex([]byte("rules-v1-p0p1"))
+	flowSnap := flowSnapshot{
+		FlowID:      "00000000-0000-4000-8000-000000000210",
+		FlowVersion: 1,
+		Stages: []flowStageSummary{{
+			Position: 1, DatasourceID: "00000000-0000-4000-8000-000000000220",
+			DatasourceEngine: "mysql", DatasourceMode: "mysql",
+			DatasourceHost: "127.0.0.1", DatasourcePort: 3306,
+			DatasourceDatabaseName: dbName, DatasourceIdentityFP: fp,
+		}},
+	}
+	policy := &FrozenReviewPolicy{
+		SchemaVersion: reviewPolicySnapshotSchemaVersion,
+		Flow:          flowSnap,
+		RuleSet: FrozenReviewRuleSet{
+			ID: "00000000-0000-4000-8000-000000000230", ConfigHash: ruleHash, Enabled: true,
+		},
+		PromptTools:      promptTools,
+		KnowledgeEntries: knowledgeEntries,
+	}
+	_, flowHash, rHash, toolHash, err := policyIdentityParts(*policy)
+	if err != nil {
+		panic(err)
+	}
+	canonHash, _, err := canonicalReviewPolicyIdentity(*policy)
+	if err != nil {
+		panic(err)
+	}
+	fm := &RecordedFlowMetadata{
+		FlowID: flowSnap.FlowID, FlowName: "eval-p0p1", FlowType: "change", FlowStatus: "active",
+		RuleSetID: &policy.RuleSet.ID, FlowVersion: 1,
+		Policy: policy, PolicyCanonicalHash: canonHash,
+		FlowHash: flowHash, RuleHash: rHash, ToolHash: toolHash,
+		Profile: "mysql/mysql",
+		Stages: []RecordedStage{{
+			ID: "00000000-0000-4000-8000-000000000240", Position: 1,
+			DatasourceID: "00000000-0000-4000-8000-000000000220",
+			Engine:       "mysql", CompatibilityMode: "mysql",
+			Host: "127.0.0.1", Port: 3306, DatabaseName: &dbName, IdentityFP: &fp, Enabled: true,
+		}},
+	}
+	return fm, fp, dbName
+}
+
+type evalPresentTableFactSource struct {
+	evalCatalogStubFactSource
+}
+
+func (evalPresentTableFactSource) TableMetadata(_ context.Context, schema, table string) (map[string]any, error) {
+	cols := []any{
+		map[string]any{"column_name": "id", "ordinal": 1, "type_class": "integer"},
+		map[string]any{"column_name": "status", "ordinal": 2, "type_class": "integer"},
+	}
+	return map[string]any{
+		"schema": schema, "table": table, "existence": "present",
+		"column_count": len(cols), "returned_column_count": len(cols),
+		"columns":           cols,
+		"metadata_complete": true, "truncated": false, "estimate": false,
+	}, nil
+}
+
+func TestStandaloneEvalRunnerP0P1TelemetryRoundTrip(t *testing.T) {
+	newRunner := func(t *testing.T, fm *RecordedFlowMetadata, strip bool, p provider.Client) *StandaloneEvalRunner {
+		t.Helper()
+		ep := provider.Endpoint{
+			ProviderID: "p-eval", Name: "eval-stub", ProviderKind: "openai_compatible",
+			BaseURL: "https://eval.example.com/v1", ModelName: "stub", SelectionPriority: 1,
+			PrivacyContractHash: provider.PrivacyContractHashForProfile("san"),
+			OutputSchemaHash:    provider.OutputSchemaHash,
+			APIKey:              "eval-key",
+			Configuration: map[string]any{
+				"system_prompt_profile":                          "san",
+				provider.ConfigKeyStripDeterministicBuiltinRules: strip,
+			},
+		}
+		runner, err := NewStandaloneEvalRunner(StandaloneEvalConfig{
+			Flows:     map[string]*RecordedFlowMetadata{"eval-p0p1": fm},
+			Endpoints: []provider.Endpoint{ep},
+			Dial: func(provider.Endpoint) (provider.Client, error) {
+				return p, nil
+			},
+			FactSourceFor: func(context.Context, string, FrozenDatasourceTarget, string) (tool.FactSource, func(), error) {
+				return evalPresentTableFactSource{}, func() {}, nil
+			},
+			DatasourceIdentityProbe: func(context.Context, string, DatasourceTargetInfo) (database.ServerIdentity, error) {
+				return database.ServerIdentity{
+					EngineFamily: "mysql", ServerVersion: "8.0.40", InstanceMarker: "eval-inst",
+					DatabaseName: "demo", LowerCaseTableNames: "0", ConfiguredEndpointID: "127.0.0.1:3306",
+				}, nil
+			},
+		})
+		if err != nil {
+			t.Fatalf("NewStandaloneEvalRunner: %v", err)
+		}
+		return runner
+	}
+
+	t.Run("json.Number stripped_builtin_count and deterministic_rules_only_passed", func(t *testing.T) {
+		fm, _, _ := makeTestEvalFlow("demo", []FrozenPromptTool{
+			{
+				ID: "00000000-0000-4000-8000-000000000301", Name: "builtin.dml-require-where", Engine: "all",
+				Definition: PromptToolDefinition{KnowledgeText: "Require WHERE on UPDATE/DELETE.", MaxSeverity: "critical", Version: 1},
+				ConfigHash: hashutil.SHA256Hex([]byte("b-where")), FindingKey: "builtin.dml-require-where", Version: 1,
+			},
+			{
+				ID: "00000000-0000-4000-8000-000000000302", Name: "builtin.dml-forbid-limit", Engine: "all",
+				Definition: PromptToolDefinition{KnowledgeText: "Forbid LIMIT on UPDATE/DELETE.", MaxSeverity: "high", Version: 1},
+				ConfigHash: hashutil.SHA256Hex([]byte("b-limit")), FindingKey: "builtin.dml-forbid-limit", Version: 1,
+			},
+		}, nil)
+		seq := &evalSeqProvider{fn: func(_ int64, _ provider.Request) (provider.CallOutcome, error) {
+			t.Fatal("model must not be called when all built-in rules are stripped and compliant")
+			return provider.CallOutcome{}, nil
+		}}
+		runner := newRunner(t, fm, true, seq)
+		res, err := runner.RunCase(context.Background(), StandaloneEvalCaseInput{
+			FlowKey: "eval-p0p1", SQL: []byte("UPDATE orders SET status = 1 WHERE id = 1;"),
+		})
+		if err != nil {
+			t.Fatalf("RunCase: %v", err)
+		}
+		if res.StrippedBuiltinCount != 2 || res.AISkipReason != "deterministic_rules_only_passed" || seq.calls.Load() != 0 {
+			t.Fatalf("got stripped=%d skip=%q calls=%d state=%s reason=%s", res.StrippedBuiltinCount, res.AISkipReason, seq.calls.Load(), res.State, res.FailureReason)
+		}
+		raw, err := json.Marshal(res)
+		if err != nil {
+			t.Fatalf("marshal result: %v", err)
+		}
+		var doc map[string]any
+		if err := json.Unmarshal(raw, &doc); err != nil {
+			t.Fatalf("unmarshal result: %v", err)
+		}
+		if doc["stripped_builtin_count"] != float64(2) || doc["ai_skip_reason"] != "deterministic_rules_only_passed" {
+			t.Fatalf("JSON round-trip missing telemetry: %s", string(raw))
+		}
+	})
+
+	t.Run("deterministic_blocking_guard skip reason persisted", func(t *testing.T) {
+		fm, _, _ := makeTestEvalFlow("demo", []FrozenPromptTool{
+			{
+				ID: "00000000-0000-4000-8000-000000000303", Name: "builtin.dml-require-where", Engine: "all",
+				Definition: PromptToolDefinition{KnowledgeText: "Require WHERE on UPDATE/DELETE.", MaxSeverity: "critical", Version: 1},
+				ConfigHash: hashutil.SHA256Hex([]byte("b-where-blk")), FindingKey: "builtin.dml-require-where", Version: 1,
+			},
+		}, nil)
+		seq := &evalSeqProvider{fn: func(_ int64, _ provider.Request) (provider.CallOutcome, error) {
+			t.Fatal("model must not be called on pure-builtin blocking fail-fast")
+			return provider.CallOutcome{}, nil
+		}}
+		runner := newRunner(t, fm, true, seq)
+		res, err := runner.RunCase(context.Background(), StandaloneEvalCaseInput{
+			FlowKey: "eval-p0p1", SQL: []byte("UPDATE orders SET status = 1;"),
+		})
+		if err != nil {
+			t.Fatalf("RunCase: %v", err)
+		}
+		if res.State != "blocked" || res.AISkipReason != "deterministic_blocking_guard" || res.StrippedBuiltinCount != 1 || seq.calls.Load() != 0 {
+			t.Fatalf("unexpected blocking telemetry: state=%s skip=%q stripped=%d calls=%d reason=%s", res.State, res.AISkipReason, res.StrippedBuiltinCount, seq.calls.Load(), res.FailureReason)
+		}
+	})
+
+	t.Run("repetition_loop_aborted and fallback telemetry persisted", func(t *testing.T) {
+		customID := "00000000-0000-4000-8000-000000000304"
+		fm, _, _ := makeTestEvalFlow("demo", []FrozenPromptTool{
+			{
+				ID: customID, Name: "custom_check", Engine: "mysql",
+				Definition: PromptToolDefinition{KnowledgeText: "Verify business invariant on mutations.", MaxSeverity: "high", Version: 1},
+				ConfigHash: hashutil.SHA256Hex([]byte("c-1")), FindingKey: "skill." + customID, Version: 1,
+			},
+		}, nil)
+		seq := &evalSeqProvider{fn: func(call int64, req provider.Request) (provider.CallOutcome, error) {
+			if call == 1 {
+				return provider.CallOutcome{}, provider.ErrRepetitionLoopAborted
+			}
+			return provider.CallOutcome{
+				Response: &provider.Response{
+					SchemaVersion: 1,
+					ReviewRunID:   req.ReviewRunID,
+					Outcome:       "complete",
+					Summary:       "ok after retry",
+					Findings:      []provider.Finding{},
+					ToolRequests:  []provider.ToolRequest{},
+				},
+				Usage: provider.Usage{InputTokens: 20, OutputTokens: 5},
+			}, nil
+		}}
+		runner := newRunner(t, fm, false, seq)
+		res, err := runner.RunCase(context.Background(), StandaloneEvalCaseInput{
+			FlowKey: "eval-p0p1", SQL: []byte("UPDATE orders SET status = 1 WHERE id = 1;"),
+		})
+		if err != nil {
+			t.Fatalf("RunCase: %v", err)
+		}
+		if !res.RepetitionLoopAborted || !res.RepetitionLoopFallbackUsed || seq.calls.Load() != 2 {
+			t.Fatalf("unexpected repetition telemetry: aborted=%v fallback=%v calls=%d state=%s reason=%s", res.RepetitionLoopAborted, res.RepetitionLoopFallbackUsed, seq.calls.Load(), res.State, res.FailureReason)
+		}
+		raw, err := json.Marshal(res)
+		if err != nil {
+			t.Fatalf("marshal result: %v", err)
+		}
+		var doc map[string]any
+		if err := json.Unmarshal(raw, &doc); err != nil {
+			t.Fatalf("unmarshal result: %v", err)
+		}
+		if doc["repetition_loop_aborted"] != true || doc["repetition_loop_fallback_used"] != true {
+			t.Fatalf("JSON round-trip missing repetition flags: %s", string(raw))
+		}
+	})
 }

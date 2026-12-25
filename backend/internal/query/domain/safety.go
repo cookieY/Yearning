@@ -1,7 +1,10 @@
 // safety.go implements the Query Safety Check: deterministic single-SELECT validation (PRD 06 §5).
-// Accepts only a single pure SELECT (including pure-SELECT CTEs); EXPLAIN, standalone metadata commands, DDL,
-// DML, stored procedures, multi-statement batches, and side-effecting functions are all rejected. Together with
-// the database adapter's shallow check (validateCursorStatement), this forms a dual guarantee where this layer acts as the strict classifier.
+// Accepts only a single pure SELECT (including pure-SELECT CTEs), or a plain EXPLAIN SELECT /
+// EXPLAIN WITH ... SELECT on MySQL or PostgreSQL (estimated plan only; rejects EXPLAIN ANALYZE/ANALYSE,
+// MySQL FORMAT=..., FOR CONNECTION/SCHEMA, PostgreSQL EXPLAIN (...) option lists, and DML EXPLAIN).
+// Standalone metadata commands, DDL, DML, stored procedures, multi-statement batches, and side-effecting
+// functions are all rejected. Together with the database adapter's shallow check (validateCursorStatement),
+// this forms a dual guarantee where this layer acts as the strict classifier.
 // Classification relies exclusively on the token stream: comments are stripped and strings/numbers are distinct tokens,
 // providing inherent immunity against comment bypasses and literal spoofing (including MySQL /*!*/ executable version comments expanded by the tokenizer).
 package domain
@@ -45,7 +48,72 @@ var statementHeads = map[string]bool{
 	"select": true, "with": true,
 }
 
-// CheckSingleSelect verifies that sql is a single pure SELECT statement (including pure-SELECT CTE chains).
+// unwrapPlainExplainSelectTokens strips a leading plain EXPLAIN keyword when immediately
+// followed by SELECT or WITH (rejecting options such as ANALYZE/ANALYSE, MySQL FORMAT=...,
+// FOR CONNECTION/SCHEMA, PostgreSQL EXPLAIN (...), or DML heads) and no top-level semicolons.
+func unwrapPlainExplainSelectTokens(toks []fingerprint.Token) ([]fingerprint.Token, bool) {
+	if len(toks) < 2 || tokenWord(toks, 0) != "explain" {
+		return nil, false
+	}
+	for _, t := range toks {
+		if t.Kind == fingerprint.TokPunct && t.Text == ";" {
+			return nil, false
+		}
+	}
+	inner := toks[1:]
+	if !statementHeads[tokenWord(inner, 0)] {
+		return nil, false
+	}
+	return inner, true
+}
+
+var mysqlTabularExplainAllowedCols = map[string]bool{
+	"id": true, "select_type": true, "table": true, "partitions": true,
+	"type": true, "possible_keys": true, "key": true, "key_len": true,
+	"ref": true, "rows": true, "filtered": true, "extra": true,
+}
+
+var tidbTabularExplainAllowedCols = map[string]bool{
+	"id": true, "estrows": true, "task": true, "access object": true, "operator info": true,
+}
+
+// IsSafePlainExplainColumns reports whether runtime result columns strictly match a known
+// non-executing EXPLAIN schema:
+//   - PostgreSQL: single column "QUERY PLAN" (PG planner never substitutes const-table row values).
+//   - MySQL-family: MySQL/MariaDB/PolarDB tabular headers or TiDB tabular headers (rejecting
+//     MySQL 8.0.32+ global explain_format=JSON|TREE "EXPLAIN", OceanBase "Query Plan", and ANALYZE).
+func IsSafePlainExplainColumns(columnNames []string, postgres bool) bool {
+	if postgres {
+		return len(columnNames) == 1 && strings.EqualFold(strings.TrimSpace(columnNames[0]), "query plan")
+	}
+	if len(columnNames) < 4 {
+		return false
+	}
+	seen := make(map[string]bool, len(columnNames))
+	allMySQL := true
+	allTiDB := true
+	for _, raw := range columnNames {
+		col := strings.ToLower(strings.TrimSpace(raw))
+		if col == "" {
+			return false
+		}
+		seen[col] = true
+		if !mysqlTabularExplainAllowedCols[col] {
+			allMySQL = false
+		}
+		if !tidbTabularExplainAllowedCols[col] {
+			allTiDB = false
+		}
+	}
+	if allMySQL && seen["select_type"] && seen["table"] && seen["type"] && seen["rows"] {
+		return true
+	}
+	return allTiDB && seen["estrows"] && seen["operator info"]
+}
+
+// CheckSingleSelect verifies that sql is a single pure SELECT statement (including pure-SELECT CTE chains)
+// or a plain EXPLAIN SELECT / EXPLAIN WITH ... SELECT statement on MySQL or PostgreSQL (estimated plan only;
+// rejects EXPLAIN ANALYZE/ANALYSE, MySQL FORMAT=..., FOR CONNECTION/SCHEMA, PG EXPLAIN (...), and DML EXPLAIN).
 // The postgres flag selects dialect-family lexical rules (PG double-quoted identifiers / dollar-quoting vs MySQL backticks /
 // # comments / executable version comments). Returns nil if accepted, or *Error (4007/1001) if rejected.
 func CheckSingleSelect(sql string, postgres bool) *Error {
@@ -75,20 +143,27 @@ func CheckSingleSelect(sql string, postgres bool) *Error {
 			return ErrOnlySingleSelect()
 		}
 	}
+	checkToks := toks
 	head := tokenWord(toks, 0)
-	if head == "" || !statementHeads[head] {
+	if head == "explain" {
+		inner, ok := unwrapPlainExplainSelectTokens(toks)
+		if !ok {
+			return ErrOnlySingleSelect()
+		}
+		checkToks = inner
+	} else if head == "" || !statementHeads[head] {
 		return ErrOnlySingleSelect()
 	}
-	if verr := scanWriteSurfaces(toks); verr != nil {
+	if verr := scanWriteSurfaces(checkToks); verr != nil {
 		return verr
 	}
-	if verr := scanMidStreamHeads(toks, postgres); verr != nil {
+	if verr := scanMidStreamHeads(checkToks, postgres); verr != nil {
 		return verr
 	}
-	if verr := scanDangerousCalls(toks); verr != nil {
+	if verr := scanDangerousCalls(checkToks); verr != nil {
 		return verr
 	}
-	if verr := walkCTEPurity(toks); verr != nil {
+	if verr := walkCTEPurity(checkToks); verr != nil {
 		return verr
 	}
 	return nil
@@ -100,8 +175,9 @@ func CheckSingleSelect(sql string, postgres bool) *Error {
 // as a batch shape violation (4007) so a single request cannot tie up a query pool connection indefinitely and amplify SEC-0027 1012 backpressure for other users.
 const maxBatchStatements = 16
 
-// CheckSelectBatch validates a semicolon-separated batch of SELECT statements and returns the ordered list
-// of individual statement strings (owner 2026-10-30 acceptance ruling F-Q-001: the query workbench permits sequential
+// CheckSelectBatch validates a semicolon-separated batch of SELECT (or plain EXPLAIN SELECT /
+// EXPLAIN WITH ... SELECT) statements and returns the ordered list of individual statement strings
+// (owner 2026-10-30 acceptance ruling F-Q-001: the query workbench permits sequential
 // execution of multiple SELECT statements -- the earlier single-statement restriction intentionally narrowed legacy
 // MultiSQLRunner, and multi-statement support is restored here without relaxing any safety invariants: every statement
 // independently passes CheckSingleSelect, and the result set of the final statement is returned).

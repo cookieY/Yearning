@@ -1,7 +1,10 @@
 package fingerprint
 
 import (
+	"fmt"
+	"reflect"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/cookieY/YearningX/backend/internal/review/privacy"
@@ -653,5 +656,60 @@ func TestStage2REV001Regressions(t *testing.T) {
 	r10, err := e.Analyze(mysql, []byte("CREATE TABLE t (id INT, CONSTRAINT foo CHECK (id > 0), INDEX foo (id))"), privacy.NewRunMapper())
 	if err != nil || !strings.Contains(r10.AnonymizedSQL, "index index_1") {
 		t.Fatalf("#10 failed: err=%v anon=%s", err, r10.AnonymizedSQL)
+	}
+}
+
+func TestEngineAnalyzeMySQLConcurrentPoolNoRace(t *testing.T) {
+	e := testEngine(t)
+	mysql := Profile{Engine: "mysql", Mode: "mysql"}
+	stmts := []string{
+		"CREATE TABLE app.orders (id BIGINT PRIMARY KEY AUTO_INCREMENT, user_id BIGINT NOT NULL, status VARCHAR(32) NOT NULL)",
+		"ALTER TABLE app.customers ADD COLUMN note VARCHAR(128) NOT NULL DEFAULT ''",
+		"UPDATE app.invoices SET paid_at = NOW(), state = 'paid' WHERE invoice_id = 42",
+		"DELETE FROM app.sessions WHERE expired_at < '2026-01-01'",
+		"INSERT INTO app.audit_events (actor_id, action) VALUES (1, 'login'), (2, 'logout')",
+		"SELECT o.id, c.email FROM app.orders o JOIN app.customers c ON c.id = o.user_id WHERE o.status = 'open'",
+	}
+
+	type baseline struct {
+		anon string
+		objs []ObjectReference
+	}
+	want := make([]baseline, len(stmts))
+	for i, sql := range stmts {
+		res, err := e.Analyze(mysql, []byte(sql), privacy.NewRunMapper())
+		if err != nil {
+			t.Fatalf("baseline Analyze(%q): %v", sql, err)
+		}
+		want[i] = baseline{anon: res.AnonymizedSQL, objs: res.Objects}
+	}
+
+	const workers = 16
+	const iters = 100
+	errCh := make(chan error, workers)
+	var wg sync.WaitGroup
+	for w := 0; w < workers; w++ {
+		wg.Add(1)
+		go func(id int) {
+			defer wg.Done()
+			for i := 0; i < iters; i++ {
+				idx := (id + i) % len(stmts)
+				res, err := e.Analyze(mysql, []byte(stmts[idx]), privacy.NewRunMapper())
+				if err != nil {
+					errCh <- fmt.Errorf("worker=%d iter=%d stmt=%d err=%w", id, i, idx, err)
+					return
+				}
+				if res.AnonymizedSQL != want[idx].anon || !reflect.DeepEqual(res.Objects, want[idx].objs) {
+					errCh <- fmt.Errorf("worker=%d iter=%d stmt=%d mismatch: got anon=%q objs=%+v want anon=%q objs=%+v",
+						id, i, idx, res.AnonymizedSQL, res.Objects, want[idx].anon, want[idx].objs)
+					return
+				}
+			}
+		}(w)
+	}
+	wg.Wait()
+	close(errCh)
+	for err := range errCh {
+		t.Fatal(err)
 	}
 }

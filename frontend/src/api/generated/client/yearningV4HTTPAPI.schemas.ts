@@ -1255,6 +1255,17 @@ export const AiProviderConfigurationWriteAllowedHeadsItem = {
 } as const;
 
 /**
+ * Optional rule sharding strategy when rule sharding is enabled ('legacy_uuid' for UUID-ordered balanced chunks, or 'semantic' for semantic bucket packing with bounded exemption broadcast; default 'legacy_uuid').
+ */
+export type AiProviderConfigurationWriteShardingStrategy = typeof AiProviderConfigurationWriteShardingStrategy[keyof typeof AiProviderConfigurationWriteShardingStrategy];
+
+
+export const AiProviderConfigurationWriteShardingStrategy = {
+  legacy_uuid: 'legacy_uuid',
+  semantic: 'semantic',
+} as const;
+
+/**
  * User-writable generation parameters. Providing this object replaces the stored user overrides as a whole (keys omitted inside a provided object are cleared); omitting the configuration field entirely preserves the stored configuration (M2 keep semantics). Unknown keys, including the system-managed structured_output_mode, are rejected.
  */
 export interface AiProviderConfigurationWrite {
@@ -1283,10 +1294,12 @@ export interface AiProviderConfigurationWrite {
   allowed_heads?: AiProviderConfigurationWriteAllowedHeadsItem[];
   /** Optional exclusive rule sharding toggle (default false). Recommended for local small/mid-size models such as Vigil-4B (san profile). */
   enable_rule_sharding?: boolean;
+  /** Optional rule sharding strategy when rule sharding is enabled ('legacy_uuid' for UUID-ordered balanced chunks, or 'semantic' for semantic bucket packing with bounded exemption broadcast; default 'legacy_uuid'). */
+  sharding_strategy?: AiProviderConfigurationWriteShardingStrategy;
   /**
      * Maximum mandatory skill rules per exclusive shard when rule sharding is enabled (default 25).
      * @minimum 20
-     * @maximum 30
+     * @maximum 40
      */
   skill_shard_size?: number;
   /**
@@ -1370,6 +1383,17 @@ export const AiProviderConfigurationAllowedHeadsItem = {
 } as const;
 
 /**
+ * Optional rule sharding strategy when rule sharding is enabled ('legacy_uuid' for UUID-ordered balanced chunks, or 'semantic' for semantic bucket packing with bounded exemption broadcast; default 'legacy_uuid').
+ */
+export type AiProviderConfigurationShardingStrategy = typeof AiProviderConfigurationShardingStrategy[keyof typeof AiProviderConfigurationShardingStrategy];
+
+
+export const AiProviderConfigurationShardingStrategy = {
+  legacy_uuid: 'legacy_uuid',
+  semantic: 'semantic',
+} as const;
+
+/**
  * Typed read-back of the stored provider configuration. Absent keys mean not configured (the request omits them; provider-side defaults apply and are never fabricated as values). structured_output_mode is the server-negotiated system key, read-only for clients.
  */
 export interface AiProviderConfiguration {
@@ -1398,10 +1422,12 @@ export interface AiProviderConfiguration {
   allowed_heads?: AiProviderConfigurationAllowedHeadsItem[];
   /** Optional exclusive rule sharding toggle (default false). Recommended for local small/mid-size models such as Vigil-4B (san profile). */
   enable_rule_sharding?: boolean;
+  /** Optional rule sharding strategy when rule sharding is enabled ('legacy_uuid' for UUID-ordered balanced chunks, or 'semantic' for semantic bucket packing with bounded exemption broadcast; default 'legacy_uuid'). */
+  sharding_strategy?: AiProviderConfigurationShardingStrategy;
   /**
      * Maximum mandatory skill rules per exclusive shard when rule sharding is enabled (default 25).
      * @minimum 20
-     * @maximum 30
+     * @maximum 40
      */
   skill_shard_size?: number;
   /**
@@ -3603,7 +3629,7 @@ export interface ExecuteQueryRequest {
      */
   schema_name: string;
   /**
-     * 分号分隔的多条纯SELECT语句批次（F-Q-001，owner 2026-10-30裁定）：逐条确定性强分类，任一非纯SELECT整批拒绝； 批次在同一只读连接/事务按序执行，结果集为最后一条语句的 结果；字符串与注释内的分号不构成分隔。尾分号等空段允许。 批次最多16条语句，超限整批拒绝（4007）。
+     * 分号分隔的多条纯SELECT语句批次（F-Q-001，owner 2026-10-30裁定）：逐条确定性强分类，任一非纯SELECT整批拒绝； MySQL与PostgreSQL数据源额外允许普通EXPLAIN SELECT / EXPLAIN WITH ... SELECT 查看预估执行计划（拒绝EXPLAIN ANALYZE/ANALYSE、MySQL FORMAT=...、FOR CONNECTION/SCHEMA、 PostgreSQL EXPLAIN (...)选项及DML EXPLAIN）； 批次在同一只读连接/事务按序执行，结果集为最后一条语句的 结果；字符串与注释内的分号不构成分隔。尾分号等空段允许。 批次最多16条语句，超限整批拒绝（4007）。
      * @minLength 1
      */
   sql: string;

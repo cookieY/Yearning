@@ -23,17 +23,22 @@ const (
 // RuleShardingTelemetry records structured observability metrics for one
 // exclusive rule-sharded stage execution (attached to out.summary and zap logs).
 type RuleShardingTelemetry struct {
-	ShardingEnabled       bool    `json:"sharding_enabled"`
-	SkillShardCount       int     `json:"skill_shard_count"`
-	ExpShardCount         int     `json:"exp_shard_count"`
-	TotalPromptTokens     int64   `json:"total_prompt_tokens"`
-	TotalCompletionTokens int64   `json:"total_completion_tokens"`
-	ShardLatenciesMS      []int64 `json:"shard_latencies_ms"`
-	WallClockMS           int64   `json:"wall_clock_ms"`
-	DegradedExpShards     int     `json:"degraded_exp_shards"`
-	AntiBleedDroppedCount int     `json:"anti_bleed_dropped_count"`
-	ExpClampedCount       int     `json:"exp_clamped_count"`
-	MergedDedupCount      int     `json:"merged_dedup_count"`
+	ShardingEnabled         bool    `json:"sharding_enabled"`
+	ShardingStrategy        string  `json:"sharding_strategy"`
+	ShardingMinTotalRules   int     `json:"sharding_min_total_rules,omitempty"`
+	StrippedBuiltinCount    int     `json:"stripped_builtin_count,omitempty"`
+	SkillShardCount         int     `json:"skill_shard_count"`
+	ExpShardCount           int     `json:"exp_shard_count"`
+	BroadcastExemptionCount int     `json:"broadcast_exemption_count"`
+	ShardRuleCounts         []int   `json:"shard_rule_counts"`
+	TotalPromptTokens       int64   `json:"total_prompt_tokens"`
+	TotalCompletionTokens   int64   `json:"total_completion_tokens"`
+	ShardLatenciesMS        []int64 `json:"shard_latencies_ms"`
+	WallClockMS             int64   `json:"wall_clock_ms"`
+	DegradedExpShards       int     `json:"degraded_exp_shards"`
+	AntiBleedDroppedCount   int     `json:"anti_bleed_dropped_count"`
+	ExpClampedCount         int     `json:"exp_clamped_count"`
+	MergedDedupCount        int     `json:"merged_dedup_count"`
 }
 
 func primaryRuleShardingConfig(chain *provider.Chain) provider.RuleShardingConfig {
@@ -43,8 +48,21 @@ func primaryRuleShardingConfig(chain *provider.Chain) provider.RuleShardingConfi
 	return provider.ResolveRuleShardingConfig(chain.Endpoints[0].Configuration)
 }
 
+func primaryStripDeterministicBuiltinEnabled(chain *provider.Chain) bool {
+	if chain == nil || len(chain.Endpoints) == 0 {
+		return false
+	}
+	return provider.StripDeterministicBuiltinRulesEnabled(chain.Endpoints[0].Configuration)
+}
+
 func shouldTriggerExclusiveRuleSharding(cfg provider.RuleShardingConfig, skillCount, expCount int) bool {
 	if !cfg.Enabled {
+		return false
+	}
+	if cfg.MinTotalRules > 0 &&
+		skillCount <= cfg.SkillShardSize &&
+		expCount <= cfg.ExpShardSize &&
+		(skillCount+expCount) < cfg.MinTotalRules {
 		return false
 	}
 	return skillCount > cfg.SkillShardSize || (skillCount > 0 && expCount > 0) || expCount > cfg.ExpShardSize
@@ -195,24 +213,36 @@ func planExclusiveRuleBatches(
 	rawKnowledge, compiledKnowledge []*knowledge.Entry,
 	buildReq ruleBatchRequestBuilder,
 ) ([]ruleBatch, ruleBudgetPlan, error) {
-	sortedRawSkills, sortedCompSkills := sortSkillsByFindingKey(rawSkills, compiledSkills)
 	sortedRawKnowledge, sortedCompKnowledge := sortKnowledgeByFindingKey(rawKnowledge, compiledKnowledge)
 
 	var out []ruleBatch
 	var lastPlan ruleBudgetPlan
 
-	for _, rg := range balancedChunkRanges(len(sortedRawSkills), cfg.SkillShardSize) {
-		rSkills := sortedRawSkills[rg[0]:rg[1]]
-		var cSkills []agent.SkillInjection
-		if rg[1] <= len(sortedCompSkills) {
-			cSkills = sortedCompSkills[rg[0]:rg[1]]
-		}
-		sub, plan, err := packTypedShard(ctx, budgetEp, hasContextWindow, ruleShardSkill, rSkills, cSkills, nil, nil, buildReq)
+	if cfg.ShardingStrategy == provider.ShardingStrategySemantic {
+		skillBatches, plan, err := planSemanticExclusiveSkillBatches(
+			ctx, budgetEp, hasContextWindow, cfg.SkillShardSize,
+			rawSkills, compiledSkills, buildReq,
+		)
 		if err != nil {
 			return nil, plan, err
 		}
 		lastPlan = plan
-		out = append(out, sub...)
+		out = append(out, skillBatches...)
+	} else {
+		sortedRawSkills, sortedCompSkills := sortSkillsByFindingKey(rawSkills, compiledSkills)
+		for _, rg := range balancedChunkRanges(len(sortedRawSkills), cfg.SkillShardSize) {
+			rSkills := sortedRawSkills[rg[0]:rg[1]]
+			var cSkills []agent.SkillInjection
+			if rg[1] <= len(sortedCompSkills) {
+				cSkills = sortedCompSkills[rg[0]:rg[1]]
+			}
+			sub, plan, err := packTypedShard(ctx, budgetEp, hasContextWindow, ruleShardSkill, rSkills, cSkills, nil, nil, buildReq)
+			if err != nil {
+				return nil, plan, err
+			}
+			lastPlan = plan
+			out = append(out, sub...)
+		}
 	}
 
 	for _, rg := range balancedChunkRanges(len(sortedRawKnowledge), cfg.ExpShardSize) {
@@ -230,6 +260,165 @@ func planExclusiveRuleBatches(
 	}
 
 	return out, lastPlan, nil
+}
+
+func mergeSkillSlices(prefix, rest []agent.SkillInjection) []agent.SkillInjection {
+	if len(prefix) == 0 && len(rest) == 0 {
+		return nil
+	}
+	out := make([]agent.SkillInjection, 0, len(prefix)+len(rest))
+	out = append(out, prefix...)
+	out = append(out, rest...)
+	return out
+}
+
+func planSemanticSkillNoWindow(rawSkills, compiledSkills []agent.SkillInjection, shardSize int) []ruleBatch {
+	groups, broadcastCount := planSemanticSkillShards(rawSkills, compiledSkills, shardSize)
+	out := make([]ruleBatch, 0, len(groups))
+	for _, grp := range groups {
+		out = append(out, ruleBatch{
+			rawSkills:               grp.rawSkills,
+			compiledSkills:          grp.compiledSkills,
+			shardKind:               ruleShardSkill,
+			allowedKeys:             skillKeySet(grp.rawSkills),
+			broadcastExemptionCount: broadcastCount,
+		})
+	}
+	return out
+}
+
+func planSemanticAllExemptWithWindow(
+	ctx context.Context,
+	budgetEp provider.Endpoint,
+	pairs []indexedSkillPair,
+	hasCompiled bool,
+	effectiveCap int,
+	buildReq ruleBatchRequestBuilder,
+) ([]ruleBatch, ruleBudgetPlan, error) {
+	var out []ruleBatch
+	var lastPlan ruleBudgetPlan
+	for _, rg := range balancedChunkRanges(len(pairs), effectiveCap) {
+		grp := materializeSkillShardGroup(pairs[rg[0]:rg[1]], hasCompiled)
+		sub, plan, err := packTypedShard(ctx, budgetEp, true, ruleShardSkill, grp.rawSkills, grp.compiledSkills, nil, nil, buildReq)
+		if err != nil {
+			return nil, plan, err
+		}
+		lastPlan = plan
+		out = append(out, sub...)
+	}
+	return out, lastPlan, nil
+}
+
+func planSemanticBroadcastBatches(
+	ctx context.Context,
+	budgetEp provider.Endpoint,
+	bcastGrp skillShardGroup,
+	regularGroups [][]indexedSkillPair,
+	hasCompiled bool,
+	buildReq ruleBatchRequestBuilder,
+) ([]ruleBatch, ruleBudgetPlan, error) {
+	wrappedBuildReq := buildReq
+	if len(bcastGrp.rawSkills) > 0 {
+		wrappedBuildReq = func(reqCtx context.Context, rawSk, compSk []agent.SkillInjection, rawKb, compKb []*knowledge.Entry) (provider.Request, error) {
+			return buildReq(
+				reqCtx,
+				mergeSkillSlices(bcastGrp.rawSkills, rawSk),
+				mergeSkillSlices(bcastGrp.compiledSkills, compSk),
+				rawKb, compKb,
+			)
+		}
+	}
+	var regularSub []ruleBatch
+	var lastPlan ruleBudgetPlan
+	for _, rg := range regularGroups {
+		grp := materializeSkillShardGroup(rg, hasCompiled)
+		sub, plan, err := planRuleBatches(ctx, budgetEp, grp.rawSkills, grp.compiledSkills, nil, nil, wrappedBuildReq)
+		if err != nil {
+			return nil, plan, err
+		}
+		lastPlan = plan
+		regularSub = append(regularSub, sub...)
+	}
+	broadcastCount := 0
+	if len(regularSub) >= 2 {
+		broadcastCount = len(bcastGrp.rawSkills)
+	}
+	out := make([]ruleBatch, 0, len(regularSub))
+	for _, sb := range regularSub {
+		mergedRaw := mergeSkillSlices(bcastGrp.rawSkills, sb.rawSkills)
+		out = append(out, ruleBatch{
+			rawSkills:               mergedRaw,
+			compiledSkills:          mergeSkillSlices(bcastGrp.compiledSkills, sb.compiledSkills),
+			estimatedTokens:         sb.estimatedTokens,
+			shardKind:               ruleShardSkill,
+			allowedKeys:             skillKeySet(mergedRaw),
+			broadcastExemptionCount: broadcastCount,
+		})
+	}
+	return out, lastPlan, nil
+}
+
+// planSemanticExclusiveSkillBatches plans semantically grouped skill shards while
+// ensuring broadcast exemptions are preserved (and accurately counted) even when
+// provider context_window further splits a group into multiple sub-batches.
+func planSemanticExclusiveSkillBatches(
+	ctx context.Context,
+	budgetEp provider.Endpoint,
+	hasContextWindow bool,
+	shardSize int,
+	rawSkills, compiledSkills []agent.SkillInjection,
+	buildReq ruleBatchRequestBuilder,
+) ([]ruleBatch, ruleBudgetPlan, error) {
+	if len(rawSkills) == 0 {
+		return nil, ruleBudgetPlan{}, nil
+	}
+	if !hasContextWindow || buildReq == nil {
+		return planSemanticSkillNoWindow(rawSkills, compiledSkills, shardSize), ruleBudgetPlan{}, nil
+	}
+	// Single-shard fast path preserves original request stream order without sorting.
+	if shardSize <= 0 || len(rawSkills) <= shardSize {
+		origGrp := preserveOriginalSkillShardGroup(rawSkills, compiledSkills)
+		sub, plan, err := planRuleBatches(ctx, budgetEp, origGrp.rawSkills, origGrp.compiledSkills, nil, nil, buildReq)
+		if err != nil {
+			return nil, plan, err
+		}
+		if len(sub) <= 1 {
+			for i := range sub {
+				sub[i].shardKind = ruleShardSkill
+				sub[i].allowedKeys = skillKeySet(sub[i].rawSkills)
+				sub[i].broadcastExemptionCount = 0
+			}
+			return sub, plan, nil
+		}
+	}
+	hasCompiled := len(compiledSkills) > 0
+	pairs := sortSkillPairsByFindingKey(rawSkills, compiledSkills)
+	effectiveCap := shardSize
+	if effectiveCap <= 0 {
+		effectiveCap = len(pairs)
+	}
+	broadcastPairs, regularGroups, allExempt := splitSemanticExemptionsAndRegularGroups(pairs, effectiveCap)
+	var (
+		out  []ruleBatch
+		plan ruleBudgetPlan
+		err  error
+	)
+	if allExempt {
+		out, plan, err = planSemanticAllExemptWithWindow(ctx, budgetEp, pairs, hasCompiled, effectiveCap, buildReq)
+	} else {
+		out, plan, err = planSemanticBroadcastBatches(ctx, budgetEp, materializeSkillShardGroup(broadcastPairs, hasCompiled), regularGroups, hasCompiled, buildReq)
+	}
+	if err != nil {
+		return nil, plan, err
+	}
+	if len(out) == 1 {
+		origGrp := preserveOriginalSkillShardGroup(rawSkills, compiledSkills)
+		out[0].rawSkills = origGrp.rawSkills
+		out[0].compiledSkills = origGrp.compiledSkills
+		out[0].allowedKeys = skillKeySet(origGrp.rawSkills)
+		out[0].broadcastExemptionCount = 0
+	}
+	return out, plan, nil
 }
 
 func planStageRuleBatches(

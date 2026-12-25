@@ -32,6 +32,8 @@ export interface ResultTabState {
   nextCursor: string | null;
   elapsedMs: number | null;
   exhausted: boolean;
+  /** True for plain MySQL EXPLAIN plan results (plan columns are never value-masked). */
+  isExplain?: boolean;
   /** Live metadata masked flags by column name (from the columns endpoint). */
   maskedByName: Map<string, boolean>;
 }

@@ -195,7 +195,7 @@
     "QUERY_GRANT_REVOKED": "Query grant has been revoked.",
     "QUERY_GRANT_EXPIRED": "Query grant has expired.",
     "QUERY_SESSION_CLOSED": "Query session closed. Re-open from SQL Console.",
-    "QUERY_ONLY_SINGLE_SELECT": "Read-only: only SELECT statements allowed (semicolon-delimited queries validated individually).",
+    "QUERY_ONLY_SINGLE_SELECT": "Read-only: only SELECT statements allowed (plain EXPLAIN SELECT also supported; semicolon-delimited queries validated individually).",
     "QUERY_TIMEOUT_OUT_OF_RANGE": "Query timeout must be between 30s and 300s.",
     "QUERY_CURSOR_INVALID": "Result cursor invalid or expired. Re-run the query.",
     "MIGRATION_ACTIVE_WORK_EXISTS": "Active migration in progress; new actions blocked.",
@@ -1460,9 +1460,13 @@
         },
         "enableRuleSharding": "Enable exclusive rule sharding",
         "ruleShardingHint": "Off by default. Recommended for local small/mid-size models (e.g., Vigil-4B / san profile) to partition mandatory rules exclusively and run advisory experience rules on a separate non-blocking track.",
+        "shardingStrategy": "Sharding strategy",
+        "shardingStrategyLegacyUuid": "Legacy UUID (legacy_uuid)",
+        "shardingStrategySemantic": "Semantic grouping + exemption broadcast (semantic)",
+        "shardingStrategyHint": "Default legacy_uuid preserves UUID-ordered chunks; semantic groups related rules together and broadcasts up to 5 operational-context/exemption rules across skill shards.",
         "skillShardSize": "Skill shard size",
-        "skillShardSizeRange": "20 – 30 (default 25)",
-        "skillShardSizeInvalid": "Skill shard size must be an integer between 20 and 30.",
+        "skillShardSizeRange": "20 – 40 (default 25)",
+        "skillShardSizeInvalid": "Skill shard size must be an integer between 20 and 40.",
         "expShardSize": "Experience shard size",
         "expShardSizeRange": "10 – 30 (default 20)",
         "expShardSizeInvalid": "Experience shard size must be an integer between 10 and 30.",
@@ -1720,7 +1724,7 @@
       "executeSelected": "Run Selection",
       "running": "Running…",
       "needSchema": "Select an active schema first, or use schema.table in your SQL",
-      "singleSelectHint": "Multiple semicolon-separated SELECTs supported; highlight SQL to run a snippet (server validation enforced)"
+      "singleSelectHint": "Multiple semicolon-separated SELECTs and plain EXPLAIN SELECT supported; highlight SQL to run a snippet (server validation enforced)"
     },
     "result": {
       "empty": "Run a query to view results",

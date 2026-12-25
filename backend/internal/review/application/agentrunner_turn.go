@@ -273,8 +273,29 @@ func (r *AgentRunner) invokeStageModelTurn(ctx context.Context, in stageModelTur
 		turnCtx, cancelTurn = context.WithDeadline(ctx, in.deadline)
 	}
 	callCtx := provider.WithPerAttemptTimeout(turnCtx, time.Duration(in.perModelTimeout)*time.Second)
-	result, cerr := in.chain.ReviewStructuredPerEndpoint(callCtx, in.buildReq, in.sendGuard)
+	wireRunID := deterministicWireRunIDFromContext(ctx)
+	var activeProj *wireUUIDProjector
+	projectedBuildReq := func(reqCtx context.Context, ep provider.Endpoint) (provider.Request, error) {
+		req, err := in.buildReq(reqCtx, ep)
+		if err != nil {
+			activeProj = nil
+			return provider.Request{}, err
+		}
+		if endpointIsSAN(ep) {
+			proj := newWireUUIDProjector(wireRunID)
+			req = proj.ProjectRequest(req)
+			activeProj = proj
+		} else {
+			activeProj = nil
+		}
+		return req, nil
+	}
+	result, cerr := in.chain.ReviewStructuredPerEndpoint(callCtx, projectedBuildReq, in.sendGuard)
 	cancelTurn()
+
+	if cerr == nil && result != nil && result.Response != nil && activeProj != nil {
+		activeProj.RestoreResponse(result.Response)
+	}
 
 	var localeErr error
 	if cerr == nil {
@@ -629,6 +650,13 @@ func classifyStageModelTurnError(ctx context.Context, in stageModelTurnInput, ce
 	}
 	if in.preserveCanceled && ctx.Err() != nil && errors.Is(cerr, context.Canceled) {
 		return stageModelTurnOutcome{err: ctx.Err()}
+	}
+	if errors.Is(cerr, provider.ErrRepetitionLoopAborted) {
+		zap.L().Warn("ai_provider_repetition_loop_aborted",
+			zap.String("review_run_id", in.runID),
+			zap.Int64("stage_position", int64(in.stagePosition)),
+			zap.String("provider_error", cerr.Error()))
+		return stageModelTurnOutcome{err: provider.ErrRepetitionLoopAborted}
 	}
 	if errors.Is(cerr, provider.ErrSchemaInvalid) {
 		if localeErr != nil {

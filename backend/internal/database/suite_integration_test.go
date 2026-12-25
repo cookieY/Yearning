@@ -977,3 +977,101 @@ func TestAdapterSuite_QueryColumnTypeFidelity(t *testing.T) {
 }
 
 var _ = filepath.Join
+
+// TestAdapterSuite_ExplainSelectCursor verifies real-engine plain EXPLAIN SELECT /
+// EXPLAIN WITH ... SELECT cursor execution under read-only sessions for both MySQL and PostgreSQL,
+// mixed-batch draining via PriorStatements, rejection of unsafe EXPLAIN variants, and unchanged rows (Issue #1281).
+func TestAdapterSuite_ExplainSelectCursor(t *testing.T) {
+	runBothEngines(t, func(t *testing.T, env *suiteEnv) {
+		ctx := context.Background()
+		selectStmt := env.fix.Statements["select_items"]
+		explainStmt := "EXPLAIN " + selectStmt
+		isPG := env.target.mode == "postgresql"
+
+		fetchAll := func(opts database.OpenCursorOptions) *database.QueryPage {
+			t.Helper()
+			cur, err := env.adapter.OpenSelectCursor(ctx, env.query, opts)
+			if err != nil {
+				t.Fatalf("OpenSelectCursor(%q, prior=%v): %v", opts.StatementSQL, opts.PriorStatements, err)
+			}
+			defer func() { _ = env.adapter.CloseCursor(ctx, env.query, cur) }()
+			page, err := env.adapter.FetchCursorPage(ctx, env.query, cur, 0)
+			if err != nil {
+				t.Fatalf("FetchCursorPage(%q): %v", opts.StatementSQL, err)
+			}
+			return page
+		}
+
+		assertExplainPlan := func(page *database.QueryPage) {
+			t.Helper()
+			if len(page.Rows) == 0 {
+				t.Fatalf("expected non-empty EXPLAIN rows, got columns=%+v", page.Columns)
+			}
+			if isPG {
+				if len(page.Columns) != 1 || !strings.EqualFold(strings.TrimSpace(page.Columns[0].Name), "query plan") {
+					t.Fatalf("PostgreSQL EXPLAIN expected single QUERY PLAN column, got %+v", page.Columns)
+				}
+				return
+			}
+			colSet := make(map[string]bool, len(page.Columns))
+			for _, c := range page.Columns {
+				colSet[strings.ToLower(strings.TrimSpace(c.Name))] = true
+			}
+			for _, req := range []string{"select_type", "table", "type", "rows"} {
+				if !colSet[req] {
+					t.Fatalf("EXPLAIN columns missing %q: %+v", req, page.Columns)
+				}
+			}
+		}
+
+		assertExplainPlan(fetchAll(database.OpenCursorOptions{
+			StatementSQL: explainStmt, SchemaName: env.schema, PageSize: 10,
+		}))
+		assertExplainPlan(fetchAll(database.OpenCursorOptions{
+			StatementSQL: "EXPLAIN WITH c AS (" + selectStmt + ") SELECT * FROM c",
+			SchemaName:   env.schema, PageSize: 10,
+		}))
+
+		// Mixed batches drained on the same read-only connection/transaction.
+		selPage := fetchAll(database.OpenCursorOptions{
+			PriorStatements: []string{"EXPLAIN SELECT 1"},
+			StatementSQL:    selectStmt, SchemaName: env.schema, PageSize: 10,
+		})
+		if len(selPage.Columns) != 4 || selPage.Columns[0].Name != "id" {
+			t.Fatalf("expected SELECT result columns after prior EXPLAIN, got %+v", selPage.Columns)
+		}
+		assertExplainPlan(fetchAll(database.OpenCursorOptions{
+			PriorStatements: []string{"SELECT 1"},
+			StatementSQL:    explainStmt, SchemaName: env.schema, PageSize: 10,
+		}))
+
+		badCases := []string{
+			"EXPLAIN ANALYZE SELECT 1",
+			"EXPLAIN FORMAT=JSON SELECT 1",
+			"EXPLAIN UPDATE items SET name = 'x'",
+		}
+		if isPG {
+			badCases = []string{
+				"EXPLAIN ANALYZE SELECT 1",
+				"EXPLAIN ANALYSE SELECT 1",
+				"EXPLAIN (ANALYZE) SELECT 1",
+				"EXPLAIN (FORMAT JSON) SELECT 1",
+				"EXPLAIN VERBOSE SELECT 1",
+				"EXPLAIN UPDATE items SET name = 'x'",
+			}
+		}
+		for _, bad := range badCases {
+			if _, err := env.adapter.OpenSelectCursor(ctx, env.query, database.OpenCursorOptions{
+				StatementSQL: bad, SchemaName: env.schema, PageSize: 10,
+			}); err == nil {
+				t.Fatalf("expected OpenSelectCursor(%s) to reject %q", env.target.mode, bad)
+			}
+		}
+		if name := env.markerName(ctx); name != "marker" {
+			t.Fatalf("EXPLAIN SELECT altered marker row: %q", name)
+		}
+		if env.countItems(ctx) != env.fix.RowCount+1 {
+			t.Fatalf("EXPLAIN SELECT altered row count: %d", env.countItems(ctx))
+		}
+	})
+}

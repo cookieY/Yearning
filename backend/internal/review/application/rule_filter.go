@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/cookieY/YearningX/backend/internal/review/agent"
+	"github.com/cookieY/YearningX/backend/internal/review/knowledge"
 	"github.com/cookieY/YearningX/backend/internal/review/provider"
 )
 
@@ -184,6 +185,8 @@ var compatibleStatementOpGroups = []map[string]bool{
 // extractBatchStatementKinds extracts the set of canonical StatementKinds present
 // across all fingerprint groups in a batch. If groups is empty or any group has an
 // empty, unknown, or non-canonical kind, it returns (nil, true) to fail open.
+// When any group contains an embedded SELECT (dml_has_subselect or ddl_is_create_view),
+// "select" is merged into the batch operations so SELECT rules are preserved.
 func extractBatchStatementKinds(groups []provider.AnonymizedGroup) (map[string]bool, bool) {
 	if len(groups) == 0 {
 		return nil, true
@@ -195,6 +198,9 @@ func extractBatchStatementKinds(groups []provider.AnonymizedGroup) (map[string]b
 			return nil, true
 		}
 		ops[kind] = true
+		if statBool(g, "dml_has_subselect") || statBool(g, "ddl_is_create_view") {
+			ops["select"] = true
+		}
 	}
 	if len(ops) == 0 {
 		return nil, true
@@ -232,15 +238,12 @@ func normalizeCanonicalStatementKind(raw string) (string, bool) {
 	return k, true
 }
 
-// classifySkillOps implicitly classifies a SkillInjection into either a specific
+// classifyRuleTextOps classifies rule text fields into either a specific
 // non-empty operation bucket set or pass-all (isAll=true). Classification is
 // strictly conservative (fail-open): generic phrases, zero bucket hits, or
 // cross-category/conflicting multi-bucket hits always return isAll=true.
-func classifySkillOps(sk agent.SkillInjection) (map[string]bool, bool) {
-	if ops, ok := builtinRuleOpBuckets[strings.TrimSpace(sk.FindingKey)]; ok {
-		return ops, false
-	}
-	combined := strings.Join([]string{sk.Name, sk.FindingKey, sk.KnowledgeText}, "\n")
+func classifyRuleTextOps(name, findingKey, knowledgeText string) (map[string]bool, bool) {
+	combined := strings.Join([]string{name, findingKey, knowledgeText}, "\n")
 	lower := strings.ToLower(combined)
 
 	for _, re := range genericRulePatterns {
@@ -288,6 +291,24 @@ func classifySkillOps(sk agent.SkillInjection) (map[string]bool, bool) {
 	return nil, true
 }
 
+// classifySkillOps implicitly classifies a SkillInjection into either a specific
+// non-empty operation bucket set or pass-all (isAll=true).
+func classifySkillOps(sk agent.SkillInjection) (map[string]bool, bool) {
+	if ops, ok := builtinRuleOpBuckets[strings.TrimSpace(sk.FindingKey)]; ok {
+		return ops, false
+	}
+	return classifyRuleTextOps(sk.Name, sk.FindingKey, sk.KnowledgeText)
+}
+
+// classifyKnowledgeOps classifies a knowledge entry while intentionally excluding
+// its opaque exp.<uuid> FindingKey to avoid accidental hex/token matches.
+func classifyKnowledgeOps(entry *knowledge.Entry) (map[string]bool, bool) {
+	if entry == nil {
+		return nil, true
+	}
+	return classifyRuleTextOps(entry.Name, "", entry.Definition.KnowledgeText)
+}
+
 func isCompatibleOpSet(matched map[string]bool) bool {
 	for _, group := range compatibleStatementOpGroups {
 		if len(matched) > len(group) {
@@ -326,6 +347,33 @@ func filterStageSkills(skills []agent.SkillInjection, groups []provider.Anonymiz
 		skillOps, isAll := classifySkillOps(sk)
 		if isAll || opSetsIntersect(skillOps, batchOps) {
 			out = append(out, sk)
+		}
+	}
+	return out
+}
+
+// filterStageKnowledge applies the same strictly conservative (fail-open)
+// fast-filter to scoped advisory experience entries (<exp>). An entry is skipped
+// only when batchOps is completely known, the entry maps unambiguously to an
+// unrelated SQL verb family, and its intersection with batchOps is empty.
+func filterStageKnowledge(entries []*knowledge.Entry, groups []provider.AnonymizedGroup) []*knowledge.Entry {
+	if len(entries) == 0 {
+		return nil
+	}
+	batchOps, passAll := extractBatchStatementKinds(groups)
+	if passAll {
+		out := make([]*knowledge.Entry, len(entries))
+		copy(out, entries)
+		return out
+	}
+	out := make([]*knowledge.Entry, 0, len(entries))
+	for _, entry := range entries {
+		if entry == nil {
+			continue
+		}
+		entryOps, isAll := classifyKnowledgeOps(entry)
+		if isAll || opSetsIntersect(entryOps, batchOps) {
+			out = append(out, entry)
 		}
 	}
 	return out

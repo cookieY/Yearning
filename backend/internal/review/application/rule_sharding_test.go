@@ -232,7 +232,7 @@ func TestRuleSharding_AntiBleedClampDedupAndLocalizedSummary(t *testing.T) {
 	mandatory := map[string]string{sk1.FindingKey: "critical", sk2.FindingKey: "high"}
 	advisory := map[string]string{exp1.FindingKey: "low", exp2.FindingKey: "medium"}
 
-	resp, _, tel := mergeExclusiveShardedResults("run-1", "en-US", out, items, results, validEv, []agent.SkillInjection{sk1, sk2}, mandatory, advisory, 25)
+	resp, _, tel := mergeExclusiveShardedResults("run-1", "en-US", provider.ShardingStrategyLegacyUUID, out, items, results, validEv, []agent.SkillInjection{sk1, sk2}, mandatory, advisory, 25)
 	if resp == nil || resp.Outcome != "partial" || !out.evidenceIncomplete {
 		t.Fatalf("expected partial outcome when skill cites invalid evidence_id, got resp=%+v incomplete=%v", resp, out.evidenceIncomplete)
 	}
@@ -309,7 +309,7 @@ func TestRuleSharding_AntiBleedClampDedupAndLocalizedSummary(t *testing.T) {
 			},
 		}
 		regOut := &stageOutcome{}
-		regResp, _, regTel := mergeExclusiveShardedResults("run-reg", "en-US", regOut, regItems, regResults, validEv, []agent.SkillInjection{sk1}, mandatory, advisory, 10)
+		regResp, _, regTel := mergeExclusiveShardedResults("run-reg", "en-US", provider.ShardingStrategyLegacyUUID, regOut, regItems, regResults, validEv, []agent.SkillInjection{sk1}, mandatory, advisory, 10)
 		if regResp.Outcome != "partial" || !regOut.evidenceIncomplete {
 			t.Fatalf("expected partial+evidenceIncomplete for fabricated skill citation, got %s %v", regResp.Outcome, regOut.evidenceIncomplete)
 		}
@@ -339,7 +339,7 @@ func TestRuleSharding_AntiBleedClampDedupAndLocalizedSummary(t *testing.T) {
 			},
 		}}
 		expOut := &stageOutcome{}
-		expResp, _, _ := mergeExclusiveShardedResults("run-exp", "en-US", expOut, expOnlyItems, expOnlyResults, validEv, nil, nil, advisory, 5)
+		expResp, _, _ := mergeExclusiveShardedResults("run-exp", "en-US", provider.ShardingStrategyLegacyUUID, expOut, expOnlyItems, expOnlyResults, validEv, nil, nil, advisory, 5)
 		if len(expResp.Findings) != 0 || expOut.evidenceIncomplete || expResp.Outcome != "complete" {
 			t.Fatalf("expected ungrounded exp finding dropped without tainting outcome, got findings=%+v incomplete=%v outcome=%s", expResp.Findings, expOut.evidenceIncomplete, expResp.Outcome)
 		}
@@ -482,7 +482,7 @@ func TestRuleSharding_AsymmetricFaultsPartialAndConcurrencyCap(t *testing.T) {
 			t.Fatal("expected skill shard to receive evidence_incomplete prompt when baseIncomplete=true")
 		}
 		out := &stageOutcome{}
-		resp, _, tel := mergeExclusiveShardedResults("run-1", "en-US", out, items, results, nil, sk[:2], nil, nil, 15)
+		resp, _, tel := mergeExclusiveShardedResults("run-1", "en-US", provider.ShardingStrategyLegacyUUID, out, items, results, nil, sk[:2], nil, nil, 15)
 		if resp.Outcome != "partial" || tel.DegradedExpShards != 1 {
 			t.Fatalf("expected partial outcome (from baseIncomplete skill shard) with degraded_exp_shards=1, got outcome=%s tel=%+v", resp.Outcome, tel)
 		}
@@ -496,7 +496,7 @@ func TestRuleSharding_AsymmetricFaultsPartialAndConcurrencyCap(t *testing.T) {
 		if err != nil {
 			t.Fatalf("exp shard error must not abort clean stage: %v", err)
 		}
-		cleanResp, _, cleanTel := mergeExclusiveShardedResults("run-1", "en-US", &stageOutcome{}, items, cleanResults, nil, sk[:2], nil, nil, 15)
+		cleanResp, _, cleanTel := mergeExclusiveShardedResults("run-1", "en-US", provider.ShardingStrategyLegacyUUID, &stageOutcome{}, items, cleanResults, nil, sk[:2], nil, nil, 15)
 		if cleanResp.Outcome != "complete" || cleanTel.DegradedExpShards != 1 {
 			t.Fatalf("expected complete outcome when only exp shard fails, got outcome=%s tel=%+v", cleanResp.Outcome, cleanTel)
 		}
@@ -529,7 +529,7 @@ func TestRuleSharding_AsymmetricFaultsPartialAndConcurrencyCap(t *testing.T) {
 			t.Fatalf("expected both skill shards to complete, got %d", completed.Load())
 		}
 		out := &stageOutcome{}
-		resp, _, tel := mergeExclusiveShardedResults("run-1", "en-US", out, items, results, nil, sk, nil, nil, 20)
+		resp, _, tel := mergeExclusiveShardedResults("run-1", "en-US", provider.ShardingStrategyLegacyUUID, out, items, results, nil, sk, nil, nil, 20)
 		if resp.Outcome != "partial" {
 			t.Fatalf("expected merged outcome=partial, got %s", resp.Outcome)
 		}
@@ -582,7 +582,13 @@ func TestRuleSharding_AsymmetricFaultsPartialAndConcurrencyCap(t *testing.T) {
 	})
 
 	t.Run("telemetry_json_fields_present", func(t *testing.T) {
-		raw, err := json.Marshal(RuleShardingTelemetry{ShardingEnabled: true, ShardLatenciesMS: []int64{10, 12}})
+		raw, err := json.Marshal(RuleShardingTelemetry{
+			ShardingEnabled:         true,
+			ShardingStrategy:        provider.ShardingStrategySemantic,
+			BroadcastExemptionCount: 2,
+			ShardRuleCounts:         []int{25, 22, 10},
+			ShardLatenciesMS:        []int64{10, 12, 8},
+		})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -591,7 +597,8 @@ func TestRuleSharding_AsymmetricFaultsPartialAndConcurrencyCap(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, k := range []string{
-			"sharding_enabled", "skill_shard_count", "exp_shard_count",
+			"sharding_enabled", "sharding_strategy", "skill_shard_count", "exp_shard_count",
+			"broadcast_exemption_count", "shard_rule_counts",
 			"total_prompt_tokens", "total_completion_tokens", "shard_latencies_ms",
 			"wall_clock_ms", "degraded_exp_shards", "anti_bleed_dropped_count",
 			"exp_clamped_count", "merged_dedup_count",

@@ -19,6 +19,9 @@ func TestValidateCursorStatementExecutableComment(t *testing.T) {
 		{"select 1 /*M! , sleep(10) */", false},
 		{"select 1 /*M!100100 , sleep(10) */", false},
 		{"select 1 /*!50000 , sleep(10) */", false},
+		{"EXPLAIN /*!80018 ANALYZE */ SELECT 1", false},
+		{"EXPLAIN /*M!100000 ANALYZE */ SELECT 1", false},
+		{"EXPLAIN SELECT 1 /*! , sleep(10) */", false},
 	}
 	for _, c := range bad {
 		if err := validateCursorStatement(c.stmt, c.postgres); err == nil {

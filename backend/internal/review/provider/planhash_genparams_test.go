@@ -88,4 +88,38 @@ func TestRuleShardingCanonicalAndPlanHash(t *testing.T) {
 	if hashEndpoint(nil) == hashEndpoint(enabled) {
 		t.Fatal("enabled rule sharding must alter PlanHash")
 	}
+	legacyExplicit := map[string]any{
+		ConfigKeyEnableRuleSharding:  true,
+		ConfigKeyShardingStrategy:    ShardingStrategyLegacyUUID,
+		ConfigKeySkillShardSize:      float64(25),
+		ConfigKeyExpShardSize:        float64(20),
+		ConfigKeyMaxShardConcurrency: float64(4),
+	}
+	if RuleShardingCanonical(legacyExplicit) != RuleShardingCanonical(enabled) {
+		t.Fatalf("explicit legacy_uuid must match omitted strategy canonical string: %q", RuleShardingCanonical(legacyExplicit))
+	}
+	if hashEndpoint(legacyExplicit) != hashEndpoint(enabled) {
+		t.Fatal("explicit legacy_uuid must match omitted strategy PlanHash")
+	}
+	semantic := map[string]any{
+		ConfigKeyEnableRuleSharding:  true,
+		ConfigKeyShardingStrategy:    ShardingStrategySemantic,
+		ConfigKeySkillShardSize:      float64(25),
+		ConfigKeyExpShardSize:        float64(20),
+		ConfigKeyMaxShardConcurrency: float64(4),
+	}
+	if got := RuleShardingCanonical(semantic); got != "enabled=true;skill=25;exp=20;conc=4;strategy=semantic;" {
+		t.Fatalf("unexpected semantic canonical string: %q", got)
+	}
+	if hashEndpoint(semantic) == hashEndpoint(enabled) {
+		t.Fatal("semantic sharding strategy must alter PlanHash")
+	}
+	for _, sz := range []int{35, 40} {
+		if got := ResolveRuleShardingConfig(map[string]any{ConfigKeySkillShardSize: float64(sz)}).SkillShardSize; got != sz {
+			t.Fatalf("expected skill_shard_size=%d, got %d", sz, got)
+		}
+	}
+	if got := ResolveRuleShardingConfig(map[string]any{ConfigKeySkillShardSize: float64(41)}).SkillShardSize; got != DefaultSkillShardSize {
+		t.Fatalf("expected out-of-range skill_shard_size=41 to fall back to %d, got %d", DefaultSkillShardSize, got)
+	}
 }

@@ -195,7 +195,7 @@
     "QUERY_GRANT_REVOKED": "查询访问资格已被撤销。",
     "QUERY_GRANT_EXPIRED": "查询访问资格已到期。",
     "QUERY_SESSION_CLOSED": "查询会话已关闭，请重新进入。",
-    "QUERY_ONLY_SINGLE_SELECT": "仅允许SELECT语句（可分号分隔多条，逐条校验）。",
+    "QUERY_ONLY_SINGLE_SELECT": "仅允许SELECT语句（支持普通EXPLAIN SELECT，可分号分隔多条，逐条校验）。",
     "QUERY_TIMEOUT_OUT_OF_RANGE": "查询超时设置超出允许范围（30-300秒）。",
     "QUERY_CURSOR_INVALID": "结果游标无效或已过期，请重新取数。",
     "MIGRATION_ACTIVE_WORK_EXISTS": "存在未完成的迁移工作，无法执行新操作。",
@@ -1460,9 +1460,13 @@
         },
         "enableRuleSharding": "启用互斥规则分片并发",
         "ruleShardingHint": "默认关闭。推荐仅用于本地中小参数模型（如 Vigil-4B / san profile），将高密度强制规则互斥切分并将经验规则拆至独立非阻断轨以提升召回率。",
+        "shardingStrategy": "分片策略",
+        "shardingStrategyLegacyUuid": "UUID 机械均分（legacy_uuid）",
+        "shardingStrategySemantic": "语义分组 + 豁免广播（semantic）",
+        "shardingStrategyHint": "默认 legacy_uuid 按 UUID 均分；semantic 按语义桶聚合并将至多 5 条运维上下文/豁免规则广播至各强制规则分片。",
         "skillShardSize": "强制规则分片大小",
-        "skillShardSizeRange": "20 – 30（默认 25）",
-        "skillShardSizeInvalid": "强制规则分片大小须为 20 – 30 之间的整数。",
+        "skillShardSizeRange": "20 – 40（默认 25）",
+        "skillShardSizeInvalid": "强制规则分片大小须为 20 – 40 之间的整数。",
         "expShardSize": "经验规则分片大小",
         "expShardSizeRange": "10 – 30（默认 20）",
         "expShardSizeInvalid": "经验规则分片大小须为 10 – 30 之间的整数。",
@@ -1720,7 +1724,7 @@
       "executeSelected": "执行选中",
       "running": "执行中…",
       "needSchema": "请先选择目标 schema，或在 SQL 中使用 schema.table 指定表名",
-      "singleSelectHint": "支持分号分隔多条 SELECT，逐条校验，支持鼠标选中执行（服务端校验为准）"
+      "singleSelectHint": "支持分号分隔多条 SELECT 及普通 EXPLAIN SELECT，逐条校验，支持鼠标选中执行（服务端校验为准）"
     },
     "result": {
       "empty": "执行查询后结果将在这里展示",

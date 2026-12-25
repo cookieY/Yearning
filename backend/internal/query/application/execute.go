@@ -6,13 +6,15 @@ package application
 import (
 	"context"
 	"errors"
+	"strings"
+	"sync"
+	"time"
+
 	"github.com/cookieY/YearningX/backend/internal/database"
 	"github.com/cookieY/YearningX/backend/internal/datasource"
 	"github.com/cookieY/YearningX/backend/internal/query/domain"
 	"github.com/cookieY/YearningX/backend/internal/query/persistence"
 	"gorm.io/gorm"
-	"sync"
-	"time"
 )
 
 // QueryPoolFactory opens a query-purpose connection pool (used by tests to inject faults or proxies;
@@ -82,6 +84,11 @@ type resultColumn struct {
 type pageInfo struct {
 	NextCursor *string `json:"next_cursor"`
 	HasMore    bool    `json:"has_more"`
+}
+
+func isRejectedNonTabularExplain(plan domain.MaskPlan, columnNames []string) bool {
+	return plan.PlainExplain && !plan.PlainExplainPostgres &&
+		len(columnNames) == 1 && strings.EqualFold(strings.TrimSpace(columnNames[0]), "explain")
 }
 
 // ExecuteSelect executes a SELECT query and returns the first page (Query Safety Check is inlined
@@ -219,6 +226,14 @@ func (s *Services) ExecuteSelect(ctx context.Context, in ExecuteSelectInput) (*Q
 	columnNames := make([]string, 0, len(page.Columns))
 	for _, c := range page.Columns {
 		columnNames = append(columnNames, c.Name)
+	}
+	if isRejectedNonTabularExplain(plan, columnNames) {
+		// Reject MySQL 8.0.32+/8.4 global/session explain_format=JSON|TREE ("EXPLAIN") even when
+		// no masking vocabulary is configured; those formats can substitute const-table values.
+		s.dropLive(adapter, pool, cur)
+		failureDetail = "explain_non_tabular_format"
+		finish("failed", 4011, "QUERY_STATEMENT_REJECTED")
+		return nil, statementRejectedWith(failureDetail)
 	}
 	maskFlags := plan.ColumnMask(columnNames)
 	// 9. Post-fetch guard: if a revocation, close, or expiration raced with execution, discard the result without returning it to the client.

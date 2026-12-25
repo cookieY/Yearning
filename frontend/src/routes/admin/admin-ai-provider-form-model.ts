@@ -4,6 +4,7 @@ import type {
   AiProviderWrite,
 } from "@/api/generated/client/yearningV4HTTPAPI.schemas";
 export type SystemPromptProfile = "default" | "san";
+export type RuleShardingStrategy = "legacy_uuid" | "semantic";
 
 export const AI_PROVIDER_TASK_HEADS: readonly AiProviderConfigurationAllowedHeadsItem[] = [
   "ai-review",
@@ -58,6 +59,7 @@ export interface ProviderFormState {
   temperature: string;
   allowedHeads: AiProviderConfigurationAllowedHeadsItem[];
   enableRuleSharding: boolean;
+  shardingStrategy: RuleShardingStrategy;
   skillShardSize: string;
   expShardSize: string;
   maxShardConcurrency: string;
@@ -71,6 +73,7 @@ export interface ProviderFormState {
     temperature: string;
     allowedHeads: AiProviderConfigurationAllowedHeadsItem[];
     enableRuleSharding: boolean;
+    shardingStrategy: RuleShardingStrategy;
     skillShardSize: string;
     expShardSize: string;
     maxShardConcurrency: string;
@@ -84,6 +87,7 @@ export const DEFAULT_GENERATION_PARAMS = {
 } as const;
 
 export const DEFAULT_RULE_SHARDING = {
+  shardingStrategy: "legacy_uuid" as RuleShardingStrategy,
   skillShardSize: "25",
   expShardSize: "20",
   maxShardConcurrency: "4",
@@ -105,6 +109,7 @@ export function emptyProviderForm(): ProviderFormState {
     temperature: DEFAULT_GENERATION_PARAMS.temperature,
     allowedHeads: [...AI_PROVIDER_TASK_HEADS],
     enableRuleSharding: false,
+    shardingStrategy: DEFAULT_RULE_SHARDING.shardingStrategy,
     skillShardSize: DEFAULT_RULE_SHARDING.skillShardSize,
     expShardSize: DEFAULT_RULE_SHARDING.expShardSize,
     maxShardConcurrency: DEFAULT_RULE_SHARDING.maxShardConcurrency,
@@ -116,6 +121,7 @@ export function emptyProviderForm(): ProviderFormState {
       temperature: DEFAULT_GENERATION_PARAMS.temperature,
       allowedHeads: [...AI_PROVIDER_TASK_HEADS],
       enableRuleSharding: false,
+      shardingStrategy: DEFAULT_RULE_SHARDING.shardingStrategy,
       skillShardSize: DEFAULT_RULE_SHARDING.skillShardSize,
       expShardSize: DEFAULT_RULE_SHARDING.expShardSize,
       maxShardConcurrency: DEFAULT_RULE_SHARDING.maxShardConcurrency,
@@ -155,7 +161,8 @@ export function configurationWrite(form: ProviderFormState, isCreate: boolean): 
     !allowedHeadsEqual(allowedHeads, initialAllowedHeads) ||
     form.enableRuleSharding !== initial.enableRuleSharding ||
     (form.enableRuleSharding &&
-      (form.skillShardSize !== initial.skillShardSize ||
+      (form.shardingStrategy !== initial.shardingStrategy ||
+        form.skillShardSize !== initial.skillShardSize ||
         form.expShardSize !== initial.expShardSize ||
         form.maxShardConcurrency !== initial.maxShardConcurrency));
   if (!touched) return undefined;
@@ -179,6 +186,7 @@ export function configurationWrite(form: ProviderFormState, isCreate: boolean): 
   }
   if (form.enableRuleSharding) {
     configuration.enable_rule_sharding = true;
+    configuration.sharding_strategy = form.shardingStrategy;
     const skillSz = Number(form.skillShardSize);
     const expSz = Number(form.expShardSize);
     const maxConc = Number(form.maxShardConcurrency);
@@ -229,7 +237,7 @@ export function paramFieldErrors(form: ProviderFormState): {
     allowedHeads:
       form.allowedHeads.length === 0 ? "admin.providers.gen.allowedHeadsRequired" : null,
     skillShardSize:
-      !form.enableRuleSharding || (Number.isInteger(parsedSkillSz) && parsedSkillSz >= 20 && parsedSkillSz <= 30)
+      !form.enableRuleSharding || (Number.isInteger(parsedSkillSz) && parsedSkillSz >= 20 && parsedSkillSz <= 40)
         ? null
         : "admin.providers.gen.skillShardSizeInvalid",
     expShardSize:
@@ -260,6 +268,8 @@ export function providerFormForEdit(provider: AiProvider): ProviderFormState {
       ? String(provider.configuration.temperature)
       : DEFAULT_GENERATION_PARAMS.temperature;
   const initialEnableSharding = provider.configuration?.enable_rule_sharding === true;
+  const initialShardingStrategy: RuleShardingStrategy =
+    provider.configuration?.sharding_strategy === "semantic" ? "semantic" : "legacy_uuid";
   const initialSkillShardSize =
     provider.configuration?.skill_shard_size != null
       ? String(provider.configuration.skill_shard_size)
@@ -290,6 +300,7 @@ export function providerFormForEdit(provider: AiProvider): ProviderFormState {
     temperature: initialTemperature,
     allowedHeads: initialAllowedHeads,
     enableRuleSharding: initialEnableSharding,
+    shardingStrategy: initialShardingStrategy,
     skillShardSize: initialSkillShardSize,
     expShardSize: initialExpShardSize,
     maxShardConcurrency: initialMaxShardConcurrency,
@@ -301,6 +312,7 @@ export function providerFormForEdit(provider: AiProvider): ProviderFormState {
       temperature: initialTemperature,
       allowedHeads: [...initialAllowedHeads],
       enableRuleSharding: initialEnableSharding,
+      shardingStrategy: initialShardingStrategy,
       skillShardSize: initialSkillShardSize,
       expShardSize: initialExpShardSize,
       maxShardConcurrency: initialMaxShardConcurrency,

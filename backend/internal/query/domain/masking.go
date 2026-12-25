@@ -46,6 +46,14 @@ type MaskPlan struct {
 	// MaskAll: true when static analysis cannot align star expansion safely across set operations
 	// (fails closed by masking every result column when a non-empty vocabulary is configured).
 	MaskAll bool `json:"mask_all,omitempty"`
+	// PlainExplain is true when the statement is a validated plain EXPLAIN SELECT /
+	// EXPLAIN WITH ... SELECT. ColumnMask only leaves columns unmasked when runtime headers
+	// strictly match a known non-executing EXPLAIN schema (MySQL/MariaDB/PolarDB/TiDB tabular
+	// headers or PostgreSQL single-column "QUERY PLAN"); unexpected outputs fail closed when
+	// PlainExplainHasVocab is true.
+	PlainExplain         bool `json:"plain_explain,omitempty"`
+	PlainExplainPostgres bool `json:"plain_explain_postgres,omitempty"`
+	PlainExplainHasVocab bool `json:"plain_explain_has_vocab,omitempty"`
 }
 
 // keywordSkip lists SQL keywords excluded from masked column reference matching (prevents false positives
@@ -122,6 +130,12 @@ func AnalyzeMasking(sql string, postgres bool, vocab []string) (MaskPlan, *Error
 	// callers need not pre-normalize as normalization is an invariant responsibility of the analyzer).
 	base := toSet(normalizeVocab(vocab))
 	hasVocab := len(base) > 0
+	// Plain EXPLAIN SELECT / EXPLAIN WITH returns optimizer plan metadata rather than table row data.
+	// Defer the unmasked decision until ColumnMask inspects runtime headers so MySQL global
+	// explain_format=JSON|TREE, OceanBase Query Plan, and unexpected headers fail closed.
+	if _, ok := unwrapPlainExplainSelectTokens(toks); ok {
+		return MaskPlan{PlainExplain: true, PlainExplainPostgres: postgres, PlainExplainHasVocab: hasVocab}, nil
+	}
 
 	// Collect CTEs and derived tables (including nested derived tables and scalar subqueries in SELECT lists),
 	// then run a bounded fixed-point loop so renames propagate across arbitrary CTE/derived-table chains
@@ -211,6 +225,17 @@ func (p MaskPlan) ColumnMask(columnNames []string) []bool {
 	if p.MaskAll {
 		for i := range out {
 			out[i] = true
+		}
+		return out
+	}
+	if p.PlainExplain {
+		if IsSafePlainExplainColumns(columnNames, p.PlainExplainPostgres) {
+			return out
+		}
+		if p.PlainExplainHasVocab {
+			for i := range out {
+				out[i] = true
+			}
 		}
 		return out
 	}

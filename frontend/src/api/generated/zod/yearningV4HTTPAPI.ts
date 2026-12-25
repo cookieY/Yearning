@@ -4032,7 +4032,7 @@ export const listAiProvidersResponseOneDataItemsItemConfigurationTemperatureMin 
 export const listAiProvidersResponseOneDataItemsItemConfigurationTemperatureMax = 2;
 
 export const listAiProvidersResponseOneDataItemsItemConfigurationSkillShardSizeMin = 20;
-export const listAiProvidersResponseOneDataItemsItemConfigurationSkillShardSizeMax = 30;
+export const listAiProvidersResponseOneDataItemsItemConfigurationSkillShardSizeMax = 40;
 
 export const listAiProvidersResponseOneDataItemsItemConfigurationExpShardSizeMin = 10;
 export const listAiProvidersResponseOneDataItemsItemConfigurationExpShardSizeMax = 30;
@@ -4064,6 +4064,7 @@ export const ListAiProvidersResponse = zod.union([zod.object({
   "structured_output_mode": zod.enum(['json_schema', 'json_object']).optional().describe('Server-managed system key negotiated by the enable probe; never accepted on write.'),
   "allowed_heads": zod.array(zod.enum(['ai-review', 'ai-assistant', 'ai-diagnose', 'prompttool_ai'])).optional().describe('Optional allowlist of canonical AI task heads permitted to dispatch to this provider. Omitted or empty permits all heads.'),
   "enable_rule_sharding": zod.boolean().optional().describe('Optional exclusive rule sharding toggle (default false). Recommended for local small\/mid-size models such as Vigil-4B (san profile).'),
+  "sharding_strategy": zod.enum(['legacy_uuid', 'semantic']).optional().describe('Optional rule sharding strategy when rule sharding is enabled (\'legacy_uuid\' for UUID-ordered balanced chunks, or \'semantic\' for semantic bucket packing with bounded exemption broadcast; default \'legacy_uuid\').'),
   "skill_shard_size": zod.int().min(listAiProvidersResponseOneDataItemsItemConfigurationSkillShardSizeMin).max(listAiProvidersResponseOneDataItemsItemConfigurationSkillShardSizeMax).optional().describe('Maximum mandatory skill rules per exclusive shard when rule sharding is enabled (default 25).'),
   "exp_shard_size": zod.int().min(listAiProvidersResponseOneDataItemsItemConfigurationExpShardSizeMin).max(listAiProvidersResponseOneDataItemsItemConfigurationExpShardSizeMax).optional().describe('Maximum advisory experience entries per independent non-blocking shard when rule sharding is enabled (default 20).'),
   "max_shard_concurrency": zod.int().min(1).max(listAiProvidersResponseOneDataItemsItemConfigurationMaxShardConcurrencyMax).optional().describe('Maximum concurrent shard model calls when rule sharding is enabled (default 4, hard cap 4).')
@@ -4108,7 +4109,7 @@ export const createAiProviderBodyOneConfigurationOneTemperatureMin = 0;
 export const createAiProviderBodyOneConfigurationOneTemperatureMax = 2;
 
 export const createAiProviderBodyOneConfigurationOneSkillShardSizeMin = 20;
-export const createAiProviderBodyOneConfigurationOneSkillShardSizeMax = 30;
+export const createAiProviderBodyOneConfigurationOneSkillShardSizeMax = 40;
 
 export const createAiProviderBodyOneConfigurationOneExpShardSizeMin = 10;
 export const createAiProviderBodyOneConfigurationOneExpShardSizeMax = 30;
@@ -4135,6 +4136,7 @@ export const CreateAiProviderBody = zod.object({
   "system_prompt_profile": zod.enum(['default', 'san']).optional().describe('Prompt and privacy mode (\'default\' for standard SQL redaction, or \'san\' for local Raw-SQL Native mode). Omit to use \'default\'.'),
   "allowed_heads": zod.array(zod.enum(['ai-review', 'ai-assistant', 'ai-diagnose', 'prompttool_ai'])).optional().describe('Optional list of canonical AI task heads permitted to dispatch to this provider. Omitted or empty clears restrictions so all heads are served.'),
   "enable_rule_sharding": zod.boolean().optional().describe('Optional exclusive rule sharding toggle (default false). Recommended for local small\/mid-size models such as Vigil-4B (san profile).'),
+  "sharding_strategy": zod.enum(['legacy_uuid', 'semantic']).optional().describe('Optional rule sharding strategy when rule sharding is enabled (\'legacy_uuid\' for UUID-ordered balanced chunks, or \'semantic\' for semantic bucket packing with bounded exemption broadcast; default \'legacy_uuid\').'),
   "skill_shard_size": zod.int().min(createAiProviderBodyOneConfigurationOneSkillShardSizeMin).max(createAiProviderBodyOneConfigurationOneSkillShardSizeMax).optional().describe('Maximum mandatory skill rules per exclusive shard when rule sharding is enabled (default 25).'),
   "exp_shard_size": zod.int().min(createAiProviderBodyOneConfigurationOneExpShardSizeMin).max(createAiProviderBodyOneConfigurationOneExpShardSizeMax).optional().describe('Maximum advisory experience entries per independent non-blocking shard when rule sharding is enabled (default 20).'),
   "max_shard_concurrency": zod.int().min(1).max(createAiProviderBodyOneConfigurationOneMaxShardConcurrencyMax).optional().describe('Maximum concurrent shard model calls when rule sharding is enabled (default 4, hard cap 4).')
@@ -4152,7 +4154,7 @@ export const createAiProviderResponseOneDataConfigurationTemperatureMin = 0;
 export const createAiProviderResponseOneDataConfigurationTemperatureMax = 2;
 
 export const createAiProviderResponseOneDataConfigurationSkillShardSizeMin = 20;
-export const createAiProviderResponseOneDataConfigurationSkillShardSizeMax = 30;
+export const createAiProviderResponseOneDataConfigurationSkillShardSizeMax = 40;
 
 export const createAiProviderResponseOneDataConfigurationExpShardSizeMin = 10;
 export const createAiProviderResponseOneDataConfigurationExpShardSizeMax = 30;
@@ -4183,6 +4185,7 @@ export const CreateAiProviderResponse = zod.union([zod.object({
   "structured_output_mode": zod.enum(['json_schema', 'json_object']).optional().describe('Server-managed system key negotiated by the enable probe; never accepted on write.'),
   "allowed_heads": zod.array(zod.enum(['ai-review', 'ai-assistant', 'ai-diagnose', 'prompttool_ai'])).optional().describe('Optional allowlist of canonical AI task heads permitted to dispatch to this provider. Omitted or empty permits all heads.'),
   "enable_rule_sharding": zod.boolean().optional().describe('Optional exclusive rule sharding toggle (default false). Recommended for local small\/mid-size models such as Vigil-4B (san profile).'),
+  "sharding_strategy": zod.enum(['legacy_uuid', 'semantic']).optional().describe('Optional rule sharding strategy when rule sharding is enabled (\'legacy_uuid\' for UUID-ordered balanced chunks, or \'semantic\' for semantic bucket packing with bounded exemption broadcast; default \'legacy_uuid\').'),
   "skill_shard_size": zod.int().min(createAiProviderResponseOneDataConfigurationSkillShardSizeMin).max(createAiProviderResponseOneDataConfigurationSkillShardSizeMax).optional().describe('Maximum mandatory skill rules per exclusive shard when rule sharding is enabled (default 25).'),
   "exp_shard_size": zod.int().min(createAiProviderResponseOneDataConfigurationExpShardSizeMin).max(createAiProviderResponseOneDataConfigurationExpShardSizeMax).optional().describe('Maximum advisory experience entries per independent non-blocking shard when rule sharding is enabled (default 20).'),
   "max_shard_concurrency": zod.int().min(1).max(createAiProviderResponseOneDataConfigurationMaxShardConcurrencyMax).optional().describe('Maximum concurrent shard model calls when rule sharding is enabled (default 4, hard cap 4).')
@@ -4218,7 +4221,7 @@ export const getAiProviderResponseOneDataConfigurationTemperatureMin = 0;
 export const getAiProviderResponseOneDataConfigurationTemperatureMax = 2;
 
 export const getAiProviderResponseOneDataConfigurationSkillShardSizeMin = 20;
-export const getAiProviderResponseOneDataConfigurationSkillShardSizeMax = 30;
+export const getAiProviderResponseOneDataConfigurationSkillShardSizeMax = 40;
 
 export const getAiProviderResponseOneDataConfigurationExpShardSizeMin = 10;
 export const getAiProviderResponseOneDataConfigurationExpShardSizeMax = 30;
@@ -4249,6 +4252,7 @@ export const GetAiProviderResponse = zod.union([zod.object({
   "structured_output_mode": zod.enum(['json_schema', 'json_object']).optional().describe('Server-managed system key negotiated by the enable probe; never accepted on write.'),
   "allowed_heads": zod.array(zod.enum(['ai-review', 'ai-assistant', 'ai-diagnose', 'prompttool_ai'])).optional().describe('Optional allowlist of canonical AI task heads permitted to dispatch to this provider. Omitted or empty permits all heads.'),
   "enable_rule_sharding": zod.boolean().optional().describe('Optional exclusive rule sharding toggle (default false). Recommended for local small\/mid-size models such as Vigil-4B (san profile).'),
+  "sharding_strategy": zod.enum(['legacy_uuid', 'semantic']).optional().describe('Optional rule sharding strategy when rule sharding is enabled (\'legacy_uuid\' for UUID-ordered balanced chunks, or \'semantic\' for semantic bucket packing with bounded exemption broadcast; default \'legacy_uuid\').'),
   "skill_shard_size": zod.int().min(getAiProviderResponseOneDataConfigurationSkillShardSizeMin).max(getAiProviderResponseOneDataConfigurationSkillShardSizeMax).optional().describe('Maximum mandatory skill rules per exclusive shard when rule sharding is enabled (default 25).'),
   "exp_shard_size": zod.int().min(getAiProviderResponseOneDataConfigurationExpShardSizeMin).max(getAiProviderResponseOneDataConfigurationExpShardSizeMax).optional().describe('Maximum advisory experience entries per independent non-blocking shard when rule sharding is enabled (default 20).'),
   "max_shard_concurrency": zod.int().min(1).max(getAiProviderResponseOneDataConfigurationMaxShardConcurrencyMax).optional().describe('Maximum concurrent shard model calls when rule sharding is enabled (default 4, hard cap 4).')
@@ -4299,7 +4303,7 @@ export const replaceAiProviderBodyConfigurationOneTemperatureMin = 0;
 export const replaceAiProviderBodyConfigurationOneTemperatureMax = 2;
 
 export const replaceAiProviderBodyConfigurationOneSkillShardSizeMin = 20;
-export const replaceAiProviderBodyConfigurationOneSkillShardSizeMax = 30;
+export const replaceAiProviderBodyConfigurationOneSkillShardSizeMax = 40;
 
 export const replaceAiProviderBodyConfigurationOneExpShardSizeMin = 10;
 export const replaceAiProviderBodyConfigurationOneExpShardSizeMax = 30;
@@ -4326,6 +4330,7 @@ export const ReplaceAiProviderBody = zod.object({
   "system_prompt_profile": zod.enum(['default', 'san']).optional().describe('Prompt and privacy mode (\'default\' for standard SQL redaction, or \'san\' for local Raw-SQL Native mode). Omit to use \'default\'.'),
   "allowed_heads": zod.array(zod.enum(['ai-review', 'ai-assistant', 'ai-diagnose', 'prompttool_ai'])).optional().describe('Optional list of canonical AI task heads permitted to dispatch to this provider. Omitted or empty clears restrictions so all heads are served.'),
   "enable_rule_sharding": zod.boolean().optional().describe('Optional exclusive rule sharding toggle (default false). Recommended for local small\/mid-size models such as Vigil-4B (san profile).'),
+  "sharding_strategy": zod.enum(['legacy_uuid', 'semantic']).optional().describe('Optional rule sharding strategy when rule sharding is enabled (\'legacy_uuid\' for UUID-ordered balanced chunks, or \'semantic\' for semantic bucket packing with bounded exemption broadcast; default \'legacy_uuid\').'),
   "skill_shard_size": zod.int().min(replaceAiProviderBodyConfigurationOneSkillShardSizeMin).max(replaceAiProviderBodyConfigurationOneSkillShardSizeMax).optional().describe('Maximum mandatory skill rules per exclusive shard when rule sharding is enabled (default 25).'),
   "exp_shard_size": zod.int().min(replaceAiProviderBodyConfigurationOneExpShardSizeMin).max(replaceAiProviderBodyConfigurationOneExpShardSizeMax).optional().describe('Maximum advisory experience entries per independent non-blocking shard when rule sharding is enabled (default 20).'),
   "max_shard_concurrency": zod.int().min(1).max(replaceAiProviderBodyConfigurationOneMaxShardConcurrencyMax).optional().describe('Maximum concurrent shard model calls when rule sharding is enabled (default 4, hard cap 4).')
@@ -4341,7 +4346,7 @@ export const replaceAiProviderResponseOneDataConfigurationTemperatureMin = 0;
 export const replaceAiProviderResponseOneDataConfigurationTemperatureMax = 2;
 
 export const replaceAiProviderResponseOneDataConfigurationSkillShardSizeMin = 20;
-export const replaceAiProviderResponseOneDataConfigurationSkillShardSizeMax = 30;
+export const replaceAiProviderResponseOneDataConfigurationSkillShardSizeMax = 40;
 
 export const replaceAiProviderResponseOneDataConfigurationExpShardSizeMin = 10;
 export const replaceAiProviderResponseOneDataConfigurationExpShardSizeMax = 30;
@@ -4372,6 +4377,7 @@ export const ReplaceAiProviderResponse = zod.union([zod.object({
   "structured_output_mode": zod.enum(['json_schema', 'json_object']).optional().describe('Server-managed system key negotiated by the enable probe; never accepted on write.'),
   "allowed_heads": zod.array(zod.enum(['ai-review', 'ai-assistant', 'ai-diagnose', 'prompttool_ai'])).optional().describe('Optional allowlist of canonical AI task heads permitted to dispatch to this provider. Omitted or empty permits all heads.'),
   "enable_rule_sharding": zod.boolean().optional().describe('Optional exclusive rule sharding toggle (default false). Recommended for local small\/mid-size models such as Vigil-4B (san profile).'),
+  "sharding_strategy": zod.enum(['legacy_uuid', 'semantic']).optional().describe('Optional rule sharding strategy when rule sharding is enabled (\'legacy_uuid\' for UUID-ordered balanced chunks, or \'semantic\' for semantic bucket packing with bounded exemption broadcast; default \'legacy_uuid\').'),
   "skill_shard_size": zod.int().min(replaceAiProviderResponseOneDataConfigurationSkillShardSizeMin).max(replaceAiProviderResponseOneDataConfigurationSkillShardSizeMax).optional().describe('Maximum mandatory skill rules per exclusive shard when rule sharding is enabled (default 25).'),
   "exp_shard_size": zod.int().min(replaceAiProviderResponseOneDataConfigurationExpShardSizeMin).max(replaceAiProviderResponseOneDataConfigurationExpShardSizeMax).optional().describe('Maximum advisory experience entries per independent non-blocking shard when rule sharding is enabled (default 20).'),
   "max_shard_concurrency": zod.int().min(1).max(replaceAiProviderResponseOneDataConfigurationMaxShardConcurrencyMax).optional().describe('Maximum concurrent shard model calls when rule sharding is enabled (default 4, hard cap 4).')
@@ -9724,7 +9730,7 @@ export const executeSelectBodyPageSizeMax = 5000;
 export const ExecuteSelectBody = zod.object({
   "datasource_id": zod.uuid(),
   "schema_name": zod.string().min(1).max(executeSelectBodySchemaNameMax),
-  "sql": zod.string().min(1).describe('分号分隔的多条纯SELECT语句批次（F-Q-001，owner 2026-10-30裁定）：逐条确定性强分类，任一非纯SELECT整批拒绝； 批次在同一只读连接\/事务按序执行，结果集为最后一条语句的 结果；字符串与注释内的分号不构成分隔。尾分号等空段允许。 批次最多16条语句，超限整批拒绝（4007）。'),
+  "sql": zod.string().min(1).describe('分号分隔的多条纯SELECT语句批次（F-Q-001，owner 2026-10-30裁定）：逐条确定性强分类，任一非纯SELECT整批拒绝； MySQL与PostgreSQL数据源额外允许普通EXPLAIN SELECT \/ EXPLAIN WITH ... SELECT 查看预估执行计划（拒绝EXPLAIN ANALYZE\/ANALYSE、MySQL FORMAT=...、FOR CONNECTION\/SCHEMA、 PostgreSQL EXPLAIN (...)选项及DML EXPLAIN）； 批次在同一只读连接\/事务按序执行，结果集为最后一条语句的 结果；字符串与注释内的分号不构成分隔。尾分号等空段允许。 批次最多16条语句，超限整批拒绝（4007）。'),
   "timeout_ms": zod.int().min(1).max(executeSelectBodyTimeoutMsMax).default(executeSelectBodyTimeoutMsDefault),
   "page_size": zod.int().min(1).max(executeSelectBodyPageSizeMax).default(executeSelectBodyPageSizeDefault)
 })

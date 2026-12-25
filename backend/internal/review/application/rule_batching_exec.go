@@ -521,27 +521,28 @@ type ruleBatchResult struct {
 }
 
 type stageBatchExecInput struct {
-	db             *gorm.DB
-	run            *persistence.ReviewRunModel
-	snap           *persistence.StageReviewSnapshotModel
-	chain          *provider.Chain
-	target         frozenDatasourceTarget
-	targetContext  string
-	groups         []provider.AnonymizedGroup
-	sanGroups      []provider.AnonymizedGroup
-	policyObjects  []provider.AnonymizedObjectReference
-	stageCatalog   database.PolicyCatalog
-	objectScope    metadataScope
-	stageLegend    []agent.TokenLegendEntry
-	budgetSettings BudgetSettings
-	runMapper      *privacy.RunMapper
-	binding        *stageSchemaBinding
-	outputLocale   string
-	rb             agent.RuntimeBudget
-	deadline       time.Time
-	store          *stageEvidenceStore
-	baseIncomplete bool
-	maxConcurrency int
+	db                     *gorm.DB
+	run                    *persistence.ReviewRunModel
+	snap                   *persistence.StageReviewSnapshotModel
+	chain                  *provider.Chain
+	target                 frozenDatasourceTarget
+	targetContext          string
+	groups                 []provider.AnonymizedGroup
+	sanGroups              []provider.AnonymizedGroup
+	policyObjects          []provider.AnonymizedObjectReference
+	stageCatalog           database.PolicyCatalog
+	objectScope            metadataScope
+	stageLegend            []agent.TokenLegendEntry
+	budgetSettings         BudgetSettings
+	runMapper              *privacy.RunMapper
+	binding                *stageSchemaBinding
+	outputLocale           string
+	rb                     agent.RuntimeBudget
+	deadline               time.Time
+	store                  *stageEvidenceStore
+	baseIncomplete         bool
+	maxConcurrency         int
+	disableRepetitionRetry bool
 }
 
 // executeRuleBatches executes partitioned rule batches with bounded concurrency,

@@ -81,9 +81,9 @@ summary: YearningX uses canonical 4-digit business error codes across 10xx (comm
   - `4004 QUERY_GRANT_REVOKED`: Query access grant was revoked by an administrator or permission group change.
   - `4005 QUERY_GRANT_EXPIRED`: Approved query access duration has expired; request a new query session in `/query`.
   - `4006 QUERY_SESSION_CLOSED`: Query session has already been closed.
-  - `4007 QUERY_ONLY_SINGLE_SELECT`: Only a single read-only `SELECT` (including `WITH ... SELECT`), `SHOW`, or `EXPLAIN` statement is allowed in `/query`; DML/DDL and multi-statement batches are rejected.
+  - `4007 QUERY_ONLY_SINGLE_SELECT`: Only read-only `SELECT` (including `WITH ... SELECT`) batches of up to 16 statements—or plain `EXPLAIN SELECT` / `EXPLAIN WITH ... SELECT` on MySQL and PostgreSQL datasources—are allowed in `/query`; `EXPLAIN ANALYZE`/`ANALYSE`, MySQL `FORMAT=...`, PostgreSQL `EXPLAIN (...)`, `SHOW`, `DESCRIBE`, DML/DDL, and oversized batches are rejected.
   - `4008 QUERY_TIMEOUT_OUT_OF_RANGE`: Requested timeout exceeds the platform's configured query timeout bounds (`/admin/settings/query`).
-  - `4009 QUERY_TIMEOUT`: Query execution exceeded the statement timeout (default `5,000 ms`); add index filters or narrow `LIMIT`.
+  - `4009 QUERY_TIMEOUT`: Query execution exceeded the statement timeout (default `30,000 ms`, max `300,000 ms`); add index filters or narrow `LIMIT`.
   - `4010 QUERY_CURSOR_INVALID`: Result page cursor is invalid or belongs to a different query run; re-run the query.
   - `4011 QUERY_STATEMENT_REJECTED`: Statement violates read-only query security rules (e.g., `SELECT ... FOR UPDATE`, locking reads, or file/out-of-band functions).
 - **50xx Legacy v3-to-v4 Migration (`/admin/migrations`)**:

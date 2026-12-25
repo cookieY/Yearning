@@ -29,6 +29,7 @@ export interface ProviderParamErrorState {
   temperature: string | null;
   allowedHeads: string | null;
   enableRuleSharding: string | null;
+  shardingStrategy: string | null;
   skillShardSize: string | null;
   expShardSize: string | null;
   maxShardConcurrency: string | null;
@@ -329,6 +330,7 @@ export function ProviderGenerationTabContent({
                 setParamErrors((current) => ({
                   ...current,
                   enableRuleSharding: null,
+                  shardingStrategy: null,
                   skillShardSize: null,
                   expShardSize: null,
                   maxShardConcurrency: null,
@@ -357,7 +359,50 @@ export function ProviderGenerationTabContent({
           </p>
         )}
         {form.enableRuleSharding && (
-          <div className="mt-1 grid grid-cols-1 gap-3 sm:grid-cols-3">
+          <div className="mt-1 flex flex-col gap-3">
+            <div className="flex flex-col gap-1">
+              <div className="flex items-center justify-between gap-1">
+                <Label htmlFor="provider-gen-sharding-strategy" className="text-xs">
+                  {t("admin.providers.gen.shardingStrategy")}
+                </Label>
+                <ParamRevertButton
+                  dirty={form.shardingStrategy !== form.initialParams.shardingStrategy}
+                  testId="provider-gen-sharding-strategy-revert"
+                  onRevert={() => {
+                    setParamErrors((current) => ({ ...current, shardingStrategy: null }));
+                    setForm((prev) => ({ ...prev, shardingStrategy: prev.initialParams.shardingStrategy }));
+                  }}
+                />
+              </div>
+              <Select
+                value={form.shardingStrategy}
+                onValueChange={(next) => {
+                  if (next === null) return;
+                  setParamErrors((current) => ({ ...current, shardingStrategy: null }));
+                  setForm((prev) => ({ ...prev, shardingStrategy: next }));
+                }}
+              >
+                <SelectTrigger
+                  id="provider-gen-sharding-strategy"
+                  data-testid="provider-gen-sharding-strategy"
+                  aria-invalid={paramErrors.shardingStrategy !== null}
+                  className="w-full"
+                >
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="legacy_uuid">{t("admin.providers.gen.shardingStrategyLegacyUuid")}</SelectItem>
+                  <SelectItem value="semantic">{t("admin.providers.gen.shardingStrategySemantic")}</SelectItem>
+                </SelectContent>
+              </Select>
+              <span className="text-muted-foreground text-[11px]">{t("admin.providers.gen.shardingStrategyHint")}</span>
+              {paramErrors.shardingStrategy !== null && (
+                <p className="text-destructive text-xs" data-testid="provider-gen-sharding-strategy-error">
+                  {paramErrors.shardingStrategy}
+                </p>
+              )}
+            </div>
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <div className="flex flex-col gap-1">
               <div className="flex items-center justify-between gap-1">
                 <Label htmlFor="provider-gen-skill-shard-size" className="text-xs">
@@ -375,7 +420,7 @@ export function ProviderGenerationTabContent({
               <NumberInput
                 id="provider-gen-skill-shard-size"
                 min={20}
-                max={30}
+                max={40}
                 value={form.skillShardSize}
                 onChange={(event) => {
                   setParamErrors((current) => ({ ...current, skillShardSize: null }));
@@ -459,6 +504,7 @@ export function ProviderGenerationTabContent({
                   {paramErrors.maxShardConcurrency}
                 </p>
               )}
+            </div>
             </div>
           </div>
         )}

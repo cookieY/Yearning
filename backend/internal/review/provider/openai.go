@@ -81,6 +81,12 @@ type chatRequest struct {
 	MaxTokens       int             `json:"max_tokens,omitempty"`
 	Temperature     *float64        `json:"temperature,omitempty"`
 	ReasoningEffort string          `json:"reasoning_effort,omitempty"`
+	Stream          bool            `json:"stream,omitempty"`
+	StreamOptions   *streamOptions  `json:"stream_options,omitempty"`
+}
+
+type streamOptions struct {
+	IncludeUsage bool `json:"include_usage"`
 }
 
 type chatMessage struct {
@@ -270,10 +276,17 @@ func (a *OpenAIAdapter) reviewStructuredMode(ctx context.Context, req Request, m
 		Temperature:     configFloatPtr(a.Endpoint.Configuration, "temperature"),
 		ReasoningEffort: configString(a.Endpoint.Configuration, "reasoning_effort"),
 	}
+	if useStreamLoopBreaker(a.Endpoint) {
+		cr.Stream = true
+		cr.StreamOptions = &streamOptions{IncludeUsage: true}
+	}
 	remainingBudget := maxHTTPRequestsPerStructuredCall
-	body, finishReason, usage, calls, effectiveMax, healed, err := a.postWithOverflowRetry(ctx, cr, true, &remainingBudget)
+	body, finishReason, usage, calls, effectiveMax, healed, streamOptsStripped, err := a.postWithOverflowRetry(ctx, cr, true, &remainingBudget)
 	if err != nil {
 		return CallOutcome{Calls: calls}, err
+	}
+	if streamOptsStripped {
+		cr.StreamOptions = nil
 	}
 	out, decodeErr := decodeStructured(body, req.ReviewRunID)
 	if decodeErr == nil {
@@ -314,7 +327,7 @@ func (a *OpenAIAdapter) reviewStructuredMode(ctx context.Context, req Request, m
 			repair.MaxTokens = effectiveMax
 		}
 	}
-	body2, finishReason2, usage2, calls2, _, _, err := a.postWithOverflowRetry(ctx, repair, !healed, &remainingBudget)
+	body2, finishReason2, usage2, calls2, _, _, _, err := a.postWithOverflowRetry(ctx, repair, !healed, &remainingBudget)
 	calls = append(calls, calls2...)
 	if err != nil {
 		return CallOutcome{Calls: calls}, err
@@ -368,36 +381,46 @@ func toPromptMessages(msgs []chatMessage) []PromptMessage {
 	return out
 }
 
-func (a *OpenAIAdapter) postWithOverflowRetry(ctx context.Context, cr chatRequest, allowRetry bool, remaining *int) ([]byte, string, Usage, []CallRecord, int, bool, error) {
+func (a *OpenAIAdapter) postWithOverflowRetry(ctx context.Context, cr chatRequest, allowRetry bool, remaining *int) ([]byte, string, Usage, []CallRecord, int, bool, bool, error) {
 	body, finishReason, usage, calls, err := a.postBounded(ctx, cr, remaining)
 	if err == nil {
-		return body, finishReason, usage, calls, cr.MaxTokens, false, nil
+		return body, finishReason, usage, calls, cr.MaxTokens, false, false, nil
 	}
 	var se *statusError
-	if allowRetry && cr.MaxTokens > 0 && errors.As(err, &se) {
+	if allowRetry && errors.As(err, &se) {
 		rawBody := se.bodyText()
-		retry, nextMax, promptTooLong := ResolveContextOverflowRetry(cr.MaxTokens, se.code, rawBody)
-		maxCtx, promptTokens, _ := ParseContextLengthOverflow(rawBody)
-		if promptTooLong {
-			RecordOverflowHeal(OverflowHealOutcomeFastFail, "review_provider", a.Endpoint.ModelName, cr.MaxTokens, 0, maxCtx, promptTokens)
-			return nil, "", Usage{}, calls, cr.MaxTokens, false, fmt.Errorf("provider: prompt exceeds model context window: %w", err)
-		}
-		if retry && *remaining > 0 {
+		if cr.Stream && cr.StreamOptions != nil && se.code == http.StatusBadRequest &&
+			strings.Contains(strings.ToLower(rawBody), "stream_options") && *remaining > 0 {
 			retryReq := cr
-			retryReq.MaxTokens = nextMax
+			retryReq.StreamOptions = nil
 			body2, finishReason2, usage2, calls2, err2 := a.postBounded(ctx, retryReq, remaining)
 			calls = append(calls, calls2...)
-			if err2 != nil {
-				RecordOverflowHeal(OverflowHealOutcomeFastFail, "review_provider", a.Endpoint.ModelName, cr.MaxTokens, nextMax, maxCtx, promptTokens)
-			} else if nextMax == 0 {
-				RecordOverflowHeal(OverflowHealOutcomeFallbackNoMaxTokens, "review_provider", a.Endpoint.ModelName, cr.MaxTokens, 0, maxCtx, promptTokens)
-			} else {
-				RecordOverflowHeal(OverflowHealOutcomeHealed, "review_provider", a.Endpoint.ModelName, cr.MaxTokens, nextMax, maxCtx, promptTokens)
+			return body2, finishReason2, usage2, calls, retryReq.MaxTokens, false, true, err2
+		}
+		if cr.MaxTokens > 0 {
+			retry, nextMax, promptTooLong := ResolveContextOverflowRetry(cr.MaxTokens, se.code, rawBody)
+			maxCtx, promptTokens, _ := ParseContextLengthOverflow(rawBody)
+			if promptTooLong {
+				RecordOverflowHeal(OverflowHealOutcomeFastFail, "review_provider", a.Endpoint.ModelName, cr.MaxTokens, 0, maxCtx, promptTokens)
+				return nil, "", Usage{}, calls, cr.MaxTokens, false, false, fmt.Errorf("provider: prompt exceeds model context window: %w", err)
 			}
-			return body2, finishReason2, usage2, calls, nextMax, true, err2
+			if retry && *remaining > 0 {
+				retryReq := cr
+				retryReq.MaxTokens = nextMax
+				body2, finishReason2, usage2, calls2, err2 := a.postBounded(ctx, retryReq, remaining)
+				calls = append(calls, calls2...)
+				if err2 != nil {
+					RecordOverflowHeal(OverflowHealOutcomeFastFail, "review_provider", a.Endpoint.ModelName, cr.MaxTokens, nextMax, maxCtx, promptTokens)
+				} else if nextMax == 0 {
+					RecordOverflowHeal(OverflowHealOutcomeFallbackNoMaxTokens, "review_provider", a.Endpoint.ModelName, cr.MaxTokens, 0, maxCtx, promptTokens)
+				} else {
+					RecordOverflowHeal(OverflowHealOutcomeHealed, "review_provider", a.Endpoint.ModelName, cr.MaxTokens, nextMax, maxCtx, promptTokens)
+				}
+				return body2, finishReason2, usage2, calls, nextMax, true, false, err2
+			}
 		}
 	}
-	return nil, "", Usage{}, calls, cr.MaxTokens, false, err
+	return nil, "", Usage{}, calls, cr.MaxTokens, false, false, err
 }
 
 func markLastCallOutcome(calls []CallRecord, outcome string) {
@@ -597,7 +620,9 @@ func boundedErrorBody(body []byte) string {
 
 // post executes one HTTP POST /chat/completions call and records a CallRecord for every sent request.
 func (a *OpenAIAdapter) post(ctx context.Context, cr chatRequest) ([]byte, string, Usage, CallRecord, error) {
-	reqCtx, cancel := withAttemptTimeout(ctx)
+	reqCtx, cancelTimeout := withAttemptTimeout(ctx)
+	defer cancelTimeout()
+	reqCtx, cancel := context.WithCancel(reqCtx)
 	defer cancel()
 	raw, err := json.Marshal(cr)
 	if err != nil {
@@ -626,6 +651,17 @@ func (a *OpenAIAdapter) post(ctx context.Context, cr chatRequest) ([]byte, strin
 	}
 	defer resp.Body.Close()
 	rec.HTTPStatus = resp.StatusCode
+	if resp.StatusCode >= 200 && resp.StatusCode < 300 &&
+		strings.Contains(strings.ToLower(resp.Header.Get("Content-Type")), "text/event-stream") {
+		content, finishReason, usage, detail, serr := readSSEChatCompletion(reqCtx, resp.Body, cancel, a.Endpoint)
+		rec.Detail = detail
+		if serr != nil {
+			rec.Outcome = CallOutcomeError
+			return nil, "", usage, rec, serr
+		}
+		rec.Outcome = CallOutcomeOK
+		return content, finishReason, usage, rec, nil
+	}
 	body, err := ReadBoundedResponseBody(resp.Body)
 	if err != nil {
 		rec.Outcome = CallOutcomeError
@@ -675,113 +711,4 @@ func (a *OpenAIAdapter) post(ctx context.Context, cr chatRequest) ([]byte, strin
 	finishReason := cr2.Choices[0].FinishReason
 	rec.Outcome = CallOutcomeOK
 	return []byte(content), finishReason, usage, rec, nil
-}
-
-// parseUsageDetail parses vendor usage fields into tri-state pointers (nil = unknown/invalid).
-func parseUsageDetail(raw json.RawMessage) *UsageDetail {
-	if len(raw) == 0 || string(raw) == "null" {
-		return nil
-	}
-	var doc struct {
-		PromptTokens             *json.Number `json:"prompt_tokens"`
-		CompletionTokens         *json.Number `json:"completion_tokens"`
-		InputTokens              *json.Number `json:"input_tokens"`
-		OutputTokens             *json.Number `json:"output_tokens"`
-		PromptCacheHitTokens     *json.Number `json:"prompt_cache_hit_tokens"`
-		CacheReadInputTokens     *json.Number `json:"cache_read_input_tokens"`
-		CacheCreationInputTokens *json.Number `json:"cache_creation_input_tokens"`
-		ReasoningTokens          *json.Number `json:"reasoning_tokens"`
-		PromptTokensDetails      *struct {
-			CachedTokens     *json.Number `json:"cached_tokens"`
-			CacheWriteTokens *json.Number `json:"cache_write_tokens"`
-		} `json:"prompt_tokens_details"`
-		InputTokensDetails *struct {
-			CachedTokens     *json.Number `json:"cached_tokens"`
-			CacheWriteTokens *json.Number `json:"cache_write_tokens"`
-		} `json:"input_tokens_details"`
-		CompletionTokensDetails *struct {
-			ReasoningTokens *json.Number `json:"reasoning_tokens"`
-		} `json:"completion_tokens_details"`
-		OutputTokensDetails *struct {
-			ReasoningTokens *json.Number `json:"reasoning_tokens"`
-		} `json:"output_tokens_details"`
-	}
-	if err := json.Unmarshal(raw, &doc); err != nil {
-		return &UsageDetail{}
-	}
-	out := &UsageDetail{
-		InputTokens:      firstNonNilInt64(doc.PromptTokens, doc.InputTokens),
-		OutputTokens:     firstNonNilInt64(doc.CompletionTokens, doc.OutputTokens),
-		CachedTokens:     firstNonNilInt64(doc.PromptCacheHitTokens, doc.CacheReadInputTokens),
-		CacheWriteTokens: nonNegativeInt64(doc.CacheCreationInputTokens),
-		ReasoningTokens:  nonNegativeInt64(doc.ReasoningTokens),
-	}
-	if doc.PromptTokensDetails != nil {
-		if v := nonNegativeInt64(doc.PromptTokensDetails.CachedTokens); v != nil {
-			out.CachedTokens = v
-		}
-		if v := nonNegativeInt64(doc.PromptTokensDetails.CacheWriteTokens); v != nil {
-			out.CacheWriteTokens = v
-		}
-	}
-	if doc.InputTokensDetails != nil {
-		if out.CachedTokens == nil {
-			out.CachedTokens = nonNegativeInt64(doc.InputTokensDetails.CachedTokens)
-		}
-		if out.CacheWriteTokens == nil {
-			out.CacheWriteTokens = nonNegativeInt64(doc.InputTokensDetails.CacheWriteTokens)
-		}
-	}
-	if doc.CompletionTokensDetails != nil {
-		if v := nonNegativeInt64(doc.CompletionTokensDetails.ReasoningTokens); v != nil {
-			out.ReasoningTokens = v
-		}
-	}
-	if doc.OutputTokensDetails != nil && out.ReasoningTokens == nil {
-		out.ReasoningTokens = nonNegativeInt64(doc.OutputTokensDetails.ReasoningTokens)
-	}
-	return out
-}
-
-func firstNonNilInt64(nums ...*json.Number) *int64 {
-	for _, n := range nums {
-		if v := nonNegativeInt64(n); v != nil {
-			return v
-		}
-	}
-	return nil
-}
-
-func nonNegativeInt64(n *json.Number) *int64 {
-	if n == nil {
-		return nil
-	}
-	if v, err := n.Int64(); err == nil && v >= 0 {
-		return &v
-	}
-	return nil
-}
-
-func configString(cfg map[string]any, key string) string {
-	if cfg == nil {
-		return ""
-	}
-	if v, ok := cfg[key]; ok {
-		if s, ok := v.(string); ok {
-			return s
-		}
-	}
-	return ""
-}
-
-func configFloatPtr(cfg map[string]any, key string) *float64 {
-	if cfg == nil {
-		return nil
-	}
-	if v, ok := cfg[key]; ok {
-		if f, ok := v.(float64); ok {
-			return &f
-		}
-	}
-	return nil
 }

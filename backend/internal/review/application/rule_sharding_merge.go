@@ -19,15 +19,18 @@ import (
 var reRawUUIDToken = regexp.MustCompile(`(?i)\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b`)
 
 type shardedMergedEntry struct {
-	finding      provider.Finding
-	isExp        bool
-	evSet        map[string]bool
-	hasEvRef     bool
-	sawInvalidEv bool
+	finding            provider.Finding
+	isExp              bool
+	groupSet           map[string]bool
+	validEvSet         map[string]bool
+	invalidEvSet       map[string]bool
+	hasEvClaim         bool
+	hasModelOnlySource bool
+	sawInvalidEv       bool
 }
 
 func mergeExclusiveShardedResults(
-	runID, outputLocale string,
+	runID, outputLocale, shardingStrategy string,
 	out *stageOutcome,
 	items []stageWorkItem,
 	results []ruleBatchResult,
@@ -36,8 +39,13 @@ func mergeExclusiveShardedResults(
 	mandatorySeverities, advisoryCaps map[string]string,
 	wallClockMS int64,
 ) (*provider.Response, *provider.Result, RuleShardingTelemetry) {
+	if shardingStrategy == "" {
+		shardingStrategy = provider.ShardingStrategyLegacyUUID
+	}
 	telemetry := RuleShardingTelemetry{
 		ShardingEnabled:  true,
+		ShardingStrategy: shardingStrategy,
+		ShardRuleCounts:  make([]int, 0, len(results)),
 		ShardLatenciesMS: make([]int64, 0, len(results)),
 		WallClockMS:      wallClockMS,
 	}
@@ -61,6 +69,7 @@ func mergeExclusiveShardedResults(
 
 		if item.batch.shardKind == ruleShardExp {
 			telemetry.ExpShardCount++
+			telemetry.ShardRuleCounts = append(telemetry.ShardRuleCounts, len(item.batch.rawKnowledge))
 			if br.err != nil || br.degradedExp || br.lastResp == nil || br.outcome == "partial" || len(br.lastResp.ToolRequests) > 0 {
 				telemetry.DegradedExpShards++
 				zap.L().Warn("review_exp_shard_degraded",
@@ -77,6 +86,10 @@ func mergeExclusiveShardedResults(
 		}
 
 		telemetry.SkillShardCount++
+		telemetry.ShardRuleCounts = append(telemetry.ShardRuleCounts, len(item.batch.rawSkills))
+		if item.batch.broadcastExemptionCount > telemetry.BroadcastExemptionCount {
+			telemetry.BroadcastExemptionCount = item.batch.broadcastExemptionCount
+		}
 		p, ot, nr := propagateSkillShardOutcome(out, br)
 		anySkillPartial = anySkillPartial || p
 		anySkillOpenTools = anySkillOpenTools || ot
@@ -182,16 +195,13 @@ func collectShardedFindings(
 			// Drop ungrounded <exp> citations without promoting to model_only or tainting stage evidence_incomplete.
 			continue
 		}
-		evIDs := validEv
 		sawInvalidEv := false
 		if !isExp && f.FactBasis == "evidence" {
 			sawInvalidEv = len(invalidEv) > 0 || len(validEv) == 0
-			evIDs = make([]string, 0, len(validEv)+len(invalidEv))
-			evIDs = append(evIDs, validEv...)
-			evIDs = append(evIDs, invalidEv...)
 		}
-		dedupKey := f.FindingKey + "\x00" + strings.Join(f.FingerprintGroupIDs, "\x00")
-		upsertShardedFinding(dedupKey, f, isExp, evIDs, sawInvalidEv, byKey, order, telemetry)
+		// Deduplicate strictly by finding_key so broadcast/cross-shard hits never violate SAN uniqueness.
+		dedupKey := f.FindingKey
+		upsertShardedFinding(dedupKey, f, isExp, validEv, invalidEv, sawInvalidEv, byKey, order, telemetry)
 	}
 }
 
@@ -199,7 +209,7 @@ func upsertShardedFinding(
 	dedupKey string,
 	f provider.Finding,
 	isExp bool,
-	evIDs []string,
+	validEv, invalidEv []string,
 	sawInvalidEv bool,
 	byKey map[string]*shardedMergedEntry,
 	order *[]string,
@@ -207,26 +217,46 @@ func upsertShardedFinding(
 ) {
 	entry, exists := byKey[dedupKey]
 	if !exists {
-		evSet := make(map[string]bool, len(evIDs))
-		for _, eid := range evIDs {
-			evSet[eid] = true
+		groupSet := make(map[string]bool, len(f.FingerprintGroupIDs))
+		for _, gid := range f.FingerprintGroupIDs {
+			groupSet[gid] = true
+		}
+		validSet := make(map[string]bool, len(validEv))
+		invalidSet := make(map[string]bool, len(invalidEv))
+		hasEvClaim := f.FactBasis == "evidence"
+		if hasEvClaim {
+			for _, eid := range validEv {
+				validSet[eid] = true
+			}
+			for _, eid := range invalidEv {
+				invalidSet[eid] = true
+			}
 		}
 		cp := f
+		cp.FingerprintGroupIDs = nil
 		cp.EvidenceIDs = nil
 		byKey[dedupKey] = &shardedMergedEntry{
-			finding:      cp,
-			isExp:        isExp,
-			evSet:        evSet,
-			hasEvRef:     f.FactBasis == "evidence" && (len(evIDs) > 0 || !isExp),
-			sawInvalidEv: sawInvalidEv,
+			finding:            cp,
+			isExp:              isExp,
+			groupSet:           groupSet,
+			validEvSet:         validSet,
+			invalidEvSet:       invalidSet,
+			hasEvClaim:         hasEvClaim,
+			hasModelOnlySource: !hasEvClaim,
+			sawInvalidEv:       sawInvalidEv,
 		}
 		*order = append(*order, dedupKey)
 		return
 	}
 	telemetry.MergedDedupCount++
-	if !isExp && !entry.isExp && domain.SeverityRank(domain.Severity(f.Severity)) > domain.SeverityRank(domain.Severity(entry.finding.Severity)) {
+	for _, gid := range f.FingerprintGroupIDs {
+		entry.groupSet[gid] = true
+	}
+	if domain.SeverityRank(domain.Severity(f.Severity)) > domain.SeverityRank(domain.Severity(entry.finding.Severity)) {
 		entry.finding.Severity = f.Severity
-		entry.finding.Category = f.Category
+		if strings.TrimSpace(f.Category) != "" {
+			entry.finding.Category = f.Category
+		}
 		if strings.TrimSpace(f.Title) != "" {
 			entry.finding.Title = f.Title
 		}
@@ -237,6 +267,9 @@ func upsertShardedFinding(
 			entry.finding.Suggestion = f.Suggestion
 		}
 	} else {
+		if strings.TrimSpace(entry.finding.Category) == "" && strings.TrimSpace(f.Category) != "" {
+			entry.finding.Category = f.Category
+		}
 		if strings.TrimSpace(entry.finding.Title) == "" && strings.TrimSpace(f.Title) != "" {
 			entry.finding.Title = f.Title
 		}
@@ -247,11 +280,16 @@ func upsertShardedFinding(
 			entry.finding.Suggestion = f.Suggestion
 		}
 	}
-	if f.FactBasis == "evidence" && (len(evIDs) > 0 || !isExp) {
-		entry.hasEvRef = true
-		for _, eid := range evIDs {
-			entry.evSet[eid] = true
+	if f.FactBasis == "evidence" {
+		entry.hasEvClaim = true
+		for _, eid := range validEv {
+			entry.validEvSet[eid] = true
 		}
+		for _, eid := range invalidEv {
+			entry.invalidEvSet[eid] = true
+		}
+	} else {
+		entry.hasModelOnlySource = true
 	}
 	if sawInvalidEv {
 		entry.sawInvalidEv = true
@@ -270,16 +308,40 @@ func finalizeShardedFindings(
 	anySkillInvalidEv := false
 	for _, k := range order {
 		entry := byKey[k]
-		if entry.hasEvRef {
-			// Preserve evidence basis for <skill> even with 0/invalid IDs so mapGovernedStageFindings drops and flags incomplete.
+		gids := make([]string, 0, len(entry.groupSet))
+		for gid := range entry.groupSet {
+			gids = append(gids, gid)
+		}
+		sort.Strings(gids)
+		entry.finding.FingerprintGroupIDs = gids
+
+		switch {
+		case len(entry.validEvSet) > 0:
 			entry.finding.FactBasis = "evidence"
-			evIDs := make([]string, 0, len(entry.evSet))
-			for eid := range entry.evSet {
+			evIDs := make([]string, 0, len(entry.validEvSet)+len(entry.invalidEvSet))
+			for eid := range entry.validEvSet {
+				evIDs = append(evIDs, eid)
+			}
+			if !entry.isExp {
+				// Retain invalid IDs on <skill> so downstream governance preserves evidenceIncomplete awareness.
+				for eid := range entry.invalidEvSet {
+					if !entry.validEvSet[eid] {
+						evIDs = append(evIDs, eid)
+					}
+				}
+			}
+			sort.Strings(evIDs)
+			entry.finding.EvidenceIDs = evIDs
+		case !entry.isExp && entry.sawInvalidEv && !entry.hasModelOnlySource:
+			// Preserve fabricated-citation <skill> findings as evidence-basis so mapGovernedStageFindings drops and flags incomplete.
+			entry.finding.FactBasis = "evidence"
+			evIDs := make([]string, 0, len(entry.invalidEvSet))
+			for eid := range entry.invalidEvSet {
 				evIDs = append(evIDs, eid)
 			}
 			sort.Strings(evIDs)
 			entry.finding.EvidenceIDs = evIDs
-		} else {
+		default:
 			entry.finding.FactBasis = "model_only"
 			entry.finding.EvidenceIDs = []string{}
 		}

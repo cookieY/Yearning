@@ -2,6 +2,7 @@ package application
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"github.com/cookieY/YearningX/backend/internal/review/agent"
 	"github.com/cookieY/YearningX/backend/internal/review/domain"
@@ -472,6 +473,7 @@ type workItemTurnState struct {
 	localePending            bool
 	schemaRetries            int
 	schemaPending            bool
+	repetitionRetries        int
 	consecutiveNoOpToolTurns int
 	expNoToolsRetried        bool
 }
@@ -685,6 +687,14 @@ func (r *AgentRunner) executeSingleWorkItem(
 			st.res.completionTokens += int64(turnOut.result.Usage.OutputTokens)
 		}
 		if turnOut.err != nil {
+			if errors.Is(turnOut.err, provider.ErrRepetitionLoopAborted) {
+				if !in.disableRepetitionRetry && st.repetitionRetries < 1 && turn+1 < in.rb.MaxModelTurns && st.batchCalls < in.rb.MaxModelCalls && time.Now().Before(in.deadline) {
+					st.repetitionRetries++
+					continue
+				}
+				st.res.err = &domain.Error{Code: 2011, Name: "AI_PROVIDER_FAILED"}
+				return st.res
+			}
 			st.res.err = turnOut.err
 			return st.res
 		}

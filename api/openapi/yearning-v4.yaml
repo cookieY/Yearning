@@ -9019,10 +9019,16 @@ components:
         enable_rule_sharding:
           type: boolean
           description: Optional exclusive rule sharding toggle (default false). Recommended for local small/mid-size models such as Vigil-4B (san profile).
+        sharding_strategy:
+          type: string
+          enum:
+          - legacy_uuid
+          - semantic
+          description: Optional rule sharding strategy when rule sharding is enabled ('legacy_uuid' for UUID-ordered balanced chunks, or 'semantic' for semantic bucket packing with bounded exemption broadcast; default 'legacy_uuid').
         skill_shard_size:
           type: integer
           minimum: 20
-          maximum: 30
+          maximum: 40
           description: Maximum mandatory skill rules per exclusive shard when rule sharding is enabled (default 25).
         exp_shard_size:
           type: integer
@@ -9084,10 +9090,16 @@ components:
         enable_rule_sharding:
           type: boolean
           description: Optional exclusive rule sharding toggle (default false). Recommended for local small/mid-size models such as Vigil-4B (san profile).
+        sharding_strategy:
+          type: string
+          enum:
+          - legacy_uuid
+          - semantic
+          description: Optional rule sharding strategy when rule sharding is enabled ('legacy_uuid' for UUID-ordered balanced chunks, or 'semantic' for semantic bucket packing with bounded exemption broadcast; default 'legacy_uuid').
         skill_shard_size:
           type: integer
           minimum: 20
-          maximum: 30
+          maximum: 40
           description: Maximum mandatory skill rules per exclusive shard when rule sharding is enabled (default 25).
         exp_shard_size:
           type: integer
@@ -12166,6 +12178,9 @@ components:
           minLength: 1
           description: 分号分隔的多条纯SELECT语句批次（F-Q-001，owner
             2026-10-30裁定）：逐条确定性强分类，任一非纯SELECT整批拒绝；
+            MySQL与PostgreSQL数据源额外允许普通EXPLAIN SELECT / EXPLAIN WITH ... SELECT
+            查看预估执行计划（拒绝EXPLAIN ANALYZE/ANALYSE、MySQL FORMAT=...、FOR CONNECTION/SCHEMA、
+            PostgreSQL EXPLAIN (...)选项及DML EXPLAIN）；
             批次在同一只读连接/事务按序执行，结果集为最后一条语句的
             结果；字符串与注释内的分号不构成分隔。尾分号等空段允许。
             批次最多16条语句，超限整批拒绝（4007）。

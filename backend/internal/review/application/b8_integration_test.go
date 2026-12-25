@@ -323,6 +323,14 @@ func TestB8Gate2SkillBlockingViaModel(t *testing.T) {
 	// Bind the built-in skill (real definition + Hash) to the fixture rule set.
 	builtinID := b.seedBuiltinRow(t, "builtin.dml-require-where")
 	b.bindRuleSetTool(t, builtinID)
+	// Isolate pure built-in fail-fast from the fixture's extra custom tool and knowledge entries
+	// (stages with coexisting custom skills or <exp> entries intentionally defer to the LLM).
+	if err := b.db.Exec(`delete from rule_set_prompt_tools where prompt_tool_id = ?`, b.toolID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := b.db.Exec(`delete from knowledge_entries where id in (?, ?)`, b.entryGlobal, b.entryTable).Error; err != nil {
+		t.Fatal(err)
+	}
 
 	providerCalls := 0
 	failFastDial := func(req provider.Request) ([]byte, int, error) {

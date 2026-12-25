@@ -564,7 +564,8 @@ var cursorDangerousFunctions = map[string]bool{
 }
 
 // validateCursorStatement cursor statement defense: single read-only statement, no semicolons,
-// starts with SELECT/WITH, no INTO write surface, and no side-effecting function calls (SEC-0008:
+// starts with SELECT/WITH (or plain EXPLAIN SELECT / EXPLAIN WITH ... SELECT on MySQL or PostgreSQL),
+// no INTO write surface, and no side-effecting function calls (SEC-0008:
 // quoted identifier forms like "pg_read_file"(...) and `sleep`(1) are equivalent to bare words and
 // matched after token-level unquoting). Lexical analysis runs once and is shared across all four checks.
 //
@@ -601,7 +602,12 @@ func validateCursorStatement(stmt string, postgres bool) error {
 	if lex.Tokens[0].Kind == fingerprint.TokWord {
 		head = lex.Tokens[0].Text
 	}
-	if head != "select" && head != "with" {
+	allowedHead := head == "select" || head == "with"
+	if !allowedHead && head == "explain" && len(lex.Tokens) >= 2 && lex.Tokens[1].Kind == fingerprint.TokWord {
+		next := lex.Tokens[1].Text
+		allowedHead = next == "select" || next == "with"
+	}
+	if !allowedHead {
 		return errors.New("database: cursor statement must be a single SELECT")
 	}
 	if err := scanCursorWriteSurfaces(lex); err != nil {

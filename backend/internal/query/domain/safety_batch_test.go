@@ -34,6 +34,14 @@ func TestCheckSelectBatchAccepts(t *testing.T) {
 		{"select 1; /* mid */; select 2", false, 2, "select 2"},
 		// CTEs are validated independently per statement.
 		{"with x as (select 1 as v) select * from x; select 2", true, 2, "select 2"},
+		// Plain EXPLAIN SELECT / trailing semicolon / mixed pure-SELECT batches (MySQL and PostgreSQL).
+		{"EXPLAIN SELECT * FROM demo_db.demo_table LIMIT 10;", false, 1, "EXPLAIN SELECT * FROM demo_db.demo_table LIMIT 10"},
+		{"EXPLAIN SELECT 1; SELECT 2", false, 2, "SELECT 2"},
+		{"SELECT 1; EXPLAIN SELECT 2", false, 2, "EXPLAIN SELECT 2"},
+		{"EXPLAIN SELECT 1; EXPLAIN SELECT 2", false, 2, "EXPLAIN SELECT 2"},
+		{"EXPLAIN SELECT * FROM demo.accounts LIMIT 10;", true, 1, "EXPLAIN SELECT * FROM demo.accounts LIMIT 10"},
+		{"EXPLAIN SELECT 1; SELECT 2", true, 2, "SELECT 2"},
+		{"SELECT 1; EXPLAIN SELECT 2", true, 2, "EXPLAIN SELECT 2"},
 	}
 	for _, c := range cases {
 		stmts, e := CheckSelectBatch(c.sql, c.pg)
@@ -71,6 +79,11 @@ func TestCheckSelectBatchRejects(t *testing.T) {
 		{"/* only comment */", true, CodeValidationFailed},
 		// DML smuggled inside a MySQL executable version comment is rejected after tokenizer expansion.
 		{"select 1 /*! , delete from t */; select 2", false, CodeOnlySingleSelect},
+		// Unsafe EXPLAIN variants in batches reject the entire batch.
+		{"EXPLAIN SELECT 1; DELETE FROM t", false, CodeOnlySingleSelect},
+		{"SELECT 1; EXPLAIN ANALYZE SELECT 2", false, CodeOnlySingleSelect},
+		{"SELECT 1; EXPLAIN (ANALYZE) SELECT 2", true, CodeOnlySingleSelect},
+		{"EXPLAIN SELECT 1; DELETE FROM t", true, CodeOnlySingleSelect},
 	}
 	for _, c := range cases {
 		_, e := CheckSelectBatch(c.sql, c.pg)

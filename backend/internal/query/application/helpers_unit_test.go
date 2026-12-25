@@ -16,6 +16,7 @@ import (
 	"github.com/cookieY/YearningX/backend/internal/platform/txutil"
 	"github.com/cookieY/YearningX/backend/internal/query/domain"
 	"github.com/cookieY/YearningX/backend/internal/query/persistence"
+	"github.com/cookieY/YearningX/backend/internal/review/fingerprint"
 )
 
 func TestQueryApplicationUnitHelpers(t *testing.T) {
@@ -220,5 +221,64 @@ func TestResolveColumnTypesAndMaskRowsJSON(t *testing.T) {
 	wantJSON := `[["9007199254740993","9007199254740994","10.00",42,1.5,true,null],["nan","0012345678","1e3",7,"NaN",false,9]]`
 	if string(raw) != wantJSON {
 		t.Fatalf("marshaled JSON mismatch:\ngot:  %s\nwant: %s", string(raw), wantJSON)
+	}
+}
+
+type queryStubFingerprintSigner struct{}
+
+func (queryStubFingerprintSigner) KeyID() string { return "test-fp-key" }
+func (queryStubFingerprintSigner) HMACSHA256(data []byte) ([]byte, error) {
+	return []byte(hashutil.SHA256Hex(data)), nil
+}
+
+func TestFingerprintAnalyzeExplainSelect(t *testing.T) {
+	engine, err := fingerprint.NewEngine(queryStubFingerprintSigner{}, fingerprint.Options{})
+	if err != nil {
+		t.Fatalf("NewEngine: %v", err)
+	}
+	profiles := []fingerprint.Profile{
+		{Engine: "mysql", Mode: "mysql"},
+		{Engine: "postgresql", Mode: "postgresql"},
+	}
+	for _, profile := range profiles {
+		for _, sql := range []string{
+			"EXPLAIN SELECT * FROM demo_db.demo_table LIMIT 10",
+			"EXPLAIN WITH cte AS (SELECT id FROM demo_db.orders) SELECT * FROM cte",
+			"EXPLAIN /* check */ SELECT * FROM demo_db.demo_table WHERE note = 'explain' AND status = 'paid' LIMIT 10",
+		} {
+			res, aerr := engine.Analyze(profile, []byte(sql), nil)
+			if aerr != nil {
+				t.Fatalf("Analyze(%s, %q) failed: %v", profile.Engine, sql, aerr)
+			}
+			if res.CanonicalFingerprintHMAC == "" {
+				t.Fatalf("Analyze(%s, %q) returned empty CanonicalFingerprintHMAC", profile.Engine, sql)
+			}
+		}
+	}
+}
+
+func TestIsRejectedNonTabularExplain(t *testing.T) {
+	mysqlExplain := domain.MaskPlan{PlainExplain: true, PlainExplainPostgres: false}
+	pgExplain := domain.MaskPlan{PlainExplain: true, PlainExplainPostgres: true}
+	if !isRejectedNonTabularExplain(mysqlExplain, []string{"EXPLAIN"}) {
+		t.Fatal("expected MySQL single-column EXPLAIN to be rejected")
+	}
+	if !isRejectedNonTabularExplain(mysqlExplain, []string{" explain "}) {
+		t.Fatal("expected trimmed case-insensitive MySQL single-column EXPLAIN to be rejected")
+	}
+	if isRejectedNonTabularExplain(mysqlExplain, []string{"id", "select_type", "table", "partitions", "type", "possible_keys", "key", "key_len", "ref", "rows", "filtered", "Extra"}) {
+		t.Fatal("12-column MySQL tabular EXPLAIN must not be rejected")
+	}
+	if isRejectedNonTabularExplain(mysqlExplain, []string{"id", "estRows", "task", "access object", "operator info"}) {
+		t.Fatal("5-column TiDB tabular EXPLAIN must not be rejected")
+	}
+	if isRejectedNonTabularExplain(pgExplain, []string{"QUERY PLAN"}) {
+		t.Fatal("PostgreSQL single-column QUERY PLAN must not be rejected")
+	}
+	if isRejectedNonTabularExplain(pgExplain, []string{"EXPLAIN"}) {
+		t.Fatal("PostgreSQL explain must not hit MySQL single-column EXPLAIN rejection")
+	}
+	if isRejectedNonTabularExplain(domain.MaskPlan{PlainExplain: false}, []string{"EXPLAIN"}) {
+		t.Fatal("normal SELECT returning a column named explain must not be rejected")
 	}
 }

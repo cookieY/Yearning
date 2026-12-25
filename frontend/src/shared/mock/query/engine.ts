@@ -156,10 +156,23 @@ function topLevelStatements(sql: string): string[] {
 
 /** Batch-split approximation of domain.CheckSelectBatch (F-Q-001): splits
  *  on top-level semicolons, validates each statement as a plausible pure
- *  SELECT; empty segments are dropped; trailing semicolons are fine.
+ *  SELECT (or plain EXPLAIN SELECT / EXPLAIN WITH ... SELECT on MySQL or
+ *  PostgreSQL); empty segments are dropped; trailing semicolons are fine.
  *  Mirrors the server's 16-statement batch cap (Review R1 M2). */
-function checkSingleSelectError(sql: string): number | null {
+const EXEC_COMMENT_UNSAFE_WORDS = new Set([
+  ...WRITE_HEADS,
+  "format", "for", "sleep", "benchmark", "load_file", "into",
+]);
+
+function checkSingleSelectError(sql: string, isPostgres: boolean): number | null {
   if (sql === "" || sql.includes("\0")) return 4007;
+  if (!isPostgres) {
+    const execCommentRe = /\/\*(?:!|M!)(?:\d+)?([\s\S]*?)\*\//g;
+    for (const match of sql.matchAll(execCommentRe)) {
+      const bodyWords = (match[1] ?? "").toLowerCase().match(/[a-z_]+/g) ?? [];
+      if (bodyWords.some((word) => EXEC_COMMENT_UNSAFE_WORDS.has(word))) return 4007;
+    }
+  }
   const statements = topLevelStatements(sql);
   if (statements.length === 0) return 1001;
   if (statements.length > MAX_BATCH_STATEMENTS) return 4007;
@@ -167,8 +180,12 @@ function checkSingleSelectError(sql: string): number | null {
     const words = statement.toLowerCase().match(/[a-z_]+/g) ?? [];
     if (words.length === 0) return 4007;
     const head = words[0];
-    if (head !== "select" && head !== "with") return 4007;
-    for (const word of words) {
+    const isPlainExplain =
+      head === "explain" &&
+      /^explain\s+(?:select|with)\b/i.test(statement);
+    if (head !== "select" && head !== "with" && !isPlainExplain) return 4007;
+    const scanWords = isPlainExplain ? words.slice(1) : words;
+    for (const word of scanWords) {
       if (WRITE_HEADS.has(word) && word !== "select") {
         // Allow write-heads as column/table identifiers only when quoted; the
         // stripped scan sees bare words, so any bare write head is a rejection.
@@ -224,29 +241,50 @@ export function executeSelect(
   if (body.schema_name === undefined || body.schema_name === "" || body.schema_name.length > 128) {
     return businessError(1001, "schema required");
   }
+  const ds = world.datasources.get(body.datasource_id ?? "");
+  const isPostgres = ds?.compatibility_mode === "postgresql";
   const sql = body.sql ?? "";
-  const singleSelectCode = checkSingleSelectError(sql);
+  const singleSelectCode = checkSingleSelectError(sql, isPostgres);
   if (singleSelectCode !== null) {
     return businessError(singleSelectCode, "only a single SELECT is allowed");
   }
-  const ds = world.datasources.get(body.datasource_id ?? "");
   const schema = ds?.schemas.find((s) => s.name === body.schema_name);
   if (ds === undefined || schema === undefined) return businessError(1001, "schema not found");
   // Resolve the target table from the LAST statement's
   // `from <schema>.<table>` / `from <table>` (F-Q-001 batch semantics).
   const lastStatement = topLevelStatements(sql).at(-1) ?? sql;
+  const lastWords = lastStatement.toLowerCase().match(/[a-z_]+/g) ?? [];
+  const isExplain = lastWords[0] === "explain";
   const fromMatch = lastStatement.match(/from\s+(?:`?([a-z_][a-z0-9_]*)`?\.)?`?([a-z_][a-z0-9_]*)`?/i);
   const fallback = schema.tables[0];
   if (fallback === undefined) return businessError(1001, "no tables in schema");
   const table = fromMatch === null
     ? fallback
     : (schema.tables.find((t) => t.table_name === fromMatch[2]) ?? fallback);
+  const explainColumns = isPostgres
+    ? [{ name: "QUERY PLAN", type: "text" }]
+    : [
+      { name: "id", type: "bigint" },
+      { name: "select_type", type: "varchar" },
+      { name: "table", type: "varchar" },
+      { name: "partitions", type: "varchar" },
+      { name: "type", type: "varchar" },
+      { name: "possible_keys", type: "varchar" },
+      { name: "key", type: "varchar" },
+      { name: "key_len", type: "varchar" },
+      { name: "ref", type: "varchar" },
+      { name: "rows", type: "bigint" },
+      { name: "filtered", type: "decimal" },
+      { name: "Extra", type: "varchar" },
+    ];
   const vocabulary = vocabularyFor(session.flow_id, body.datasource_id ?? "");
-  const columns = table.columns.map((column) => ({
-    name: column.column_name,
-    type: column.data_type,
-    masked: vocabulary.includes(foldCase(column.column_name)),
-  }));
+  const columns = isExplain
+    ? explainColumns.map((column) => ({ ...column, masked: false }))
+    : table.columns.map((column) => ({
+      name: column.column_name,
+      type: column.data_type,
+      masked: vocabulary.includes(foldCase(column.column_name)),
+    }));
   const execution: FixtureExecution = {
     id: uuid(),
     session_id: session.id,
@@ -256,7 +294,12 @@ export function executeSelect(
     sql,
     columns: columns.map((column) => ({ name: column.name, type: column.type })),
     maskFlags: columns.map((column) => column.masked),
-    rowCount: table.rowCount,
+    explainRow: isExplain
+      ? isPostgres
+        ? [`Seq Scan on ${table.table_name}  (cost=0.00..12.80 rows=${String(table.rowCount)} width=64)`]
+        : [1, "SIMPLE", table.table_name, null, "ALL", null, null, null, null, table.rowCount, "100.00", "Using where"]
+      : undefined,
+    rowCount: isExplain ? 1 : table.rowCount,
     state: "succeeded",
     failure_code: null,
     created_at: nowIso(),
@@ -281,12 +324,14 @@ export function cursorPage(execution: FixtureExecution, token: string, pageSize:
     world.cursors.set(token, current);
   }
   const cursor = current;
-  const slice = Array.from({ length: Math.min(pageSize, execution.rowCount - cursor.offset) }, (_, i) => {
-    const rowIndex = cursor.offset + i;
-    return execution.columns.map((column, columnIndex) =>
-      execution.maskFlags[columnIndex] ? maskCell() : cellValue(execution.table_name, column.name, rowIndex),
-    );
-  });
+  const slice = execution.explainRow !== undefined
+    ? (cursor.offset === 0 ? [execution.explainRow] : [])
+    : Array.from({ length: Math.min(pageSize, execution.rowCount - cursor.offset) }, (_, i) => {
+      const rowIndex = cursor.offset + i;
+      return execution.columns.map((column, columnIndex) =>
+        execution.maskFlags[columnIndex] ? maskCell() : cellValue(execution.table_name, column.name, rowIndex),
+      );
+    });
   cursor.offset += slice.length;
   const hasMore = cursor.offset < execution.rowCount;
   if (!hasMore) cursor.consumed = true;

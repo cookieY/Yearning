@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
@@ -124,6 +125,7 @@ var ErrSchemaInvalid = errors.New("provider: output schema invalid")
 var ErrOutputTruncated = fmt.Errorf("%w: output truncated at max_tokens", ErrSchemaInvalid)
 var ErrRejected = errors.New("provider: request rejected")
 var ErrNoProvider = errors.New("provider: no eligible provider")
+var ErrRepetitionLoopAborted = errors.New("provider: repetition loop circuit breaker tripped")
 
 // Endpoint holds decrypted runtime configuration for a single AI Provider candidate.
 type Endpoint struct {
@@ -206,6 +208,9 @@ func PlanHash(chain []Endpoint) string {
 		}
 		if sh := RuleShardingCanonical(e.Configuration); sh != "" {
 			fmt.Fprintf(h, "sharding:%s\n", sh)
+		}
+		if sb := StripDeterministicBuiltinRulesCanonical(e.Configuration); sb != "" {
+			fmt.Fprintf(h, "strip:%s\n", sb)
 		}
 	}
 	return hex.EncodeToString(h.Sum(nil))
@@ -384,4 +389,113 @@ func ProbeRequestSAN() Request {
 		NormalizedEvidence: []NormalizedEvidenceRef{},
 		OutputSchema:       []byte("api/contracts/ai-review-output.schema.json"),
 	}
+}
+
+// parseUsageDetail parses vendor usage fields into tri-state pointers (nil = unknown/invalid).
+func parseUsageDetail(raw json.RawMessage) *UsageDetail {
+	if len(raw) == 0 || string(raw) == "null" {
+		return nil
+	}
+	var doc struct {
+		PromptTokens             *json.Number `json:"prompt_tokens"`
+		CompletionTokens         *json.Number `json:"completion_tokens"`
+		InputTokens              *json.Number `json:"input_tokens"`
+		OutputTokens             *json.Number `json:"output_tokens"`
+		PromptCacheHitTokens     *json.Number `json:"prompt_cache_hit_tokens"`
+		CacheReadInputTokens     *json.Number `json:"cache_read_input_tokens"`
+		CacheCreationInputTokens *json.Number `json:"cache_creation_input_tokens"`
+		ReasoningTokens          *json.Number `json:"reasoning_tokens"`
+		PromptTokensDetails      *struct {
+			CachedTokens     *json.Number `json:"cached_tokens"`
+			CacheWriteTokens *json.Number `json:"cache_write_tokens"`
+		} `json:"prompt_tokens_details"`
+		InputTokensDetails *struct {
+			CachedTokens     *json.Number `json:"cached_tokens"`
+			CacheWriteTokens *json.Number `json:"cache_write_tokens"`
+		} `json:"input_tokens_details"`
+		CompletionTokensDetails *struct {
+			ReasoningTokens *json.Number `json:"reasoning_tokens"`
+		} `json:"completion_tokens_details"`
+		OutputTokensDetails *struct {
+			ReasoningTokens *json.Number `json:"reasoning_tokens"`
+		} `json:"output_tokens_details"`
+	}
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		return &UsageDetail{}
+	}
+	out := &UsageDetail{
+		InputTokens:      firstNonNilInt64(doc.PromptTokens, doc.InputTokens),
+		OutputTokens:     firstNonNilInt64(doc.CompletionTokens, doc.OutputTokens),
+		CachedTokens:     firstNonNilInt64(doc.PromptCacheHitTokens, doc.CacheReadInputTokens),
+		CacheWriteTokens: nonNegativeInt64(doc.CacheCreationInputTokens),
+		ReasoningTokens:  nonNegativeInt64(doc.ReasoningTokens),
+	}
+	if doc.PromptTokensDetails != nil {
+		if v := nonNegativeInt64(doc.PromptTokensDetails.CachedTokens); v != nil {
+			out.CachedTokens = v
+		}
+		if v := nonNegativeInt64(doc.PromptTokensDetails.CacheWriteTokens); v != nil {
+			out.CacheWriteTokens = v
+		}
+	}
+	if doc.InputTokensDetails != nil {
+		if out.CachedTokens == nil {
+			out.CachedTokens = nonNegativeInt64(doc.InputTokensDetails.CachedTokens)
+		}
+		if out.CacheWriteTokens == nil {
+			out.CacheWriteTokens = nonNegativeInt64(doc.InputTokensDetails.CacheWriteTokens)
+		}
+	}
+	if doc.CompletionTokensDetails != nil {
+		if v := nonNegativeInt64(doc.CompletionTokensDetails.ReasoningTokens); v != nil {
+			out.ReasoningTokens = v
+		}
+	}
+	if doc.OutputTokensDetails != nil && out.ReasoningTokens == nil {
+		out.ReasoningTokens = nonNegativeInt64(doc.OutputTokensDetails.ReasoningTokens)
+	}
+	return out
+}
+
+func firstNonNilInt64(nums ...*json.Number) *int64 {
+	for _, n := range nums {
+		if v := nonNegativeInt64(n); v != nil {
+			return v
+		}
+	}
+	return nil
+}
+
+func nonNegativeInt64(n *json.Number) *int64 {
+	if n == nil {
+		return nil
+	}
+	if v, err := n.Int64(); err == nil && v >= 0 {
+		return &v
+	}
+	return nil
+}
+
+func configString(cfg map[string]any, key string) string {
+	if cfg == nil {
+		return ""
+	}
+	if v, ok := cfg[key]; ok {
+		if s, ok := v.(string); ok {
+			return s
+		}
+	}
+	return ""
+}
+
+func configFloatPtr(cfg map[string]any, key string) *float64 {
+	if cfg == nil {
+		return nil
+	}
+	if v, ok := cfg[key]; ok {
+		if f, ok := v.(float64); ok {
+			return &f
+		}
+	}
+	return nil
 }

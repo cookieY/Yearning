@@ -249,23 +249,24 @@ type stagePlanningResult struct {
 }
 
 type stagePreplanState struct {
-	budgetEp             provider.Endpoint
-	hasContextWindow     bool
-	hasPolicies          bool
-	isSANChain           bool
-	isSANPrimary         bool
-	needGroupCheck       bool
-	shardingCfg          provider.RuleShardingConfig
-	useExclusiveSharding bool
-	precompiled          compiledPolicy
-	stageCatalog         database.PolicyCatalog
-	hasPrecompiled       bool
-	objectScope          metadataScope
-	policyObjects        []provider.AnonymizedObjectReference
-	prehydratedStore     *stageEvidenceStore
-	evidenceRefs         []provider.NormalizedEvidenceRef
-	sanEvidenceRefs      []provider.NormalizedEvidenceRef
-	cachedSANGroups      []provider.AnonymizedGroup
+	budgetEp               provider.Endpoint
+	hasContextWindow       bool
+	hasPolicies            bool
+	isSANChain             bool
+	isSANPrimary           bool
+	needGroupCheck         bool
+	shardingCfg            provider.RuleShardingConfig
+	useExclusiveSharding   bool
+	disableRepetitionRetry bool
+	precompiled            compiledPolicy
+	stageCatalog           database.PolicyCatalog
+	hasPrecompiled         bool
+	objectScope            metadataScope
+	policyObjects          []provider.AnonymizedObjectReference
+	prehydratedStore       *stageEvidenceStore
+	evidenceRefs           []provider.NormalizedEvidenceRef
+	sanEvidenceRefs        []provider.NormalizedEvidenceRef
+	cachedSANGroups        []provider.AnonymizedGroup
 }
 
 func logAndWrapRuleBudgetError(runID string, stagePos int32, plan ruleBudgetPlan, err error) error {
@@ -379,6 +380,7 @@ func (r *AgentRunner) runAndMergeStageWorkItems(
 		stageLegend: in.stageLegend, budgetSettings: in.budgetSettings, runMapper: in.runMapper,
 		binding: in.binding, outputLocale: in.outputLocale, rb: in.rb, deadline: in.deadline,
 		store: store, baseIncomplete: in.out.evidenceIncomplete, maxConcurrency: maxConc,
+		disableRepetitionRetry: pre.disableRepetitionRetry,
 	}, workItems)
 	if batchErr != nil {
 		return nil, nil, nil, nil, batchErr
@@ -405,9 +407,11 @@ func (r *AgentRunner) runAndMergeStageWorkItems(
 			validEv[ref.EvidenceID] = true
 		}
 		lastResp, lastResult, tel := mergeExclusiveShardedResults(
-			in.run.ID, in.outputLocale, in.out, workItems, batchResults, validEv,
+			in.run.ID, in.outputLocale, pre.shardingCfg.ShardingStrategy, in.out, workItems, batchResults, validEv,
 			in.stageSkills, in.mandatorySeverities, in.advisoryCaps, wallClockMS,
 		)
+		tel.ShardingMinTotalRules = pre.shardingCfg.MinTotalRules
+		tel.StrippedBuiltinCount = in.strippedBuiltinCount
 		return storeRefs, lastResp, lastResult, &tel, nil
 	}
 	lastResp, lastResult := mergeStageBatchResults(in.run.ID, in.out, batchResults)
@@ -431,16 +435,24 @@ func checkStagePreplanSchemaGuard(
 	return nil
 }
 
+func (in stagePlanningInput) activeLLMSkills() []agent.SkillInjection {
+	if in.llmSkills != nil || in.strippedBuiltinCount > 0 {
+		return in.llmSkills
+	}
+	return in.stageSkills
+}
+
 func (r *AgentRunner) prepareStagePolicyAndPrehydrate(
 	ctx context.Context,
 	in stagePlanningInput,
 ) (stagePreplanState, error) {
 	budgetEp, hasContextWindow := selectBudgetEndpoint(in.chain)
-	hasPolicies := len(in.stageSkills) > 0 || len(in.stageKnowledge) > 0
+	activeSkills := in.activeLLMSkills()
+	hasPolicies := len(activeSkills) > 0 || len(in.stageKnowledge) > 0
 	isSANChain := chainHasSAN(in.chain)
 	isSANPrimary := primaryEndpointIsSAN(in.chain)
 	shardingCfg := primaryRuleShardingConfig(in.chain)
-	useExclusiveSharding := shouldTriggerExclusiveRuleSharding(shardingCfg, len(in.stageSkills), len(in.stageKnowledge))
+	useExclusiveSharding := shouldTriggerExclusiveRuleSharding(shardingCfg, len(activeSkills), len(in.stageKnowledge))
 	needGroupCheck := len(in.groups) > groupShardTriggerCount || (hasContextWindow && len(in.groups) > 1)
 	if err := checkStagePreplanSchemaGuard(in, needGroupCheck, isSANPrimary, hasContextWindow, hasPolicies); err != nil {
 		return stagePreplanState{}, err
@@ -455,11 +467,11 @@ func (r *AgentRunner) prepareStagePolicyAndPrehydrate(
 
 	if hasPolicies && (hasContextWindow || needGroupCheck || isSANPrimary || useExclusiveSharding) {
 		precompiled, stageCatalog, compileErr := r.compileStagePolicyWithCatalog(
-			ctx, in.snap, in.target, in.run.ID, in.stageSkills, in.stageKnowledge,
+			ctx, in.snap, in.target, in.run.ID, activeSkills, in.stageKnowledge,
 			in.runMapper, in.binding, in.objectScope,
 		)
 		if compileErr != nil {
-			return stagePreplanState{}, logPolicyCompileFailure(in.run.ID, in.snap.StagePosition, len(in.stageSkills), len(in.stageKnowledge), compileErr)
+			return stagePreplanState{}, logPolicyCompileFailure(in.run.ID, in.snap.StagePosition, len(activeSkills), len(in.stageKnowledge), compileErr)
 		}
 		st.precompiled = precompiled
 		st.stageCatalog = stageCatalog
@@ -510,6 +522,7 @@ func (r *AgentRunner) appendPlannedShardWorkItems(
 		shSAN = pre.cachedSANGroups[sh.startIdx:sh.endIdx]
 		shSANPtr = &shSAN
 	}
+	activeSkills := in.activeLLMSkills()
 	if !pre.useExclusiveSharding && (!pre.hasContextWindow || !pre.hasPolicies) {
 		*workItems = append(*workItems, stageWorkItem{
 			groups:             sh.groups,
@@ -518,7 +531,7 @@ func (r *AgentRunner) appendPlannedShardWorkItems(
 			initialSANEvidence: shSANEv,
 			hasScopedEvidence:  true,
 			batch: ruleBatch{
-				rawSkills:         in.stageSkills,
+				rawSkills:         activeSkills,
 				compiledSkills:    pre.precompiled.skills,
 				rawKnowledge:      in.stageKnowledge,
 				compiledKnowledge: pre.precompiled.knowledge,
@@ -529,7 +542,7 @@ func (r *AgentRunner) appendPlannedShardWorkItems(
 
 	batches, plan, planErr := planStageRuleBatches(
 		ctx, pre,
-		in.stageSkills, pre.precompiled.skills,
+		activeSkills, pre.precompiled.skills,
 		in.stageKnowledge, pre.precompiled.knowledge,
 		buildForGroupAndBudget(sh.groups, shSANPtr, shEv, shSANEv),
 	)
@@ -679,10 +692,11 @@ func (r *AgentRunner) planAndExecuteMultiRuleBatches(
 	in stagePlanningInput,
 	pre *stagePreplanState,
 ) (stagePlanningResult, error) {
+	activeSkills := in.activeLLMSkills()
 	buildForGroupAndBudget := r.buildStageBudgetRequestFactory(in, pre.policyObjects, pre.budgetEp)
 	initialBatches, plan, planErr := planStageRuleBatches(
 		ctx, pre,
-		in.stageSkills, pre.precompiled.skills,
+		activeSkills, pre.precompiled.skills,
 		in.stageKnowledge, pre.precompiled.knowledge,
 		buildForGroupAndBudget(in.groups, &pre.cachedSANGroups, pre.evidenceRefs, pre.sanEvidenceRefs),
 	)
@@ -709,7 +723,7 @@ func (r *AgentRunner) planAndExecuteMultiRuleBatches(
 		var finalPlanErr error
 		batches, finalPlan, finalPlanErr = planStageRuleBatches(
 			ctx, pre,
-			in.stageSkills, pre.precompiled.skills,
+			activeSkills, pre.precompiled.skills,
 			in.stageKnowledge, pre.precompiled.knowledge,
 			buildForGroupAndBudget(in.groups, &pre.cachedSANGroups, preEv, preSANEv),
 		)

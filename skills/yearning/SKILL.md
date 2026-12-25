@@ -139,7 +139,7 @@ python3 <skill_dir>/scripts/yearning_api.py query-request \
 python3 <skill_dir>/scripts/yearning_api.py query-metadata --datasource-id <datasource_id>
 python3 <skill_dir>/scripts/yearning_api.py query-metadata --datasource-id <datasource_id> --schema-name <db>
 
-# 4. Execute read-only SELECT (server-side sensitive column masking applied automatically)
+# 4. Execute read-only SELECT (or plain MySQL/PostgreSQL EXPLAIN SELECT; server-side sensitive column masking applied automatically to SELECT results)
 python3 <skill_dir>/scripts/yearning_api.py query \
   --datasource-id <datasource_id> \
   --schema-name <db> \
@@ -211,7 +211,7 @@ python3 <skill_dir>/scripts/yearning_api.py raw PUT /api/v4/change-drafts/<draft
 
 1. **Never Bypass Precheck**: `submit-order` (`POST /api/v4/change-orders`) requires a valid `run_id` from `precheck` (`POST /api/v4/review-runs`) whose reviewed `sql` matches the submitted `sql` byte-for-byte.
 2. **Confirm Before State-Mutating Order Decisions**: Before executing `decide-order` (`approve`/`reject`), `execute-order`, or `withdraw-or-void`, confirm intent with the user unless explicitly instructed to execute autonomously.
-3. **Read-Only Query Isolation**: Only `SELECT` statements are permitted in `/api/v4/query-sessions/{id}/executions`. Use `precheck` + `submit-order` for all DDL/DML changes.
+3. **Read-Only Query Isolation**: Only `SELECT` (including `WITH ... SELECT`) batches—and plain `EXPLAIN SELECT` / `EXPLAIN WITH ... SELECT` on MySQL and PostgreSQL datasources for estimated plans—are permitted in `/api/v4/query-sessions/{id}/executions`. `EXPLAIN ANALYZE`/`ANALYSE`, MySQL `FORMAT=...`, PostgreSQL `EXPLAIN (...)`, and DML `EXPLAIN` are rejected with `4007`. Use `precheck` + `submit-order` for all DDL/DML changes.
 4. **Review Skills vs. Internal Experience Boundaries**: Mandatory blocking rules (`high` or `critical`, both blocking) are enforced by flow-bound Review Skills (Prompt Tools); `datasource`/`table`-scoped Internal Experience notes are non-blocking advisories (`info`/`low`/`medium`, with `global` scope retired) shared between AI Assistant (`sql_generate` / `sql_optimize`) and AI Review precheck.
 5. **Supported Engine & Capability Matrix**:
    - **Class A (Full Live Container Parity)**: `MySQL 8.0`, `PostgreSQL 14–18+`.

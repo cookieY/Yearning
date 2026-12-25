@@ -1,7 +1,7 @@
 {
   "contract_version": 1,
-  "openapi_sha": "b9d89e5accc59b5c6041abf45cf9af7f43b39272316d4f6abba08834b377f04e",
-  "zod_runtime_sha256": "fe789fdecad211243f944222655f9d50aca98ade9eb20f135e950a8316347713",
+  "openapi_sha": "42b1a683a975d863af71bcd31c1c35ec7e2f19dab8c389163c35323d0d9aed12",
+  "zod_runtime_sha256": "95ab091e8459e8c144630cb4e06a9905a470d9510b2706b80d7af06cf07c2d70",
   "operation_id": "resetUserPassword",
   "case_id": "temp-user",
   "http_status": 200,

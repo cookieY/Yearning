@@ -68,17 +68,21 @@ type AIProviderView struct {
 // AIProviderConfigurationView is the strongly-typed configuration in the admin read view:
 // three generation parameters (nil key = unconfigured = omitted in requests) + system-negotiated output mode (empty = unnegotiated).
 type AIProviderConfigurationView struct {
-	ReasoningEffort      *string  `json:"reasoning_effort,omitempty"`
-	MaxTokens            *int64   `json:"max_tokens,omitempty"`
-	ContextWindow        *int64   `json:"context_window,omitempty"`
-	Temperature          *float64 `json:"temperature,omitempty"`
-	StructuredOutputMode string   `json:"structured_output_mode,omitempty"`
-	SystemPromptProfile  *string  `json:"system_prompt_profile,omitempty"`
-	AllowedHeads         []string `json:"allowed_heads,omitempty"`
-	EnableRuleSharding   *bool    `json:"enable_rule_sharding,omitempty"`
-	SkillShardSize       *int64   `json:"skill_shard_size,omitempty"`
-	ExpShardSize         *int64   `json:"exp_shard_size,omitempty"`
-	MaxShardConcurrency  *int64   `json:"max_shard_concurrency,omitempty"`
+	ReasoningEffort                *string  `json:"reasoning_effort,omitempty"`
+	MaxTokens                      *int64   `json:"max_tokens,omitempty"`
+	ContextWindow                  *int64   `json:"context_window,omitempty"`
+	Temperature                    *float64 `json:"temperature,omitempty"`
+	StructuredOutputMode           string   `json:"structured_output_mode,omitempty"`
+	SystemPromptProfile            *string  `json:"system_prompt_profile,omitempty"`
+	AllowedHeads                   []string `json:"allowed_heads,omitempty"`
+	EnableRuleSharding             *bool    `json:"enable_rule_sharding,omitempty"`
+	ShardingStrategy               *string  `json:"sharding_strategy,omitempty"`
+	SkillShardSize                 *int64   `json:"skill_shard_size,omitempty"`
+	ExpShardSize                   *int64   `json:"exp_shard_size,omitempty"`
+	MaxShardConcurrency            *int64   `json:"max_shard_concurrency,omitempty"`
+	ShardingMinTotalRules          *int64   `json:"sharding_min_total_rules,omitempty"`
+	StripDeterministicBuiltinRules *bool    `json:"strip_deterministic_builtin_rules,omitempty"`
+	EnableStreamLoopBreaker        *bool    `json:"enable_stream_loop_breaker,omitempty"`
 }
 
 // configurationView folds the row's configuration jsonb into the strongly-typed read view (stored values
@@ -135,6 +139,11 @@ func configurationView(raw []byte) *AIProviderConfigurationView {
 		out.EnableRuleSharding = &cp
 		hasUserKey = true
 	}
+	if s, ok := provider.ValidateShardingStrategy(cfg[provider.ConfigKeyShardingStrategy]); ok {
+		cp := s
+		out.ShardingStrategy = &cp
+		hasUserKey = true
+	}
 	if n, ok := provider.ParseBoundedIntConfig(cfg[provider.ConfigKeySkillShardSize], provider.MinSkillShardSize, provider.MaxSkillShardSize); ok {
 		v := int64(n)
 		out.SkillShardSize = &v
@@ -148,6 +157,21 @@ func configurationView(raw []byte) *AIProviderConfigurationView {
 	if n, ok := provider.ParseBoundedIntConfig(cfg[provider.ConfigKeyMaxShardConcurrency], provider.MinMaxShardConcurrency, provider.MaxMaxShardConcurrency); ok {
 		v := int64(n)
 		out.MaxShardConcurrency = &v
+		hasUserKey = true
+	}
+	if n, ok := provider.ParseBoundedIntConfig(cfg[provider.ConfigKeyShardingMinTotalRules], provider.MinShardingMinTotalRules, provider.MaxShardingMinTotalRules); ok {
+		v := int64(n)
+		out.ShardingMinTotalRules = &v
+		hasUserKey = true
+	}
+	if b, ok := cfg[provider.ConfigKeyStripDeterministicBuiltinRules].(bool); ok {
+		cp := b
+		out.StripDeterministicBuiltinRules = &cp
+		hasUserKey = true
+	}
+	if b, ok := cfg[provider.ConfigKeyEnableStreamLoopBreaker].(bool); ok {
+		cp := b
+		out.EnableStreamLoopBreaker = &cp
 		hasUserKey = true
 	}
 	if !hasUserKey && out.StructuredOutputMode == "" {

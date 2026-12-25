@@ -89,6 +89,76 @@ describe("query fixture single-SELECT safety", () => {
     expect(impure.err_code).toBe(4007);
   });
 
+  it("accepts plain MySQL and PostgreSQL EXPLAIN SELECT / WITH without masking plan columns and rejects unsafe forms (Issue #1281)", async () => {
+    const plan = await execute("EXPLAIN SELECT * FROM app.users LIMIT 10");
+    expect(plan.err_code).toBe(0);
+    expect(plan.data.columns.map((column) => column.name)).toEqual([
+      "id", "select_type", "table", "partitions", "type", "possible_keys",
+      "key", "key_len", "ref", "rows", "filtered", "Extra",
+    ]);
+    expect(plan.data.rows).toHaveLength(1);
+    expect(plan.data.rows[0]?.[1]).toBe("SIMPLE");
+    expect(plan.data.rows[0]?.[2]).toBe("users");
+
+    const explainWith = await execute("EXPLAIN WITH c AS (SELECT id FROM app.users) SELECT * FROM c");
+    expect(explainWith.err_code).toBe(0);
+
+    for (const badSql of [
+      "EXPLAIN ANALYZE SELECT * FROM app.users",
+      "EXPLAIN FORMAT=JSON SELECT * FROM app.users",
+      "EXPLAIN (SELECT * FROM app.users)",
+      "EXPLAIN /*!80018 ANALYZE */ SELECT * FROM app.users",
+      "EXPLAIN UPDATE app.users SET username = 'x'",
+      "EXPLAIN app.users",
+      "EXPLAIN FOR CONNECTION 1",
+    ]) {
+      expect((await execute(badSql)).err_code).toBe(4007);
+    }
+
+    seedQueryScenario("query-flow-direct");
+    const pgSession = await post<{ id: string }>("/query-sessions", {
+      flow_id: QUERY_FIXTURE_FLOW_ID,
+      grant_id: null,
+      datasource_ids: [QUERY_FIXTURE_DS_PG_ID],
+    });
+    expect(pgSession.err_code).toBe(0);
+    const pgExplain = await post<{ columns: { name: string }[]; rows: unknown[][] }>(
+      `/query-sessions/${pgSession.data.id}/executions`,
+      {
+        datasource_id: QUERY_FIXTURE_DS_PG_ID,
+        schema_name: "public",
+        sql: "EXPLAIN SELECT * FROM public.analytics_events",
+      },
+    );
+    expect(pgExplain.err_code).toBe(0);
+    expect(pgExplain.data.columns.map((column) => column.name)).toEqual(["QUERY PLAN"]);
+    expect(pgExplain.data.rows).toHaveLength(1);
+    expect(String(pgExplain.data.rows[0]?.[0])).toContain("analytics_events");
+
+    const pgExplainWith = await post(`/query-sessions/${pgSession.data.id}/executions`, {
+      datasource_id: QUERY_FIXTURE_DS_PG_ID,
+      schema_name: "public",
+      sql: "EXPLAIN WITH c AS (SELECT id FROM public.analytics_events) SELECT * FROM c",
+    });
+    expect(pgExplainWith.err_code).toBe(0);
+
+    for (const badPgSql of [
+      "EXPLAIN ANALYZE SELECT 1",
+      "EXPLAIN ANALYSE SELECT 1",
+      "EXPLAIN (ANALYZE) SELECT 1",
+      "EXPLAIN (FORMAT JSON) SELECT 1",
+      "EXPLAIN VERBOSE SELECT 1",
+      "EXPLAIN DELETE FROM public.analytics_events",
+    ]) {
+      const badPg = await post(`/query-sessions/${pgSession.data.id}/executions`, {
+        datasource_id: QUERY_FIXTURE_DS_PG_ID,
+        schema_name: "public",
+        sql: badPgSql,
+      });
+      expect(badPg.err_code).toBe(4007);
+    }
+  });
+
   it("accepts semicolon batches and trailing semicolons, returning the LAST statement's result (F-Q-001)", async () => {
     const trailing = await execute("select id from app.users;");
     expect(trailing.err_code).toBe(0);

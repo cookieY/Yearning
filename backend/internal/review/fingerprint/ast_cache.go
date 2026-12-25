@@ -134,11 +134,9 @@ func (e *Engine) extractASTBlueprint(profile Profile, sql []byte, lex LexOutput)
 		var p *parser.Parser
 		if e.astCache != nil {
 			p = e.astCache.parsers.Get().(*parser.Parser)
+			defer e.astCache.parsers.Put(p)
 		}
 		stmts, rowAlias, err := ParseMySQLAST(p, stmtText)
-		if e.astCache != nil && p != nil {
-			e.astCache.parsers.Put(p)
-		}
 		if err == nil {
 			bp = extractMySQLSemanticBlueprint(stmts, rowAlias, lex.Tokens, leadTrim)
 			projectMySQLRender(stmts, rowAlias, lex.Tokens, leadTrim, &bp)

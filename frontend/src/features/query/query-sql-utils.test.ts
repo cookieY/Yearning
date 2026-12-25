@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   buildResultTabLabels,
   extractQueryTarget,
+  isExplainSelectStatement,
   resolveStatementSchema,
   splitSqlStatements,
 } from "./query-sql-utils";
@@ -82,5 +83,28 @@ describe("query-sql-utils", () => {
       "SELECT ';' FROM demo.accounts",
       "-- comment ;\nSELECT * FROM demo.orders",
     ]);
+  });
+
+  it("identifies EXPLAIN SELECT statements and prefixes their tab labels", () => {
+    expect(isExplainSelectStatement("EXPLAIN SELECT * FROM demo.accounts LIMIT 10")).toBe(true);
+    expect(isExplainSelectStatement("/* comment */ explain with c as (select 1) select * from c")).toBe(true);
+    expect(isExplainSelectStatement("/*!50000 EXPLAIN */ SELECT id FROM demo.accounts")).toBe(true);
+    expect(isExplainSelectStatement("SELECT * FROM demo.accounts")).toBe(false);
+    expect(extractQueryTarget("EXPLAIN SELECT * FROM demo.accounts LIMIT 10")).toEqual({
+      schema: "demo",
+      table: "accounts",
+    });
+    expect(resolveStatementSchema("EXPLAIN SELECT * FROM demo.accounts LIMIT 10", "")).toBe("demo");
+    expect(
+      buildResultTabLabels(
+        [
+          { sql: "EXPLAIN SELECT * FROM demo.accounts LIMIT 10", schemaName: "" },
+          { sql: "SELECT * FROM demo.accounts LIMIT 10", schemaName: "" },
+          { sql: "/*!50000 EXPLAIN */ SELECT id FROM demo.accounts", schemaName: "" },
+          { sql: "EXPLAIN SELECT 1", schemaName: "demo" },
+        ],
+        (index) => `Result ${String(index + 1)}`,
+      ),
+    ).toEqual(["EXPLAIN demo.accounts", "demo.accounts", "EXPLAIN demo.accounts 2", "EXPLAIN Result 4"]);
   });
 });

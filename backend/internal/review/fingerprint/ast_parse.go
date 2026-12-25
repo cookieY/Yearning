@@ -74,7 +74,9 @@ func ParseMySQLAST(p *parser.Parser, stmtText string) ([]ast.StmtNode, MySQLInse
 			}
 		}
 	}
-	return stmts, meta, nil
+	out := make([]ast.StmtNode, len(stmts))
+	copy(out, stmts)
+	return out, meta, nil
 }
 
 // QuickSyntaxShapeFromTokens normalizes literals and numbers while keeping identifier spelling,

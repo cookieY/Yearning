@@ -86,13 +86,14 @@ type ruleBudgetPlan struct {
 // ruleBatch represents one deterministic slice of skills and knowledge entries
 // scheduled to fit within ruleBudget (or solo within hardMaxRuleTokens).
 type ruleBatch struct {
-	rawSkills         []agent.SkillInjection
-	compiledSkills    []agent.SkillInjection
-	rawKnowledge      []*knowledge.Entry
-	compiledKnowledge []*knowledge.Entry
-	estimatedTokens   int
-	shardKind         ruleShardKind
-	allowedKeys       map[string]bool
+	rawSkills               []agent.SkillInjection
+	compiledSkills          []agent.SkillInjection
+	rawKnowledge            []*knowledge.Entry
+	compiledKnowledge       []*knowledge.Entry
+	estimatedTokens         int
+	shardKind               ruleShardKind
+	allowedKeys             map[string]bool
+	broadcastExemptionCount int
 }
 
 // selectBudgetEndpoint selects the governing endpoint for context-window rule

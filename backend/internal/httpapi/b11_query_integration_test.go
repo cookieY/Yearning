@@ -239,13 +239,22 @@ func TestB11SingleSelectSafetyAndPagination(t *testing.T) {
 		"update qtarget.accounts set name = 'x' where id = 1",
 		"select 1; update qtarget.accounts set name = 'x' where id = 1",
 		"with d as (delete from qtarget.accounts returning *) select * from d",
-		"explain select 1",
+		"explain analyze select 1",
+		"explain (analyze) select 1",
+		"explain (format json) select 1",
+		"explain update qtarget.accounts set name = 'x' where id = 1",
 		"select * from qtarget.accounts into outfile '/tmp/x'",
 		"select pg_sleep(10)",
 	} {
 		if code, body, _ := fx.b11ExecHTTP(t, sessionID, sql, 0, 0); code != 200 || errCode(body) != 4007 {
 			t.Fatalf("unsafe sql %q: code=%d err=%d", sql, code, errCode(body))
 		}
+	}
+	// Issue #1281: plain read-only EXPLAIN SELECT is allowed and returns the plan rows.
+	if code, body, raw := fx.b11ExecHTTP(t, sessionID, "explain select 1", 0, 0); code != 200 || errCode(body) != 0 {
+		t.Fatalf("plain explain select: %d %s", code, raw)
+	} else if rows, _ := body["data"].(map[string]any)["rows"].([]any); len(rows) == 0 {
+		t.Fatalf("plain explain select returned empty rows: %s", raw)
 	}
 	// F-Q-001: pure SELECT batch + trailing semicolon -- passes and returns the result set of the last statement.
 	code, body, raw := fx.b11ExecHTTP(t, sessionID,

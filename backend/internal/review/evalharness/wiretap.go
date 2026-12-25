@@ -138,6 +138,12 @@ func (t *WireTapTransport) RoundTrip(req *http.Request) (*http.Response, error) 
 		return nil, rerr
 	}
 	trace.StatusCode = resp.StatusCode
+	if resp.StatusCode >= 200 && resp.StatusCode < 300 &&
+		strings.Contains(strings.ToLower(resp.Header.Get("Content-Type")), "text/event-stream") {
+		resp.Body = newSSEWireTapBody(resp.Body, wc, trace, len(wc.OperationalContext) > 0)
+		resp.ContentLength = -1
+		return resp, nil
+	}
 	rawResp, berr := io.ReadAll(resp.Body)
 	_ = resp.Body.Close()
 	if berr != nil {

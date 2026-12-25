@@ -455,3 +455,68 @@ func TestMaskingAdversarialReviewRegressions(t *testing.T) {
 		t.Errorf("PG schema-qualified TABLESAMPLE dropped alias u: %v", got)
 	}
 }
+
+func TestAnalyzeMaskingPlainExplainSelectHeaderGuards(t *testing.T) {
+	vocab := []string{"id", "key", "type", "ref", "rows", "extra", "estrows", "query plan", "phone"}
+	planColSets := [][]string{
+		{"id", "select_type", "table", "partitions", "type", "possible_keys", "key", "key_len", "ref", "rows", "filtered", "Extra"},
+		{"id", "select_type", "table", "type", "possible_keys", "key", "key_len", "ref", "rows", "Extra"},
+		{"id", "estRows", "task", "access object", "operator info"},
+	}
+	for _, sql := range []string{
+		"EXPLAIN SELECT phone FROM users WHERE id = 1",
+		"EXPLAIN SELECT phone FROM users UNION SELECT phone FROM staff",
+		"EXPLAIN WITH c AS (SELECT phone FROM users) SELECT * FROM c",
+	} {
+		for _, planCols := range planColSets {
+			got := maskOfDialect(t, sql, false, vocab, planCols)
+			for i, m := range got {
+				if m {
+					t.Errorf("EXPLAIN plan column %q unexpectedly masked for %q: %v", planCols[i], sql, got)
+				}
+			}
+		}
+		// PostgreSQL plain EXPLAIN returns single-column "QUERY PLAN" (never const-table values).
+		gotPG := maskOfDialect(t, sql, true, vocab, []string{"QUERY PLAN"})
+		if len(gotPG) != 1 || gotPG[0] {
+			t.Errorf("PostgreSQL EXPLAIN QUERY PLAN unexpectedly masked for %q: %v", sql, gotPG)
+		}
+	}
+	// Unexpected PostgreSQL headers fail closed when a masking vocabulary is configured.
+	for _, badPGCols := range [][]string{{"EXPLAIN"}, {"phone"}, {"QUERY PLAN", "extra"}} {
+		got := maskOfDialect(t, "EXPLAIN SELECT phone FROM users", true, vocab, badPGCols)
+		for i, m := range got {
+			if !m {
+				t.Errorf("unexpected PG EXPLAIN column %q (%v) was not fail-closed masked: %v", badPGCols[i], badPGCols, got)
+			}
+		}
+	}
+	// Non-tabular MySQL-family outputs (MySQL 8.0.32+ global explain_format=JSON|TREE,
+	// OceanBase Query Plan, or ANALYZE headers) must fail closed when a masking vocabulary is configured.
+	for _, nonTabular := range [][]string{
+		{"EXPLAIN"},
+		{"Query Plan"},
+		{"id", "select_type", "table", "type", "rows", "r_rows", "r_filtered", "Extra"},
+		{"id", "estRows", "actRows", "task", "access object", "operator info"},
+	} {
+		got := maskOfDialect(t, "EXPLAIN SELECT phone FROM users WHERE id = 1", false, vocab, nonTabular)
+		for i, m := range got {
+			if !m {
+				t.Errorf("non-tabular EXPLAIN column %q (%v) was not fail-closed masked: %v", nonTabular[i], nonTabular, got)
+			}
+		}
+		gotEmpty := maskOfDialect(t, "EXPLAIN SELECT phone FROM users WHERE id = 1", false, nil, nonTabular)
+		for i, m := range gotEmpty {
+			if m {
+				t.Errorf("empty-vocab EXPLAIN column %q unexpectedly masked: %v", nonTabular[i], gotEmpty)
+			}
+		}
+	}
+	// Non-plain EXPLAIN FORMAT=JSON (MySQL) and EXPLAIN (FORMAT JSON) (PG) must not take the unmasked shortcut.
+	if got := maskOfDialect(t, "EXPLAIN FORMAT=JSON SELECT phone FROM users", false, vocab, []string{"phone"}); !got[0] {
+		t.Errorf("non-plain EXPLAIN FORMAT=JSON skipped masking unexpectedly: %v", got)
+	}
+	if got := maskOfDialect(t, "EXPLAIN (FORMAT JSON) SELECT phone FROM users", true, vocab, []string{"phone"}); !got[0] {
+		t.Errorf("non-plain PG EXPLAIN (FORMAT JSON) skipped masking unexpectedly: %v", got)
+	}
+}

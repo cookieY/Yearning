@@ -7,6 +7,7 @@ import (
 
 	"github.com/cookieY/YearningX/backend/internal/review/agent"
 	"github.com/cookieY/YearningX/backend/internal/review/domain"
+	"github.com/cookieY/YearningX/backend/internal/review/knowledge"
 	"github.com/cookieY/YearningX/backend/internal/review/persistence"
 	"github.com/cookieY/YearningX/backend/internal/review/privacy"
 	"github.com/cookieY/YearningX/backend/internal/review/provider"
@@ -468,10 +469,14 @@ func appendDeterministicBuiltinFindingsWithExplain(
 	}
 
 	groupCtxs := buildBuiltinGroupContextsWithExplain(groups, evidence, stageEngine, explicitExplain)
+	bypassKeys := computeExemptionBypassedBuiltins(stageSkills)
 
 	added := 0
 	for _, sk := range stageSkills {
 		key := strings.TrimSpace(sk.FindingKey)
+		if bypassKeys[key] {
+			continue
+		}
 		spec, ok := deterministicBuiltinSpecs[key]
 		if !ok {
 			continue
@@ -505,6 +510,7 @@ func appendDeterministicBuiltinFindingsWithExplain(
 
 type preAIDeterministicResult struct {
 	blocked             bool
+	findings            []mappedFinding
 	backfillEvidence    []evidenceDraft
 	backfillToolCalls   []persistence.ReviewToolCallModel
 	addedEvidence       []provider.NormalizedEvidenceRef
@@ -622,9 +628,10 @@ func (r *AgentRunner) preAIDeterministicFailFast(
 		addedSANEvRefs = append([]provider.NormalizedEvidenceRef(nil), sanEvRefs[len(pre.sanEvidenceRefs):]...)
 	}
 
-	if !stageHasBlockingFinding(preOut.findings) {
+	if !stageHasBlockingFinding(preOut.findings) || (!precondInvalid && stageHasNonBuiltinOrKnowledgeRules(in.stageSkills, in.stageKnowledge)) {
 		return preAIDeterministicResult{
 			blocked:             false,
+			findings:            append([]mappedFinding(nil), preOut.findings...),
 			backfillEvidence:    backfillOut.evidence,
 			backfillToolCalls:   backfillOut.toolCalls,
 			addedEvidence:       addedEvRefs,
@@ -636,6 +643,18 @@ func (r *AgentRunner) preAIDeterministicFailFast(
 
 	applyPreAIDeterministicBlockOutcome(in, pre, backfillOut, preOut, evRefs, precondInvalid, validityProof)
 	return preAIDeterministicResult{blocked: true}, nil
+}
+
+func stageHasNonBuiltinOrKnowledgeRules(stageSkills []agent.SkillInjection, stageKnowledge []*knowledge.Entry) bool {
+	if len(stageKnowledge) > 0 {
+		return true
+	}
+	for _, sk := range stageSkills {
+		if !strings.HasPrefix(strings.TrimSpace(sk.FindingKey), "builtin.") {
+			return true
+		}
+	}
+	return false
 }
 
 func applyPreAIDeterministicBlockOutcome(
@@ -680,23 +699,24 @@ func applyPreAIDeterministicBlockOutcome(
 		out.acceptedSummary = deterministicGuardBlockedSummary(in.outputLocale, len(out.findings))
 	}
 	out.summary = map[string]any{
-		"stage_position":       in.snap.StagePosition,
-		"datasource_id":        in.snap.DatasourceID,
-		"model_outcome":        out.outcome,
-		"provider_name":        providerNameOf(in.chain),
-		"model_name":           "deterministic_guard",
-		"fallback_count":       0,
-		"findings":             len(out.findings),
-		"tool_calls":           len(out.toolCalls),
-		"knowledge_entries":    len(in.stageKnowledge),
-		"skills":               len(in.stageSkills),
-		"rule_batches":         0,
-		"group_shards":         0,
-		"work_items":           0,
-		"evidence_unavailable": out.evidenceUnavailable,
-		"evidence_incomplete":  out.evidenceIncomplete,
-		"ai_skipped":           true,
-		"ai_skip_reason":       "deterministic_blocking_guard",
+		"stage_position":         in.snap.StagePosition,
+		"datasource_id":          in.snap.DatasourceID,
+		"model_outcome":          out.outcome,
+		"provider_name":          providerNameOf(in.chain),
+		"model_name":             "deterministic_guard",
+		"fallback_count":         0,
+		"findings":               len(out.findings),
+		"tool_calls":             len(out.toolCalls),
+		"knowledge_entries":      len(in.stageKnowledge),
+		"skills":                 len(in.stageSkills),
+		"rule_batches":           0,
+		"group_shards":           0,
+		"work_items":             0,
+		"evidence_unavailable":   out.evidenceUnavailable,
+		"evidence_incomplete":    out.evidenceIncomplete,
+		"stripped_builtin_count": in.strippedBuiltinCount,
+		"ai_skipped":             true,
+		"ai_skip_reason":         "deterministic_blocking_guard",
 	}
 	if validityProof != nil {
 		out.summary["execution_validity"] = validityProof

@@ -324,6 +324,7 @@ func (r *AgentRunner) ephemeralFreezeInjections(
 			entries = append(entries, entry)
 		}
 		knowledge.SortByDeterminism(entries)
+		entries = filterStageKnowledge(entries, groups)
 		inj.KnowledgeByStage[snap.ID] = entries
 		advisoryCaps := map[string]string{}
 		for _, entry := range entries {
@@ -414,10 +415,14 @@ func ephemeralCommitStage(s *Services, er *EphemeralRun, snap *persistence.Stage
 			Evidence: append([]string(nil), f.evidence...), CreatedAt: baseTime.Add(-time.Duration(i) * time.Microsecond),
 		})
 	}
-	// Reseal normalized context (accepted_summary/execution_validity/rule_sharding/provenance).
+	// Reseal normalized context (accepted_summary/execution_validity/rule_sharding/P0-P1 telemetry/provenance).
 	validityProof, hasValidityProof := out.summary["execution_validity"]
 	ruleSharding, hasRuleSharding := out.summary["rule_sharding"]
-	if out.acceptedSummary != "" || hasValidityProof || hasRuleSharding || len(provenance) > 0 {
+	strippedBuiltins, hasStrippedBuiltins := out.summary["stripped_builtin_count"]
+	aiSkipReason, hasAISkipReason := out.summary["ai_skip_reason"]
+	repAborted, hasRepAborted := out.summary["repetition_loop_aborted"]
+	repFallback, hasRepFallback := out.summary["repetition_loop_fallback_used"]
+	if out.acceptedSummary != "" || hasValidityProof || hasRuleSharding || hasStrippedBuiltins || hasAISkipReason || hasRepAborted || hasRepFallback || len(provenance) > 0 {
 		contextValue, oerr := openStageReviewContext(s.Crypter, er.ID, snap.StagePosition, crypto.Envelope{
 			Ciphertext: snap.NormalizedContextCiphertext,
 			Nonce:      snap.NormalizedContextNonce,
@@ -436,6 +441,18 @@ func ephemeralCommitStage(s *Services, er *EphemeralRun, snap *persistence.Stage
 		}
 		if hasRuleSharding {
 			contextValue["rule_sharding"] = ruleSharding
+		}
+		if hasStrippedBuiltins {
+			contextValue["stripped_builtin_count"] = strippedBuiltins
+		}
+		if hasAISkipReason {
+			contextValue["ai_skip_reason"] = aiSkipReason
+		}
+		if hasRepAborted {
+			contextValue["repetition_loop_aborted"] = repAborted
+		}
+		if hasRepFallback {
+			contextValue["repetition_loop_fallback_used"] = repFallback
 		}
 		contextValue["finding_provenance"] = provenance
 		env, serr := sealStageReviewContext(s.Crypter, er.ID, snap.StagePosition, contextValue)

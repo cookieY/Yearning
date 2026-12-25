@@ -11,6 +11,7 @@ import { describeQueryErrorText } from "@/features/query/query-error-text";
 import {
   buildResultTabLabels,
   extractQueryTarget,
+  isExplainSelectStatement,
   resolveStatementSchema,
   splitSqlStatements,
 } from "@/features/query/query-sql-utils";
@@ -81,11 +82,13 @@ export function useQueryExecutionTabs({
   );
   const maskedByName = useMemo(() => maskedMapFrom(columnsQuery.data), [columnsQuery.data]);
 
-  // Refresh the masked column map for tabs whose mask set hasn't populated yet.
+  // Refresh the masked column map for non-EXPLAIN tabs whose mask set hasn't populated yet.
   useEffect(() => {
     if (columnsQuery.data === undefined) return;
     setTabs((current) =>
-      current.map((item) => (item.maskedByName.size === 0 ? { ...item, maskedByName } : item)),
+      current.map((item) =>
+        item.isExplain !== true && item.maskedByName.size === 0 ? { ...item, maskedByName } : item,
+      ),
     );
   }, [activeTab, columnsQuery.data, maskedByName]);
 
@@ -176,13 +179,16 @@ export function useQueryExecutionTabs({
       (index) => t("query.result.tabTitle", { index: index + 1 }),
     );
     const firstItem = batchItems[0];
+    const maskTargetItem = batchItems.find((item) => !isExplainSelectStatement(item.sql));
     setRunError(null);
     setRunning(true);
-    if (firstItem !== undefined) {
+    if (maskTargetItem !== undefined) {
       setLastQueriedTarget({
-        schema: firstItem.schemaName,
-        table: firstItem.target.table ?? "",
+        schema: maskTargetItem.schemaName,
+        table: maskTargetItem.target.table ?? "",
       });
+    } else {
+      setLastQueriedTarget({ schema: "", table: "" });
     }
     try {
       const nextTabs: ResultTabState[] = [];
@@ -206,6 +212,7 @@ export function useQueryExecutionTabs({
             ((page as { page?: { next_cursor?: string | null } }).page?.next_cursor as string | null) ?? null,
           elapsedMs: page.elapsed_ms ?? null,
           exhausted: !((page as { page?: { has_more?: boolean } }).page?.has_more ?? false),
+          isExplain: isExplainSelectStatement(item.sql),
           maskedByName: new Map<string, boolean>(),
         };
         totalElapsedMs += tab.elapsedMs ?? 0;

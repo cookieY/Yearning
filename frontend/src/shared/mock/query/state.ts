@@ -131,6 +131,8 @@ export interface FixtureExecution {
   columns: { name: string; type: string }[];
   /** Case-folded mask flags frozen at execution time (per-run vocabulary). */
   maskFlags: boolean[];
+  /** Synthetic tabular row for plain MySQL EXPLAIN SELECT executions. */
+  explainRow?: (string | number | null)[];
   rowCount: number;
   state: "succeeded" | "failed" | "timed_out";
   failure_code: number | null;

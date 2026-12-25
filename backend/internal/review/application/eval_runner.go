@@ -333,22 +333,26 @@ type StandaloneEvalEvidence struct {
 
 // StandaloneEvalResult holds the complete in-memory result of one evaluation case.
 type StandaloneEvalResult struct {
-	RunID                 string                   `json:"run_id"`
-	State                 string                   `json:"state"`
-	ErrCode               int32                    `json:"err_code"`
-	FailureReason         string                   `json:"failure_reason"`
-	GatePassed            bool                     `json:"gate_passed"`
-	GateReasonCodes       []string                 `json:"gate_reason_codes"`
-	HighestSeverity       string                   `json:"highest_severity"`
-	StatementCount        int64                    `json:"statement_count"`
-	FingerprintGroupCount int64                    `json:"fingerprint_group_count"`
-	Findings              []FindingView            `json:"findings"`
-	ToolCalls             []StandaloneEvalToolCall `json:"tool_calls"`
-	Evidence              []StandaloneEvalEvidence `json:"evidence"`
-	Usage                 StandaloneEvalUsage      `json:"usage"`
-	Summary               string                   `json:"summary"`
-	LatencyMS             int64                    `json:"latency_ms"`
-	ShardingTelemetry     *RuleShardingTelemetry   `json:"sharding_telemetry,omitempty"`
+	RunID                      string                   `json:"run_id"`
+	State                      string                   `json:"state"`
+	ErrCode                    int32                    `json:"err_code"`
+	FailureReason              string                   `json:"failure_reason"`
+	GatePassed                 bool                     `json:"gate_passed"`
+	GateReasonCodes            []string                 `json:"gate_reason_codes"`
+	HighestSeverity            string                   `json:"highest_severity"`
+	StatementCount             int64                    `json:"statement_count"`
+	FingerprintGroupCount      int64                    `json:"fingerprint_group_count"`
+	Findings                   []FindingView            `json:"findings"`
+	ToolCalls                  []StandaloneEvalToolCall `json:"tool_calls"`
+	Evidence                   []StandaloneEvalEvidence `json:"evidence"`
+	Usage                      StandaloneEvalUsage      `json:"usage"`
+	Summary                    string                   `json:"summary"`
+	LatencyMS                  int64                    `json:"latency_ms"`
+	StrippedBuiltinCount       int                      `json:"stripped_builtin_count,omitempty"`
+	AISkipReason               string                   `json:"ai_skip_reason,omitempty"`
+	RepetitionLoopAborted      bool                     `json:"repetition_loop_aborted,omitempty"`
+	RepetitionLoopFallbackUsed bool                     `json:"repetition_loop_fallback_used,omitempty"`
+	ShardingTelemetry          *RuleShardingTelemetry   `json:"sharding_telemetry,omitempty"`
 }
 
 // StandaloneEvalRunner executes reviews strictly in memory using the production AgentRunner.
@@ -472,7 +476,8 @@ func (e *StandaloneEvalRunner) RunCase(ctx context.Context, in StandaloneEvalCas
 			LatencyMS: time.Since(start).Milliseconds(),
 		}, nil
 	}
-	e.runner.ExecuteEphemeralRun(ctx, er)
+	wireRunID := deterministicUUIDv4("revieweval-run-v1", in.FlowKey, string(in.SQL), targetDB, ResolveOutputLocale(locale))
+	e.runner.ExecuteEphemeralRun(context.WithValue(ctx, wireRunIDContextKey{}, wireRunID), er)
 	res, err := e.buildResult(er, time.Since(start))
 	if err != nil {
 		return nil, err
@@ -652,6 +657,10 @@ func (e *StandaloneEvalRunner) buildResult(er *EphemeralRun, elapsed time.Durati
 	reasonCodes := make([]string, len(view.Gate.ReasonCodes))
 	copy(reasonCodes, view.Gate.ReasonCodes)
 	var shardingTel *RuleShardingTelemetry
+	strippedBuiltinCount := 0
+	aiSkipReason := ""
+	repetitionLoopAborted := false
+	repetitionLoopFallbackUsed := false
 	for _, sn := range snapshots {
 		env, ok := er.ContextEnvelopes[sn.ID]
 		if !ok {
@@ -663,6 +672,18 @@ func (e *StandaloneEvalRunner) buildResult(er *EphemeralRun, elapsed time.Durati
 			}
 		}
 		if ctxMap, cerr := openStageReviewContext(e.svc.Crypter, er.ID, sn.StagePosition, env); cerr == nil {
+			if n, ok := intFromStageContextValue(ctxMap["stripped_builtin_count"]); ok {
+				strippedBuiltinCount += n
+			}
+			if s, ok := ctxMap["ai_skip_reason"].(string); ok && s != "" && aiSkipReason == "" {
+				aiSkipReason = s
+			}
+			if b, ok := ctxMap["repetition_loop_aborted"].(bool); ok && b {
+				repetitionLoopAborted = true
+			}
+			if b, ok := ctxMap["repetition_loop_fallback_used"].(bool); ok && b {
+				repetitionLoopFallbackUsed = true
+			}
 			if rawTel, exists := ctxMap["rule_sharding"]; exists && rawTel != nil {
 				if b, merr := json.Marshal(rawTel); merr == nil {
 					var parsed RuleShardingTelemetry
@@ -678,6 +699,27 @@ func (e *StandaloneEvalRunner) buildResult(er *EphemeralRun, elapsed time.Durati
 		GatePassed: view.Gate.Passed, GateReasonCodes: reasonCodes, HighestSeverity: highest,
 		StatementCount: view.StatementCount, FingerprintGroupCount: view.FingerprintGroupCount,
 		Findings: findingViews, ToolCalls: tcViews, Evidence: evViews, Usage: usage, Summary: summary,
-		LatencyMS: elapsed.Milliseconds(), ShardingTelemetry: shardingTel,
+		LatencyMS: elapsed.Milliseconds(), StrippedBuiltinCount: strippedBuiltinCount,
+		AISkipReason: aiSkipReason, RepetitionLoopAborted: repetitionLoopAborted,
+		RepetitionLoopFallbackUsed: repetitionLoopFallbackUsed, ShardingTelemetry: shardingTel,
 	}, nil
+}
+
+func intFromStageContextValue(raw any) (int, bool) {
+	switch v := raw.(type) {
+	case json.Number:
+		n, err := v.Int64()
+		if err != nil {
+			return 0, false
+		}
+		return int(n), true
+	case float64:
+		return int(v), true
+	case int:
+		return v, true
+	case int64:
+		return int(v), true
+	default:
+		return 0, false
+	}
 }

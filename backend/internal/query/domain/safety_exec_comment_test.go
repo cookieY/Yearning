@@ -17,6 +17,13 @@ func TestCheckSingleSelectExecutableCommentBypass(t *testing.T) {
 		"select 1 /*M!100100 , sleep(10) */",
 		"select 1 /*!50000 , sleep(10) */",
 		"select 1 /*!50000 into outfile '/tmp/x' */",
+		"EXPLAIN /*!80018 ANALYZE */ SELECT 1",
+		"EXPLAIN /*M!100000 ANALYZE */ SELECT 1",
+		"EXPLAIN /*! ANALYZE */ SELECT 1",
+		"EXPLAIN /*!50000 FORMAT=JSON */ SELECT 1",
+		"EXPLAIN /*! FOR CONNECTION 1 */",
+		"EXPLAIN SELECT 1 /*! , sleep(10) */",
+		"EXPLAIN SELECT 1 /*! into outfile '/tmp/x' */",
 	}
 	for _, sql := range bad {
 		if err := CheckSingleSelect(sql, false); err == nil {
@@ -29,6 +36,7 @@ func TestCheckSingleSelectExecutableCommentBypass(t *testing.T) {
 	}{
 		{"select 1 /* ordinary */", false},
 		{"select 1 /*+ MAX_EXECUTION_TIME(1000) */", false},
+		{"EXPLAIN /* ANALYZE */ SELECT 1", false},
 		// PostgreSQL family: `/*!` is an ordinary comment not executed by the server, so its body is not scanned.
 		{"select 1 /*! , pg_sleep(10) */", true},
 		{"select 1 /*!50000 , pg_sleep(10) */", true},
