@@ -57,10 +57,16 @@ var ErrUnterminated = errors.New("fingerprint: unterminated literal or comment")
 
 // multiCharOps are multi-character operators matched longest-first.
 var multiCharOps = []string{
-	"<=>", "!<=", "!>=", "->>", "#>>", "@?", "~~*", "!~~", "!~~*",
+	"<=>", "!<=", "!>=", "->>", "#>>", "@?", "!~~*", "~~*", "!~~",
 	"<<=", ">>=", "::", "#-", "#?",
 	"<=", ">=", "<>", "!=", "==", ":=", "=>", "->", "||", "&&", ">>", "<<",
 	"@>", "<@", "~~", "#>", "%%",
+}
+
+// pgMultiCharOps are PostgreSQL-only multi-character operators (regex and JSONB key existence)
+// matched after multiCharOps so longer shared prefixes such as "!~~*" / "!~~" take precedence.
+var pgMultiCharOps = []string{
+	"!~*", "!~", "~*", "?|", "?&",
 }
 
 // singleCharOps are single-character punctuation.
@@ -241,7 +247,7 @@ func tokenizeOnce(sql []byte, flags DialectFlags) (LexOutput, error) {
 			out.Tokens = append(out.Tokens, tok)
 			i = next
 		default:
-			op, size := scanPunct(sql, i)
+			op, size := scanPunct(sql, i, flags)
 			if size == 0 {
 				return LexOutput{}, fmt.Errorf("fingerprint: unclassifiable byte %#x at offset %d", b, i)
 			}
@@ -586,11 +592,18 @@ func scanWord(sql []byte, start int) (Token, int, error) {
 
 // scanPunct matches operators/punctuation; returns (text, byteCount), or 0 length on no match.
 // Zero-allocation path: byte-by-byte comparison.
-func scanPunct(sql []byte, start int) (string, int) {
+func scanPunct(sql []byte, start int, flags DialectFlags) (string, int) {
 	rest := sql[start:]
 	for _, op := range multiCharOps {
 		if matchOp(rest, op) {
 			return op, len(op)
+		}
+	}
+	if flags.DoubleQuoteIdent {
+		for _, op := range pgMultiCharOps {
+			if matchOp(rest, op) {
+				return op, len(op)
+			}
 		}
 	}
 	for i := 0; i < len(singleCharOps); i++ {

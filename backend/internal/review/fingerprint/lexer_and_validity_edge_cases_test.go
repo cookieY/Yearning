@@ -731,3 +731,42 @@ func TestAlterModifyAndFirstAfterParseCleanly(t *testing.T) {
 		}
 	}
 }
+
+func TestTokenize_PostgresRegexAndJSONBOperators(t *testing.T) {
+	pgFlags := Profile{Engine: "postgresql", Mode: "postgresql"}.Flags()
+	mysqlFlags := Profile{Engine: "mysql", Mode: "mysql"}.Flags()
+
+	pgOps := []string{"~*", "!~", "!~*", "?|", "?&", "!~~*", "!~~", "~~*", "~~"}
+	for _, op := range pgOps {
+		sql := "SELECT a " + op + " b"
+		lex, err := Tokenize([]byte(sql), pgFlags)
+		if err != nil {
+			t.Fatalf("Tokenize(pg, %q) failed: %v", sql, err)
+		}
+		if len(lex.Tokens) != 4 || lex.Tokens[2].Kind != TokPunct || lex.Tokens[2].Text != op {
+			t.Fatalf("Tokenize(pg, %q) got tokens %+v, want single TokPunct %q at index 2", sql, lex.Tokens, op)
+		}
+	}
+
+	mysqlCases := []struct {
+		sql  string
+		want []string
+	}{
+		{sql: "SELECT !~1", want: []string{"select", "!", "~", "1"}},
+		{sql: "SELECT a ?| 1", want: []string{"select", "a", "?", "|", "1"}},
+	}
+	for _, tc := range mysqlCases {
+		lex, err := Tokenize([]byte(tc.sql), mysqlFlags)
+		if err != nil {
+			t.Fatalf("Tokenize(mysql, %q) failed: %v", tc.sql, err)
+		}
+		if len(lex.Tokens) != len(tc.want) {
+			t.Fatalf("Tokenize(mysql, %q) got %d tokens (%+v), want %v", tc.sql, len(lex.Tokens), lex.Tokens, tc.want)
+		}
+		for i, w := range tc.want {
+			if lex.Tokens[i].Text != w {
+				t.Fatalf("Tokenize(mysql, %q) token[%d]=%q, want %q", tc.sql, i, lex.Tokens[i].Text, w)
+			}
+		}
+	}
+}

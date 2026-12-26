@@ -609,3 +609,157 @@ func TestTurnPrivacySession_AnonymizeKnowledgeEntryText(t *testing.T) {
 		t.Fatalf("expected 6003 ASSISTANT_ANONYMIZATION_FAILED, got: %v", err)
 	}
 }
+
+func TestValidateAndRestoreSQL_NoSpaceBeforeFunctionCallParen(t *testing.T) {
+	sess := privacy.NewTurnPrivacySession()
+	defer sess.ZeroAndRelease()
+
+	_, err := sess.RegisterSchema("shop")
+	if err != nil {
+		t.Fatalf("RegisterSchema: %v", err)
+	}
+	_, err = sess.RegisterTable("shop", "customers")
+	if err != nil {
+		t.Fatalf("RegisterTable customers: %v", err)
+	}
+	_, err = sess.RegisterTable("shop", "orders")
+	if err != nil {
+		t.Fatalf("RegisterTable orders: %v", err)
+	}
+	_, err = sess.RegisterColumn("shop", "customers", "country")
+	if err != nil {
+		t.Fatalf("RegisterColumn country: %v", err)
+	}
+	_, err = sess.RegisterColumn("shop", "orders", "customer_id")
+	if err != nil {
+		t.Fatalf("RegisterColumn customer_id: %v", err)
+	}
+	_, err = sess.RegisterColumn("shop", "orders", "total_cents")
+	if err != nil {
+		t.Fatalf("RegisterColumn total_cents: %v", err)
+	}
+	if _, err = sess.RegisterValue(privacy.ValString, "US"); err != nil {
+		t.Fatalf("RegisterValue US: %v", err)
+	}
+	if _, err = sess.RegisterValue(privacy.ValString, "CN"); err != nil {
+		t.Fatalf("RegisterValue CN: %v", err)
+	}
+
+	mysqlProf := fingerprint.Profile{Engine: "mysql", Mode: "mysql"}
+	pgProf := fingerprint.Profile{Engine: "postgresql", Mode: "postgresql"}
+
+	cases := []struct {
+		name    string
+		profile fingerprint.Profile
+		sql     string
+		want    string
+	}{
+		{
+			name:    "mysql_issue_1282_count_star",
+			profile: mysqlProf,
+			sql:     "SELECT column_1, COUNT(*) AS customer_count FROM schema_1.table_1 GROUP BY column_1",
+			want:    "SELECT `country`, COUNT(*) AS `customer_count` FROM `shop`.`customers` GROUP BY `country`",
+		},
+		{
+			name:    "mysql_issue_1282_sum_column",
+			profile: mysqlProf,
+			sql:     "SELECT column_2, SUM(column_3) AS sum_total FROM schema_1.table_2 GROUP BY column_2",
+			want:    "SELECT `customer_id`, SUM(`total_cents`) AS `sum_total` FROM `shop`.`orders` GROUP BY `customer_id`",
+		},
+		{
+			name:    "mysql_spaced_input_round_trip",
+			profile: mysqlProf,
+			sql:     "SELECT column_1 , COUNT ( * ) AS customer_count FROM schema_1 . table_1 GROUP BY column_1",
+			want:    "SELECT `country`, COUNT(*) AS `customer_count` FROM `shop`.`customers` GROUP BY `country`",
+		},
+		{
+			name:    "mysql_builtin_nested_and_zero_arg_functions",
+			profile: mysqlProf,
+			sql:     "SELECT COALESCE(SUM(column_3), 0), AVG(column_3), MIN(column_3), MAX(column_3), NOW(), CAST(column_3 AS DECIMAL(10, 2)), LOWER(column_1), SUBSTRING(column_1, 1, 1) FROM schema_1.table_2",
+			want:    "SELECT COALESCE(SUM(`total_cents`), 0), AVG(`total_cents`), MIN(`total_cents`), MAX(`total_cents`), NOW(), CAST(`total_cents` AS DECIMAL(10, 2)), LOWER(`country`), SUBSTRING(`country`, 1, 1) FROM `shop`.`orders`",
+		},
+		{
+			name:    "mysql_window_function_keeps_over_space",
+			profile: mysqlProf,
+			sql:     "SELECT column_2, ROW_NUMBER() OVER (PARTITION BY column_1 ORDER BY column_2 DESC) AS rn FROM schema_1.table_2",
+			want:    "SELECT `customer_id`, ROW_NUMBER() OVER (PARTITION BY `country` ORDER BY `customer_id` DESC) AS `rn` FROM `shop`.`orders`",
+		},
+		{
+			name:    "pg_filter_and_type_cast",
+			profile: pgProf,
+			sql:     "SELECT COUNT(*) FILTER (WHERE column_1 = :val_str_1), column_1::VARCHAR(64) FROM schema_1.table_1",
+			want:    `SELECT COUNT(*) FILTER (WHERE "country" = 'US'), "country"::VARCHAR(64) FROM "shop"."customers"`,
+		},
+		{
+			name:    "mysql_create_table_parameterized_types",
+			profile: mysqlProf,
+			sql:     "CREATE TABLE table_1 (column_1 VARCHAR(64), column_3 DECIMAL(10, 2))",
+			want:    "CREATE TABLE `customers` (`country` VARCHAR(64), `total_cents` DECIMAL(10, 2))",
+		},
+		{
+			name:    "mysql_clause_and_operator_keywords_keep_space",
+			profile: mysqlProf,
+			sql:     "SELECT column_1 FROM schema_1.table_1 WHERE column_1 IN (:val_str_1, :val_str_2) AND (column_2 > 0 OR NOT (column_2 = 1))",
+			want:    "SELECT `country` FROM `shop`.`customers` WHERE `country` IN ('US', 'CN') AND (`customer_id` > 0 OR NOT (`customer_id` = 1))",
+		},
+		{
+			name:    "mysql_exists_subquery_keeps_space",
+			profile: mysqlProf,
+			sql:     "SELECT column_1 FROM schema_1.table_1 WHERE EXISTS (SELECT 1 FROM schema_1.table_2 WHERE column_2 = 1)",
+			want:    "SELECT `country` FROM `shop`.`customers` WHERE EXISTS (SELECT 1 FROM `shop`.`orders` WHERE `customer_id` = 1)",
+		},
+		{
+			name:    "pg_regex_operators_preserved",
+			profile: pgProf,
+			sql:     "SELECT column_1 FROM schema_1.table_1 WHERE column_1 ~* :val_str_1 AND column_1 !~ :val_str_2 AND column_1 !~* :val_str_1",
+			want:    `SELECT "country" FROM "shop"."customers" WHERE "country" ~* 'US' AND "country" !~ 'CN' AND "country" !~* 'US'`,
+		},
+		{
+			name:    "pg_jsonb_ops_and_array_brackets",
+			profile: pgProf,
+			sql:     "SELECT column_1[1], column_1::TEXT[], column_1::VARCHAR(64)[] FROM schema_1.table_1 WHERE column_1 ?| ARRAY[:val_str_1, :val_str_2] AND column_1 ?& ARRAY[:val_str_1]",
+			want:    `SELECT "country"[1], "country"::TEXT[], "country"::VARCHAR(64)[] FROM "shop"."customers" WHERE "country" ?| ARRAY['US', 'CN'] AND "country" ?& ARRAY['US']`,
+		},
+		{
+			name:    "mysql_insert_function_no_space",
+			profile: mysqlProf,
+			sql:     "SELECT INSERT(column_1, 1, 1, :val_str_1) FROM schema_1.table_1",
+			want:    "SELECT INSERT(`country`, 1, 1, 'US') FROM `shop`.`customers`",
+		},
+		{
+			name:    "mysql_insert_into_keeps_space",
+			profile: mysqlProf,
+			sql:     "INSERT INTO schema_1.table_1 (column_1) VALUES (:val_str_1)",
+			want:    "INSERT INTO `shop`.`customers` (`country`) VALUES ('US')",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			res, err := privacy.ValidateAndRestoreSQL(sess, tc.sql, tc.profile)
+			if err != nil {
+				t.Fatalf("ValidateAndRestoreSQL failed: %v", err)
+			}
+			if res.RestoredSQL != tc.want {
+				t.Fatalf("RestoredSQL mismatch:\ngot:  %s\nwant: %s", res.RestoredSQL, tc.want)
+			}
+			if tc.profile.IsPostgres() {
+				if _, err := fingerprint.ParsePostgresAST(res.RestoredSQL); err != nil {
+					t.Fatalf("ParsePostgresAST rejected restored SQL %q: %v", res.RestoredSQL, err)
+				}
+			} else {
+				if _, _, err := fingerprint.ParseMySQLAST(nil, res.RestoredSQL); err != nil {
+					t.Fatalf("ParseMySQLAST rejected restored SQL %q: %v", res.RestoredSQL, err)
+				}
+			}
+		})
+	}
+
+	t.Run("mysql_question_pipe_still_rejected_as_unbound_param", func(t *testing.T) {
+		_, err := privacy.ValidateAndRestoreSQL(sess, "SELECT column_1 FROM schema_1.table_1 WHERE column_1 ?| :val_str_1", mysqlProf)
+		var de *domain.Error
+		if !errors.As(err, &de) || de.Code != domain.CodeAssistantSQLRestorationInvalid {
+			t.Fatalf("expected 6004 ASSISTANT_SQL_RESTORATION_INVALID, got %v", err)
+		}
+	})
+}

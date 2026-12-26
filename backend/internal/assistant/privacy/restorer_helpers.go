@@ -516,13 +516,71 @@ func formatTokenStreamSQL(tokens []string) string {
 }
 
 func needsSpaceBetween(prev, curr string) bool {
-	if curr == "," || curr == ";" || curr == ")" || curr == "." || prev == "." || prev == "(" {
+	if curr == "," || curr == ";" || curr == ")" || curr == "]" || curr == "." || prev == "." || prev == "(" || prev == "[" {
 		return false
 	}
 	if prev == "::" || curr == "::" {
 		return false
 	}
+	// Omit spaces between SQL function/data-type names and "(" (MySQL requires it unless IGNORE_SPACE is enabled).
+	if curr == "(" && isFunctionOrTypeBeforeOpenParen(prev) {
+		return false
+	}
+	// Omit spaces before "[" for PostgreSQL array constructors, types, and subscripts (e.g., TEXT[], ARRAY[...], "col"[1]).
+	if curr == "[" && (prev == ")" || prev == "]" || isQuotedSQLIdent(prev) || isFunctionOrTypeBeforeOpenParen(prev)) {
+		return false
+	}
 	return true
+}
+
+func isQuotedSQLIdent(s string) bool {
+	return len(s) >= 2 && ((s[0] == '"' && s[len(s)-1] == '"') || (s[0] == '`' && s[len(s)-1] == '`'))
+}
+
+func isFunctionOrTypeBeforeOpenParen(prev string) bool {
+	return isUnquotedSQLWord(prev) && !keepsSpaceBeforeOpenParen(strings.ToLower(prev))
+}
+
+func isUnquotedSQLWord(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		isLetter := (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_'
+		isDigit := c >= '0' && c <= '9'
+		if i == 0 && !isLetter {
+			return false
+		}
+		if !isLetter && !isDigit {
+			return false
+		}
+	}
+	return true
+}
+
+// keepsSpaceBeforeOpenParen reports whether an unquoted SQL clause/operator/modifier keyword
+// keeps a space before "(". Functions, parameterized data types, LEFT/RIGHT/IF/ARRAY/INTERVAL
+// are intentionally excluded so calls like COUNT(*) and VARCHAR(64) stay compact.
+func keepsSpaceBeforeOpenParen(low string) bool {
+	switch low {
+	case "select", "from", "where", "into", "values", "update", "set", "delete",
+		"create", "alter", "drop", "table", "index", "unique", "concurrently", "view",
+		"with", "recursive", "as", "distinct", "all", "on", "using", "join", "inner",
+		"full", "outer", "cross", "natural", "and", "or", "not", "in", "exists",
+		"between", "like", "ilike", "is", "null", "true", "false", "group", "by",
+		"having", "order", "asc", "desc", "nulls", "first", "last", "limit", "offset",
+		"fetch", "next", "rows", "only", "union", "intersect", "except", "case", "when",
+		"then", "else", "end", "primary", "key", "foreign", "references", "constraint",
+		"default", "check", "add", "column", "modify", "change", "rename", "to",
+		"returning", "conflict", "do", "nothing", "duplicate", "over", "partition",
+		"filter", "within", "any", "some", "lateral", "window", "btree", "hash", "gin",
+		"gist", "generated", "always", "stored", "virtual", "identity", "auto_increment",
+		"cascade", "restrict", "after", "before", "comment", "collate", "charset",
+		"engine", "unsigned", "zerofill":
+		return true
+	}
+	return false
 }
 
 func isAllowedStructuralNumber(num string, toks []fingerprint.Token, idx int) bool {
