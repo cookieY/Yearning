@@ -469,7 +469,7 @@ func (s *Services) ReplaceAIProvider(ctx context.Context, id string, in ReplaceA
 		}
 		// Key rotation also triggers re-probing (M1); the probe validates the effective configuration
 		// that will be persisted (M2: use explicitly supplied config if present, otherwise retain existing).
-		if pre.ID != "" && (pre.Enabled != in.Enabled || configChanged(pre, in) || in.APIKey != "") {
+		if pre.ID != "" && (pre.Enabled != in.Enabled || configChanged(pre, in) || in.APIKey != "" || missingNegotiatedOutputMode(pre.Configuration)) {
 			probeKey := in.APIKey
 			if probeKey == "" && len(pre.SecretCiphertext) > 0 {
 				plain, err := s.Crypter.OpenColumn(crypto.PurposeProviderSecret, crypto.ColumnRef{

@@ -15,11 +15,11 @@ export function AppProviders({ children }: { children: ReactNode }) {
     <ErrorBoundary>
       <ThemeProvider>
         <QueryClientProvider client={queryClient}>
-          {/* The header is a floating card pinned to the viewport top and
-              carries the global controls at its right edge. PositionedToaster
-              places top-right toasts at top-[68px] (below the 4px margin + 48px
-              control row + gap) so feedback never overlaps the header actions. */}
-          <PositionedToaster manager={appToastManager} position="top-right">
+          {/* The header is a floating card pinned to the viewport top with
+              account controls on the right. PositionedToaster places toasts at
+              top-center (top-[68px], below the header) so feedback never
+              overlaps the account menu or right-aligned page actions. */}
+          <PositionedToaster manager={appToastManager} position="top-center">
             <TooltipProvider>
               <SessionProvider>{children}</SessionProvider>
             </TooltipProvider>

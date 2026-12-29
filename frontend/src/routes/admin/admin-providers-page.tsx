@@ -321,7 +321,7 @@ export default function AdminProvidersPage() {
               ref={providersBodyRef}
               aria-busy={query.isFetching && query.isPlaceholderData}
               className={cn(
-                "grid grid-cols-1 gap-3 transition-opacity duration-150 ease-out sm:grid-cols-2 lg:grid-cols-4",
+                "grid grid-cols-1 gap-3 transition-opacity duration-150 ease-out sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4",
                 query.isFetching && query.isPlaceholderData && "opacity-60",
               )}
             >

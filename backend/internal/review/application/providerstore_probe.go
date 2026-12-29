@@ -7,7 +7,9 @@ import (
 	"fmt"
 	"math"
 	"sort"
+	"time"
 
+	"go.uber.org/zap"
 	"gorm.io/gorm"
 
 	"github.com/cookieY/YearningX/backend/internal/crypto"
@@ -361,8 +363,17 @@ func (s *Services) probeCandidate(ctx context.Context, ep provider.Endpoint) (st
 	if err != nil {
 		return "", fmt.Errorf("%w: dial: %v", &domain.Error{Code: 2011, Name: "AI_PROVIDER_FAILED"}, err)
 	}
+	start := time.Now()
 	mode, err := adapter.NegotiateOutputMode(ctx)
+	durationMS := time.Since(start).Milliseconds()
 	if err != nil {
+		zap.L().Warn("ai provider probe failed",
+			zap.String("provider_name", ep.Name),
+			zap.String("model_name", ep.ModelName),
+			zap.String("prompt_profile", ep.EffectivePromptProfile()),
+			zap.Int64("duration_ms", durationMS),
+			zap.Error(err),
+		)
 		// section 18.75-A: preserve the upstream rejection reason (HTTP status and error response snapshot) —
 		// errors.As still unwraps domain.Error(2011), and Detail reaches the operator form via the response envelope.
 		detail := probeUpstreamDetail(err)
@@ -370,6 +381,13 @@ func (s *Services) probeCandidate(ctx context.Context, ep provider.Endpoint) (st
 			Code: 2011, Name: "AI_PROVIDER_FAILED", Detail: detail,
 		}, err)
 	}
+	zap.L().Info("ai provider probe completed",
+		zap.String("provider_name", ep.Name),
+		zap.String("model_name", ep.ModelName),
+		zap.String("prompt_profile", ep.EffectivePromptProfile()),
+		zap.String("negotiated_mode", mode),
+		zap.Int64("duration_ms", durationMS),
+	)
 	return mode, nil
 }
 
@@ -396,16 +414,80 @@ func probeUpstreamDetail(err error) string {
 	return detail
 }
 
-// configChanged reports whether an enabled configuration has changed (triggering a re-probe).
-// S008 Param-04: an explicitly provided configuration (including an empty object {} = clear all user
-// overrides) must trigger a real change check — nil check replaces len > 0 so an empty override is no
-// longer mistaken for "unmodified" and skipped for probing; omission (nil) = retain existing (continuing M2 semantics).
-func configChanged(row replaceProviderRow, in ReplaceAIProviderInput) bool {
-	if row.Name != in.Name || row.BaseURL != in.BaseURL || row.ModelName != in.ModelName ||
-		row.SelectionPriority != in.SelectionPriority {
+var probeRelevantConfigKeys = []string{
+	"system_prompt_profile",
+	"max_tokens",
+	"context_window",
+	"temperature",
+	"reasoning_effort",
+	provider.ConfigKeyEnableStreamLoopBreaker,
+}
+
+func configNumericFloat64(v any) (float64, bool) {
+	switch n := v.(type) {
+	case float64:
+		return n, true
+	case float32:
+		return float64(n), true
+	case int:
+		return float64(n), true
+	case int32:
+		return float64(n), true
+	case int64:
+		return float64(n), true
+	case json.Number:
+		f, err := n.Float64()
+		return f, err == nil
+	default:
+		return 0, false
+	}
+}
+
+func probeConfigValueEqual(a, b any) bool {
+	if a == nil && b == nil {
 		return true
 	}
-	return in.Configuration != nil
+	if a == nil || b == nil {
+		return false
+	}
+	if af, aok := configNumericFloat64(a); aok {
+		bf, bok := configNumericFloat64(b)
+		return bok && af == bf
+	}
+	return a == b
+}
+
+// configChanged reports whether probe-relevant endpoint fields or settings changed (triggering a re-probe).
+// S008 Param-04: an explicitly provided configuration (including an empty object {} = clear all user
+// overrides) triggers a re-probe when output mode is not yet negotiated or when probe-relevant keys change;
+// omission (nil) retains existing settings without re-probing.
+func configChanged(row replaceProviderRow, in ReplaceAIProviderInput) bool {
+	if row.ProviderKind != in.ProviderKind || row.BaseURL != in.BaseURL || row.ModelName != in.ModelName {
+		return true
+	}
+	if in.Configuration == nil {
+		return false
+	}
+	if missingNegotiatedOutputMode(row.Configuration) {
+		return true
+	}
+	existing := decodeConfiguration(row.Configuration)
+	next := sanitizeProviderConfiguration(in.Configuration)
+	for _, key := range probeRelevantConfigKeys {
+		if !probeConfigValueEqual(existing[key], next[key]) {
+			return true
+		}
+	}
+	return false
+}
+
+func missingNegotiatedOutputMode(raw []byte) bool {
+	existing := decodeConfiguration(raw)
+	if existing == nil {
+		return true
+	}
+	mode, _ := existing[provider.ConfigKeyOutputMode].(string)
+	return mode == ""
 }
 
 // effectiveConfiguration returns the effective configuration: use explicitly provided config if non-nil, otherwise retain existing.

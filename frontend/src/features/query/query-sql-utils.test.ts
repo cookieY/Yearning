@@ -107,4 +107,25 @@ describe("query-sql-utils", () => {
       ),
     ).toEqual(["EXPLAIN demo.accounts", "demo.accounts", "EXPLAIN demo.accounts 2", "EXPLAIN Result 4"]);
   });
+
+  it("skips CTE references so CTE-only outer SELECTs resolve to their underlying table", () => {
+    const cteSql = "WITH cte AS (SELECT id, name AS alias_name FROM demo.accounts) SELECT id, alias_name FROM cte";
+    expect(extractQueryTarget(cteSql)).toEqual({ schema: "demo", table: "accounts" });
+    expect(resolveStatementSchema(cteSql, "")).toBe("demo");
+
+    const recursiveSql = "WITH RECURSIVE tree AS (SELECT id FROM demo.accounts) SELECT * FROM tree";
+    expect(extractQueryTarget(recursiveSql)).toEqual({ schema: "demo", table: "accounts" });
+    expect(resolveStatementSchema(recursiveSql, "")).toBe("demo");
+
+    const explainCteSql = "EXPLAIN WITH cte AS (SELECT id FROM demo.accounts) SELECT * FROM cte";
+    expect(extractQueryTarget(explainCteSql)).toEqual({ schema: "demo", table: "accounts" });
+    expect(resolveStatementSchema(explainCteSql, "")).toBe("demo");
+
+    const explainAnalyzeCte = "EXPLAIN ANALYZE WITH cte AS (SELECT id FROM demo.accounts) SELECT * FROM cte";
+    expect(extractQueryTarget(explainAnalyzeCte)).toEqual({ schema: "demo", table: "accounts" });
+    const explainOptionsCte = "EXPLAIN (FORMAT JSON, ANALYZE) WITH cte AS (SELECT id FROM demo.accounts) SELECT * FROM cte";
+    expect(extractQueryTarget(explainOptionsCte)).toEqual({ schema: "demo", table: "accounts" });
+    const malformedExplain = "EXPLAIN; WITH cte AS (SELECT id FROM demo.accounts) SELECT * FROM cte";
+    expect(extractQueryTarget(malformedExplain)).toEqual({ schema: null, table: "cte" });
+  });
 });

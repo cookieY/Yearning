@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 func modeTestEndpoint(base string) Endpoint {
@@ -330,4 +331,114 @@ func TestReviewStructuredTruncatedRepairCompactsPromptAndWrapsErrOutputTruncated
 	if !strings.Contains(requests[1].Messages[3].Content, "truncated") {
 		t.Fatalf("expected truncation instruction in repair prompt, got %q", requests[1].Messages[3].Content)
 	}
+}
+
+func TestNegotiateOutputModeProbeBounds(t *testing.T) {
+	t.Run("caps_large_max_tokens_and_preserves_small_or_omitted", func(t *testing.T) {
+		cases := []struct {
+			name string
+			cfg  map[string]any
+			want int
+		}{
+			{name: "caps_8192_to_1024", cfg: map[string]any{"max_tokens": 8192.0}, want: 1024},
+			{name: "keeps_512", cfg: map[string]any{"max_tokens": 512.0}, want: 512},
+			{name: "omits_when_unset", cfg: nil, want: 0},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				got := -1
+				srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					var req struct {
+						MaxTokens int `json:"max_tokens"`
+					}
+					if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+						t.Fatalf("decode req: %v", err)
+					}
+					got = req.MaxTokens
+					_ = json.NewEncoder(w).Encode(validChatBody())
+				}))
+				defer srv.Close()
+				mode, err := modeTestAdapter(t, srv, tc.cfg).NegotiateOutputMode(context.Background())
+				if err != nil {
+					t.Fatalf("NegotiateOutputMode: %v", err)
+				}
+				if mode != OutputModeJSONSchema || got != tc.want {
+					t.Fatalf("mode=%q max_tokens=%d, want %d", mode, got, tc.want)
+				}
+			})
+		}
+	})
+
+	t.Run("skips_schema_repair_in_json_schema_mode_and_falls_back_immediately", func(t *testing.T) {
+		var modes []string
+		srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			mode, _ := requestMode(t, r)
+			modes = append(modes, mode)
+			if mode == OutputModeJSONSchema {
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"choices": []map[string]any{{
+						"message": map[string]any{"content": "not-json"},
+					}},
+				})
+				return
+			}
+			_ = json.NewEncoder(w).Encode(validChatBody())
+		}))
+		defer srv.Close()
+		mode, err := modeTestAdapter(t, srv, nil).NegotiateOutputMode(context.Background())
+		if err != nil {
+			t.Fatalf("NegotiateOutputMode: %v", err)
+		}
+		if mode != OutputModeJSONObject || len(modes) != 2 || modes[0] != OutputModeJSONSchema || modes[1] != OutputModeJSONObject {
+			t.Fatalf("expected immediate fallback in 2 calls, got mode=%q modes=%v", mode, modes)
+		}
+	})
+
+	t.Run("withDefaultPerAttemptTimeout_preserves_tighter_caller_timeout", func(t *testing.T) {
+		tight := 250 * time.Millisecond
+		ctx := withDefaultPerAttemptTimeout(WithPerAttemptTimeout(context.Background(), tight), probeAttemptTimeout)
+		got, ok := ctx.Value(perAttemptTimeoutKey{}).(time.Duration)
+		if !ok || got != tight {
+			t.Fatalf("expected caller timeout %v, got %v (ok=%v)", tight, got, ok)
+		}
+		defCtx := withDefaultPerAttemptTimeout(context.Background(), probeAttemptTimeout)
+		gotDef, ok := defCtx.Value(perAttemptTimeoutKey{}).(time.Duration)
+		if !ok || gotDef != probeAttemptTimeout {
+			t.Fatalf("expected default timeout %v, got %v (ok=%v)", probeAttemptTimeout, gotDef, ok)
+		}
+	})
+
+	t.Run("omits_reasoning_effort_on_probes_and_keeps_it_on_reviews", func(t *testing.T) {
+		var gotEffort []string
+		var gotMax []int
+		srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			var req struct {
+				MaxTokens       int    `json:"max_tokens"`
+				ReasoningEffort string `json:"reasoning_effort"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+				t.Fatalf("decode req: %v", err)
+			}
+			gotMax = append(gotMax, req.MaxTokens)
+			gotEffort = append(gotEffort, req.ReasoningEffort)
+			_ = json.NewEncoder(w).Encode(validChatBody())
+		}))
+		defer srv.Close()
+		adapter := modeTestAdapter(t, srv, map[string]any{"max_tokens": 8192.0, "reasoning_effort": "high"})
+		if _, err := adapter.NegotiateOutputMode(context.Background()); err != nil {
+			t.Fatalf("NegotiateOutputMode: %v", err)
+		}
+		if err := adapter.ValidateConfiguration(context.Background()); err != nil {
+			t.Fatalf("ValidateConfiguration: %v", err)
+		}
+		if _, err := adapter.ReviewStructured(context.Background(), ProbeRequest()); err != nil {
+			t.Fatalf("ReviewStructured: %v", err)
+		}
+		if len(gotEffort) != 3 || gotEffort[0] != "" || gotEffort[1] != "" || gotEffort[2] != "high" {
+			t.Fatalf("expected reasoning_effort omitted on probes and kept on review, got %v", gotEffort)
+		}
+		if gotMax[0] != 1024 || gotMax[1] != 1024 || gotMax[2] != 8192 {
+			t.Fatalf("expected max_tokens [1024 1024 8192], got %v", gotMax)
+		}
+	})
 }

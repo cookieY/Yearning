@@ -763,3 +763,363 @@ func TestValidateAndRestoreSQL_NoSpaceBeforeFunctionCallParen(t *testing.T) {
 		}
 	})
 }
+
+func TestTurnPrivacySession_PostgresCastColonBoundaryAndRestoration(t *testing.T) {
+	sess := privacy.NewTurnPrivacySession()
+	defer sess.ZeroAndRelease()
+
+	if _, err := sess.RegisterSchema("demo"); err != nil {
+		t.Fatalf("RegisterSchema: %v", err)
+	}
+	if _, err := sess.RegisterTable("demo", "accounts"); err != nil {
+		t.Fatalf("RegisterTable: %v", err)
+	}
+	for _, col := range []string{"id", "name", "balance"} {
+		if _, err := sess.RegisterColumn("demo", "accounts", col); err != nil {
+			t.Fatalf("RegisterColumn %s: %v", col, err)
+		}
+	}
+
+	pgProf := fingerprint.Profile{Engine: "postgresql", Mode: "postgresql"}
+	prompt := "Query demo.accounts user LENGTH(name), COALESCE(SUM(balance), 0), cast id to text (id::text), accounts: balance order desc"
+	anonPrompt, err := sess.AnonymizeNaturalLanguage(prompt)
+	if err != nil {
+		t.Fatalf("AnonymizeNaturalLanguage failed on :: cast: %v", err)
+	}
+	if !strings.Contains(anonPrompt, "::text") || strings.Contains(anonPrompt, "(id::text)") {
+		t.Fatalf("expected anonymized column before ::text, got %q", anonPrompt)
+	}
+
+	valPh, err := sess.RegisterValue(privacy.ValString, "id")
+	if err != nil {
+		t.Fatalf("RegisterValue: %v", err)
+	}
+	scrubbed := sess.ScrubRegisteredTerms("Keep " + valPh + " and cast id::text")
+	if !strings.Contains(scrubbed, valPh) {
+		t.Fatalf("expected placeholder %s preserved, got %q", valPh, scrubbed)
+	}
+
+	rawSQL := "SELECT id::text AS user_id_text, LENGTH(name) AS name_length, COALESCE(SUM(balance), 0) AS total_balance FROM demo.accounts GROUP BY id, name ORDER BY total_balance DESC"
+	anonSQL, err := sess.AnonymizeSQL(rawSQL, pgProf)
+	if err != nil {
+		t.Fatalf("AnonymizeSQL failed: %v", err)
+	}
+	res, err := privacy.ValidateAndRestoreSQL(sess, anonSQL, pgProf)
+	if err != nil {
+		t.Fatalf("ValidateAndRestoreSQL failed: %v", err)
+	}
+	want := `SELECT "id"::TEXT AS "user_id_text", LENGTH("name") AS "name_length", COALESCE(SUM("balance"), 0) AS "total_balance" FROM "demo"."accounts" GROUP BY "id", "name" ORDER BY "total_balance" DESC`
+	if res.RestoredSQL != want {
+		t.Fatalf("RestoredSQL mismatch:\ngot:  %s\nwant: %s", res.RestoredSQL, want)
+	}
+	if _, err := fingerprint.ParsePostgresAST(res.RestoredSQL); err != nil {
+		t.Fatalf("ParsePostgresAST rejected restored SQL %q: %v", res.RestoredSQL, err)
+	}
+}
+
+func TestValidateAndRestoreSQL_BuiltinFunctionsAndQuotedOrderByAliases(t *testing.T) {
+	sess := privacy.NewTurnPrivacySession()
+	defer sess.ZeroAndRelease()
+
+	if _, err := sess.RegisterSchema("demo"); err != nil {
+		t.Fatalf("RegisterSchema: %v", err)
+	}
+	if _, err := sess.RegisterTable("demo", "accounts"); err != nil {
+		t.Fatalf("RegisterTable: %v", err)
+	}
+	for _, col := range []string{"id", "name", "balance", "age", "format"} {
+		if _, err := sess.RegisterColumn("demo", "accounts", col); err != nil {
+			t.Fatalf("RegisterColumn %s: %v", col, err)
+		}
+	}
+	if _, err := sess.RegisterValue(privacy.ValString, "%Y-%m-%d"); err != nil {
+		t.Fatalf("RegisterValue date fmt: %v", err)
+	}
+	if _, err := sess.RegisterValue(privacy.ValString, "0"); err != nil {
+		t.Fatalf("RegisterValue zero: %v", err)
+	}
+
+	mysqlProf := fingerprint.Profile{Engine: "mysql", Mode: "mysql"}
+	pgProf := fingerprint.Profile{Engine: "postgresql", Mode: "postgresql"}
+
+	mysqlRes, err := privacy.ValidateAndRestoreSQL(
+		sess,
+		"SELECT CHAR_LENGTH(column_2) AS name_len, COALESCE(SUM(column_3), 0) AS total_bal, DATE_FORMAT(NOW(), :val_str_1) AS today_str FROM schema_1.table_1 GROUP BY column_2 ORDER BY total_bal DESC",
+		mysqlProf,
+	)
+	if err != nil {
+		t.Fatalf("mysql builtin restoration failed: %v", err)
+	}
+	wantMySQL := "SELECT CHAR_LENGTH(`name`) AS `name_len`, COALESCE(SUM(`balance`), 0) AS `total_bal`, DATE_FORMAT(NOW(), '%Y-%m-%d') AS `today_str` FROM `demo`.`accounts` GROUP BY `name` ORDER BY `total_bal` DESC"
+	if mysqlRes.RestoredSQL != wantMySQL {
+		t.Fatalf("mysql mismatch:\ngot:  %s\nwant: %s", mysqlRes.RestoredSQL, wantMySQL)
+	}
+	if _, _, err := fingerprint.ParseMySQLAST(nil, mysqlRes.RestoredSQL); err != nil {
+		t.Fatalf("ParseMySQLAST failed: %v", err)
+	}
+
+	pgRes, err := privacy.ValidateAndRestoreSQL(
+		sess,
+		`SELECT column_1::TEXT AS "user_id_text", CHAR_LENGTH(column_2) AS "name_length", column_3::VARCHAR(64) AS "bal_str" FROM schema_1.table_1 ORDER BY COALESCE("bal_str", :val_str_2) DESC`,
+		pgProf,
+	)
+	if err != nil {
+		t.Fatalf("pg builtin/quoted-alias restoration failed: %v", err)
+	}
+	wantPG := `SELECT "id"::TEXT AS "user_id_text", CHAR_LENGTH("name") AS "name_length", "balance"::VARCHAR(64) AS "bal_str" FROM "demo"."accounts" ORDER BY COALESCE("bal_str", '0') DESC`
+	if pgRes.RestoredSQL != wantPG {
+		t.Fatalf("pg mismatch:\ngot:  %s\nwant: %s", pgRes.RestoredSQL, wantPG)
+	}
+	if _, err := fingerprint.ParsePostgresAST(pgRes.RestoredSQL); err != nil {
+		t.Fatalf("ParsePostgresAST failed: %v", err)
+	}
+
+	// Columns sharing builtin function names stay anonymized when not called as functions.
+	anonCols, err := sess.AnonymizeSQL("SELECT age, format FROM demo.accounts", pgProf)
+	if err != nil {
+		t.Fatalf("AnonymizeSQL age/format columns: %v", err)
+	}
+	if strings.Contains(strings.ToLower(anonCols), "age") || strings.Contains(strings.ToLower(anonCols), "format") {
+		t.Fatalf("expected age/format columns anonymized, got %q", anonCols)
+	}
+
+	// Dangerous functions remain strictly rejected with 6004.
+	for _, bad := range []struct {
+		prof fingerprint.Profile
+		sql  string
+	}{
+		{pgProf, "SELECT pg_sleep(1) FROM schema_1.table_1"},
+		{mysqlProf, "SELECT sleep(1) FROM schema_1.table_1"},
+	} {
+		if _, err := privacy.ValidateAndRestoreSQL(sess, bad.sql, bad.prof); err == nil {
+			t.Fatalf("expected 6004 rejection for %q", bad.sql)
+		} else {
+			var de *domain.Error
+			if !errors.As(err, &de) || de.Code != domain.CodeAssistantSQLRestorationInvalid {
+				t.Fatalf("expected 6004 for %q, got %v", bad.sql, err)
+			}
+		}
+	}
+}
+
+func TestValidateAndRestoreSQL_ReservedKeywordSelectAliasesAndCastTypes(t *testing.T) {
+	sess := privacy.NewTurnPrivacySession()
+	defer sess.ZeroAndRelease()
+
+	if _, err := sess.RegisterSchema("demo"); err != nil {
+		t.Fatalf("RegisterSchema: %v", err)
+	}
+	if _, err := sess.RegisterTable("demo", "accounts"); err != nil {
+		t.Fatalf("RegisterTable: %v", err)
+	}
+	for _, col := range []string{"id", "name", "balance"} {
+		if _, err := sess.RegisterColumn("demo", "accounts", col); err != nil {
+			t.Fatalf("RegisterColumn %s: %v", col, err)
+		}
+	}
+	if _, err := sess.RegisterValue(privacy.ValString, "%Y-%m-%d"); err != nil {
+		t.Fatalf("RegisterValue: %v", err)
+	}
+
+	mysqlProf := fingerprint.Profile{Engine: "mysql", Mode: "mysql"}
+	pgProf := fingerprint.Profile{Engine: "postgresql", Mode: "postgresql"}
+
+	mysqlCases := []struct {
+		name string
+		sql  string
+		want string
+	}{
+		{
+			name: "reserved_aliases_quoted_in_select_and_order_by",
+			sql:  "SELECT DATE_FORMAT(NOW(), :val_str_1) AS current_date, COUNT(*) AS count FROM schema_1.table_1 ORDER BY current_date DESC",
+			want: "SELECT DATE_FORMAT(NOW(), '%Y-%m-%d') AS `current_date`, COUNT(*) AS `count` FROM `demo`.`accounts` ORDER BY `current_date` DESC",
+		},
+		{
+			name: "cast_type_stays_unquoted_while_alias_quoted",
+			sql:  "SELECT CAST(column_1 AS SIGNED) AS date FROM schema_1.table_1 ORDER BY date DESC",
+			want: "SELECT CAST(`id` AS SIGNED) AS `date` FROM `demo`.`accounts` ORDER BY `date` DESC",
+		},
+		{
+			name: "count_call_stays_unquoted_despite_count_alias",
+			sql:  "SELECT COUNT(*) AS count FROM schema_1.table_1 GROUP BY column_2 ORDER BY COUNT(*) DESC",
+			want: "SELECT COUNT(*) AS `count` FROM `demo`.`accounts` GROUP BY `name` ORDER BY COUNT(*) DESC",
+		},
+	}
+	for _, tc := range mysqlCases {
+		t.Run("mysql/"+tc.name, func(t *testing.T) {
+			res, err := privacy.ValidateAndRestoreSQL(sess, tc.sql, mysqlProf)
+			if err != nil {
+				t.Fatalf("ValidateAndRestoreSQL failed: %v", err)
+			}
+			if res.RestoredSQL != tc.want {
+				t.Fatalf("mismatch:\ngot:  %s\nwant: %s", res.RestoredSQL, tc.want)
+			}
+			if _, _, err := fingerprint.ParseMySQLAST(nil, res.RestoredSQL); err != nil {
+				t.Fatalf("ParseMySQLAST rejected %q: %v", res.RestoredSQL, err)
+			}
+		})
+	}
+
+	pgRes, err := privacy.ValidateAndRestoreSQL(
+		sess,
+		"SELECT CAST(column_1 AS TEXT) AS current_date, CAST(column_3 AS VARCHAR(64)) AS date FROM schema_1.table_1 ORDER BY date DESC",
+		pgProf,
+	)
+	if err != nil {
+		t.Fatalf("pg ValidateAndRestoreSQL failed: %v", err)
+	}
+	wantPG := `SELECT CAST("id" AS TEXT) AS "current_date", CAST("balance" AS VARCHAR(64)) AS "date" FROM "demo"."accounts" ORDER BY "date" DESC`
+	if pgRes.RestoredSQL != wantPG {
+		t.Fatalf("pg mismatch:\ngot:  %s\nwant: %s", pgRes.RestoredSQL, wantPG)
+	}
+	if _, err := fingerprint.ParsePostgresAST(pgRes.RestoredSQL); err != nil {
+		t.Fatalf("ParsePostgresAST rejected %q: %v", pgRes.RestoredSQL, err)
+	}
+
+	// CAST types and EXTRACT units inside ORDER BY / GROUP BY must stay unquoted even when
+	// a SELECT alias shares the same keyword (REV-001 Medium #1), and clause-keyword aliases
+	// like AS order stay quoted (Low #5).
+	edgeCases := []struct {
+		name string
+		prof fingerprint.Profile
+		sql  string
+		want string
+	}{
+		{
+			name: "mysql_cast_date_in_order_by",
+			prof: mysqlProf,
+			sql:  "SELECT CAST(column_1 AS DATE) AS date FROM schema_1.table_1 ORDER BY CAST(column_2 AS DATE) DESC",
+			want: "SELECT CAST(`id` AS DATE) AS `date` FROM `demo`.`accounts` ORDER BY CAST(`name` AS DATE) DESC",
+		},
+		{
+			name: "pg_cast_text_in_order_by",
+			prof: pgProf,
+			sql:  "SELECT CAST(column_1 AS TEXT) AS text FROM schema_1.table_1 ORDER BY CAST(column_2 AS TEXT) DESC",
+			want: `SELECT CAST("id" AS TEXT) AS "text" FROM "demo"."accounts" ORDER BY CAST("name" AS TEXT) DESC`,
+		},
+		{
+			name: "pg_extract_day_in_order_by",
+			prof: pgProf,
+			sql:  "SELECT EXTRACT(DAY FROM column_2) AS day FROM schema_1.table_1 ORDER BY EXTRACT(DAY FROM column_2) DESC",
+			want: `SELECT EXTRACT(DAY FROM "name") AS "day" FROM "demo"."accounts" ORDER BY EXTRACT(DAY FROM "name") DESC`,
+		},
+		{
+			name: "mysql_clause_keyword_alias_order",
+			prof: mysqlProf,
+			sql:  "SELECT column_1 AS order FROM schema_1.table_1 ORDER BY order DESC",
+			want: "SELECT `id` AS `order` FROM `demo`.`accounts` ORDER BY `order` DESC",
+		},
+	}
+	for _, tc := range edgeCases {
+		t.Run(tc.name, func(t *testing.T) {
+			res, err := privacy.ValidateAndRestoreSQL(sess, tc.sql, tc.prof)
+			if err != nil {
+				t.Fatalf("ValidateAndRestoreSQL failed: %v", err)
+			}
+			if res.RestoredSQL != tc.want {
+				t.Fatalf("mismatch:\ngot:  %s\nwant: %s", res.RestoredSQL, tc.want)
+			}
+			if tc.prof.Mode == "mysql" {
+				if _, _, err := fingerprint.ParseMySQLAST(nil, res.RestoredSQL); err != nil {
+					t.Fatalf("ParseMySQLAST rejected %q: %v", res.RestoredSQL, err)
+				}
+			} else {
+				if _, err := fingerprint.ParsePostgresAST(res.RestoredSQL); err != nil {
+					t.Fatalf("ParsePostgresAST rejected %q: %v", res.RestoredSQL, err)
+				}
+			}
+		})
+	}
+}
+
+func TestScrubRegisteredTerms_CastKeywordAndStrictValPlaceholder(t *testing.T) {
+	sess := privacy.NewTurnPrivacySession()
+	defer sess.ZeroAndRelease()
+
+	if _, err := sess.RegisterSchema("demo"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sess.RegisterTable("demo", "notes"); err != nil {
+		t.Fatal(err)
+	}
+	textTok, err := sess.RegisterColumn("demo", "notes", "text")
+	if err != nil {
+		t.Fatal(err)
+	}
+	valFlagTok, err := sess.RegisterColumn("demo", "notes", "val_flag")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ph, err := sess.RegisterValue(privacy.ValString, "secret")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Keyword column "text" is scrubbed standalone, while PostgreSQL ::text cast stays intact.
+	castScrubbed := sess.ScrubRegisteredTerms("Filter text and cast id::text")
+	if !strings.Contains(castScrubbed, "Filter "+textTok) || !strings.Contains(castScrubbed, "id::text") {
+		t.Fatalf("expected standalone text scrubbed and ::text preserved, got %q", castScrubbed)
+	}
+
+	// Strict :val_<kind>_<n> prefix check preserves real bound placeholders while still
+	// scrubbing non-placeholder column names prefixed with val_ after a colon.
+	phScrubbed := sess.ScrubRegisteredTerms("Keep " + ph + " and filter:val_flag")
+	if !strings.Contains(phScrubbed, ph) || !strings.Contains(phScrubbed, "filter:"+valFlagTok) {
+		t.Fatalf("expected placeholder preserved and val_flag scrubbed, got %q", phScrubbed)
+	}
+	if err := sess.AssertZeroLeak(phScrubbed); err != nil {
+		t.Fatalf("expected zero leak after scrubbing val_flag, got %v", err)
+	}
+}
+
+func TestAnonymizeSQL_PostgresCastSpacing(t *testing.T) {
+	sess := privacy.NewTurnPrivacySession()
+	defer sess.ZeroAndRelease()
+	if _, err := sess.RegisterSchema("demo"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sess.RegisterTable("demo", "accounts"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sess.RegisterColumn("demo", "accounts", "id"); err != nil {
+		t.Fatal(err)
+	}
+	pgProf := fingerprint.Profile{Engine: "postgresql", Mode: "postgresql"}
+	anon, err := sess.AnonymizeSQL("SELECT id::TEXT FROM demo.accounts", pgProf)
+	if err != nil {
+		t.Fatalf("AnonymizeSQL failed: %v", err)
+	}
+	if !strings.Contains(anon, "column_1::TEXT") || !strings.Contains(anon, "schema_1.table_1") {
+		t.Fatalf("expected compact cast and qualified table, got %q", anon)
+	}
+}
+
+func TestRestoreTextTokens_QuotesSQLValueAndCollapsesCast(t *testing.T) {
+	sess := privacy.NewTurnPrivacySession()
+	defer sess.ZeroAndRelease()
+	if _, err := sess.RegisterColumn("demo", "accounts", "name"); err != nil {
+		t.Fatal(err)
+	}
+	idTok, err := sess.RegisterColumn("demo", "accounts", "id")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ph, err := sess.RegisterValue(privacy.ValString, "alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := sess.RestoreTextTokens("`WHERE column_1 = " + ph + "` and cast " + idTok + " : : text; quoted '" + ph + "' and prose with " + ph)
+	want := "`WHERE name = 'alice'` and cast id::text; quoted 'alice' and prose with alice"
+	if got != want {
+		t.Fatalf("mismatch:\ngot:  %q\nwant: %q", got, want)
+	}
+	bobPh, err := sess.RegisterValue(privacy.ValString, "bob")
+	if err != nil {
+		t.Fatal(err)
+	}
+	inGot := sess.RestoreTextTokens("WHERE name IN (" + ph + ", " + bobPh + ") and note: : something")
+	inWant := "WHERE name IN ('alice', 'bob') and note: : something"
+	if inGot != inWant {
+		t.Fatalf("IN/note mismatch:\ngot:  %q\nwant: %q", inGot, inWant)
+	}
+}

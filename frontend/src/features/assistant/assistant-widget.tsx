@@ -8,9 +8,11 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from "react";
 import { useTranslation } from "react-i18next";
+import { ChevronLeft, ChevronRight, Sparkles } from "lucide-react";
 import { Dot } from "@/shared/components/dots-02";
 import { useIsMobile } from "@/shared/hooks/use-mobile";
 import { cn } from "@/shared/lib/utils";
+import { useAssistantContextStore } from "./assistant-context-store";
 import {
   Popover,
   PopoverContent,
@@ -69,6 +71,9 @@ function clampDragOffset(offset: DragOffset, isMobile: boolean): DragOffset {
 export function AssistantWidget() {
   const { t } = useTranslation();
   const isMobile = useIsMobile();
+  const docked = useAssistantContextStore((state) => state.docked);
+  const setDocked = useAssistantContextStore((state) => state.setDocked);
+  const toggleDocked = useAssistantContextStore((state) => state.toggleDocked);
   const [open, setOpen] = useState(false);
   const [isExpanded, setIsExpanded] = useState(false);
   const [offset, setOffset] = useState<DragOffset>({ x: 0, y: 0 });
@@ -101,6 +106,39 @@ export function AssistantWidget() {
       window.removeEventListener("resize", handleResize);
     };
   }, [isMobile]);
+
+  // ⌘J / Ctrl+J toggles edge-docked peek tab vs floating orb anywhere in the shell.
+  useEffect(() => {
+    if (isMobile) return;
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (
+        event.key.toLowerCase() !== "j" ||
+        !(event.metaKey || event.ctrlKey) ||
+        event.shiftKey ||
+        event.altKey
+      ) {
+        return;
+      }
+      if (event.repeat) return;
+      const target = event.target;
+      if (
+        target instanceof HTMLElement &&
+        (target.isContentEditable ||
+          target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT")
+      ) {
+        return;
+      }
+      event.preventDefault();
+      setOpen(false);
+      toggleDocked();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [isMobile, toggleDocked]);
 
   const handleOpenChange = (nextOpen: boolean) => {
     if (suppressClickRef.current) {
@@ -193,6 +231,11 @@ export function AssistantWidget() {
       ? { transform: `translate3d(${String(offset.x)}px, ${String(offset.y)}px, 0)` }
       : undefined;
 
+  const dockedStyle =
+    offset.y !== 0
+      ? { transform: `translate3d(0, ${String(offset.y)}px, 0)` }
+      : undefined;
+
   const triggerButton = (
     <button
       type="button"
@@ -211,7 +254,7 @@ export function AssistantWidget() {
       onPointerCancel={finishPointerDrag}
       onClickCapture={handleClickCapture}
       className={cn(
-        "focus-visible:ring-ring touch-none rounded-2xl drop-shadow-md transition-transform duration-150 ease-out outline-none select-none focus-visible:ring-2 focus-visible:ring-offset-2",
+        "focus-visible:ring-ring block touch-none rounded-2xl drop-shadow-md transition-transform duration-150 ease-out outline-none select-none focus-visible:ring-2 focus-visible:ring-offset-2",
         isDragging
           ? "cursor-grabbing"
           : "cursor-grab active:scale-[0.97]",
@@ -241,12 +284,50 @@ export function AssistantWidget() {
     );
   }
 
+  if (docked) {
+    return (
+      <button
+        type="button"
+        data-testid="database-assistant-restore"
+        aria-label={t("assistant.restoreLabel")}
+        title={t("assistant.restoreLabel")}
+        onClick={() => {
+          setDocked(false);
+        }}
+        style={dockedStyle}
+        className="border-border/80 bg-card/85 text-muted-foreground hover:bg-card hover:text-foreground focus-visible:ring-ring fixed right-0 bottom-14 z-40 flex h-12 w-9 translate-x-2 cursor-pointer items-center justify-center rounded-l-full border border-r-0 opacity-65 shadow-md backdrop-blur-sm transition-[transform,opacity,background-color,color] duration-200 ease-out outline-none hover:translate-x-0 hover:opacity-100 focus-visible:translate-x-0 focus-visible:opacity-100 focus-visible:ring-2"
+      >
+        <ChevronLeft className="size-3.5 shrink-0" aria-hidden />
+        <Sparkles className="size-3 shrink-0" aria-hidden />
+      </button>
+    );
+  }
+
   return (
     <div
-      className="fixed right-5 bottom-5 z-40"
+      className="group fixed right-5 bottom-5 z-40"
       style={floatingStyle}
       data-testid="database-assistant-widget-desktop"
     >
+      {!open && !isDragging && (
+        <button
+          type="button"
+          data-testid="database-assistant-dock"
+          aria-label={t("assistant.dockLabel")}
+          title={t("assistant.dockLabel")}
+          onPointerDown={(event) => {
+            event.stopPropagation();
+          }}
+          onClick={(event) => {
+            event.stopPropagation();
+            setOpen(false);
+            setDocked(true);
+          }}
+          className="border-border/90 bg-card/95 text-foreground/80 hover:bg-accent hover:text-foreground focus-visible:ring-ring absolute top-1/2 -right-1 z-10 flex size-6 -translate-y-1/2 cursor-pointer items-center justify-center rounded-full border opacity-0 shadow-sm transition-opacity duration-150 outline-none group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 focus-visible:ring-2"
+        >
+          <ChevronRight className="size-3.5" aria-hidden />
+        </button>
+      )}
       <Popover open={open} onOpenChange={handleOpenChange}>
         <PopoverTrigger render={triggerButton} />
         <PopoverContent

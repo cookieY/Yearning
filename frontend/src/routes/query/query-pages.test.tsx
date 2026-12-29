@@ -311,20 +311,20 @@ describe("gate: query allows single SELECT only with unbounded-total pagination"
     );
     expect(executedPayloads).toHaveLength(0);
 
-    // Schema-qualified SQL runs without selecting a schema in the dropdown.
-    const multiSql = "SELECT * FROM app.users LIMIT 1; SELECT * FROM app.orders LIMIT 2";
+    // Schema-qualified SQL mixed with a tableless statement runs without selecting a schema in the dropdown.
+    const multiSql = "SELECT * FROM app.users LIMIT 1; SELECT 1 AS ok";
     await userEvent.clear(textarea);
     await userEvent.type(textarea, multiSql);
     await userEvent.click(screen.getByTestId("query-run"));
     expect(await screen.findByRole("tab", { name: "app.users" })).toBeVisible();
-    expect(await screen.findByRole("tab", { name: "app.orders" })).toBeVisible();
+    expect(await screen.findByRole("tab", { name: i18next.t("query.result.tabTitle", { index: 2 }) })).toBeVisible();
     expect(executedPayloads).toEqual([
       { schema_name: "app", sql: "SELECT * FROM app.users LIMIT 1" },
-      { schema_name: "app", sql: "SELECT * FROM app.orders LIMIT 2" },
+      { schema_name: "app", sql: "SELECT 1 AS ok" },
     ]);
 
-    // Selecting only the second statement switches the run button and executes only that snippet.
-    const secondStart = multiSql.indexOf("SELECT * FROM app.orders");
+    // Selecting only the second statement uses the fallback schema from the session catalog.
+    const secondStart = multiSql.indexOf("SELECT 1 AS ok");
     textarea.setSelectionRange(secondStart, multiSql.length);
     fireEvent.select(textarea);
     expect(screen.getByTestId("query-run")).toHaveTextContent(i18next.t("query.run.executeSelected"));
@@ -334,7 +334,7 @@ describe("gate: query allows single SELECT only with unbounded-total pagination"
     });
     expect(executedPayloads[2]).toEqual({
       schema_name: "app",
-      sql: "SELECT * FROM app.orders LIMIT 2",
+      sql: "SELECT 1 AS ok",
     });
   });
 
@@ -1425,6 +1425,26 @@ describe("review R2 fix L-8: export dialog reset at the component level", () => 
     expect(downloads).toHaveLength(2);
 
     downloadSpy.mockRestore();
+  });
+
+  it("enables export for tableless SELECT without header schema and disables for unqualified tables", async () => {
+    seedQueryScenario("query-session");
+    stubSession(false);
+    renderAt("/query/sessions/6f0f2b3c-5555-4555-8555-000000000101");
+    await screen.findByTestId("query-workspace");
+    // Wait until schemas finish loading so schemaNames[0] fallback is available.
+    await waitFor(() => {
+      expect(screen.getByTestId("query-export")).toBeEnabled();
+    });
+
+    const editor = screen.getByTestId("query-sql-editor");
+    await userEvent.clear(editor);
+    await userEvent.type(editor, "SELECT 1");
+    expect(screen.getByTestId("query-export")).toBeEnabled();
+
+    await userEvent.clear(editor);
+    await userEvent.type(editor, "SELECT * FROM accounts");
+    expect(screen.getByTestId("query-export")).toBeDisabled();
   });
 });
 

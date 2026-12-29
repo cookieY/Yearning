@@ -6,6 +6,7 @@ import type {
   QuerySession,
   QuerySessionCapability,
 } from "@/api/generated/client/yearningV4HTTPAPI.schemas";
+import { useAssistantContextStore } from "@/features/assistant/assistant-context-store";
 import { describeError } from "@/shared/api/error-display";
 import { describeQueryErrorText } from "@/features/query/query-error-text";
 import {
@@ -45,6 +46,7 @@ export function useQueryExecutionTabs({
   capability,
   datasourceId,
   schemaName,
+  defaultSchemaName = "",
   sql,
   selectedSqlRef,
 }: {
@@ -54,11 +56,20 @@ export function useQueryExecutionTabs({
   capability: QuerySessionCapability | null;
   datasourceId: string;
   schemaName: string;
+  defaultSchemaName?: string;
   sql: string;
   selectedSqlRef: RefObject<string>;
 }) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
+
+  useEffect(() => {
+    useAssistantContextStore.getState().setContext(datasourceId, schemaName);
+  }, [datasourceId, schemaName]);
+
+  useEffect(() => () => {
+    useAssistantContextStore.getState().clearContext();
+  }, []);
   const [running, setRunning] = useState(false);
   const [runError, setRunError] = useState<string | null>(null);
   const [tabs, setTabs] = useState<ResultTabState[]>([]);
@@ -166,6 +177,13 @@ export function useQueryExecutionTabs({
       schemaName: resolveStatementSchema(stmt, schemaName),
       target: extractQueryTarget(stmt),
     }));
+    const fallbackSchema =
+      batchItems.find((item) => item.schemaName !== "")?.schemaName || defaultSchemaName;
+    for (const item of batchItems) {
+      if (item.schemaName === "" && item.target.table === null) {
+        item.schemaName = fallbackSchema;
+      }
+    }
     if (
       row === null ||
       capability === null ||

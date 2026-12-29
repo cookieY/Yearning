@@ -42,7 +42,7 @@ function schedule(delayMs: number, next: () => void): () => void {
 export function BrandTypewriter({ phrase }: BrandTypewriterProps) {
   const [reduced] = useState(prefersReducedMotion);
   const [state, setState] = useState<TypewriterState>(() =>
-    reduced ? { count: phrase.length, phase: "idle" } : { count: 0, phase: "typing" },
+    reduced ? { count: phrase.length, phase: "idle" } : { count: phrase.length, phase: "typing" },
   );
 
   useEffect(() => {

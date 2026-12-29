@@ -1038,4 +1038,33 @@ describe("SQL Performance Diagnostics (FE-F13-SQL-DIAGNOSTICS)", () => {
       await i18n.changeLanguage(prevLang);
     }
   });
+
+  it("hides collection_failed badge and disables manual snapshot when diagnostics is disabled", async () => {
+    vi.mocked(adminApi.listDiagnosticDatasources).mockResolvedValue({
+      items: [
+        {
+          ...SAMPLE_DATASOURCES[0],
+          diagnostics_enabled: false,
+          state: "disabled",
+          probe_state: "collection_failed",
+        },
+      ],
+    } as never);
+    vi.mocked(adminApi.getDiagnosticsOverview).mockResolvedValue({
+      ...SAMPLE_OVERVIEW,
+      state: "disabled",
+      probe_state: "collection_failed",
+    } as never);
+
+    renderDiagnostics(`/admin/diagnostics?datasource_id=${DS_ID}`);
+    const banner = await screen.findByTestId("diag-probe-status-banner");
+    expect(banner).toHaveTextContent("\u672a\u5f00\u542f\u6162 SQL \u8bca\u65ad");
+    expect(banner).not.toHaveTextContent("\u91c7\u96c6\u5931\u8d25");
+    expect(screen.queryByTestId("diag-probe-badge")).not.toBeInTheDocument();
+    expect(screen.getByTestId("diag-goto-datasources-link")).toHaveAttribute(
+      "href",
+      "/admin/datasources",
+    );
+    expect(screen.getByTestId("diag-manual-snapshot-btn")).toBeDisabled();
+  });
 });

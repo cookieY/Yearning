@@ -23,6 +23,7 @@ import {
   resolveLatestConversationTitleFallback,
   unwrapAssistantReplyContent,
 } from "./assistant-panel-header";
+import { useAssistantContextStore } from "./assistant-context-store";
 import { useAssistantTurnStream } from "./use-assistant-turn-stream";
 import { describeError } from "@/shared/api/error-display";
 import { appToast } from "@/shared/components/shadcn-dashboard/sonner/sonner-08";
@@ -46,6 +47,7 @@ export function AssistantPanel({
     useState<AssistantCapability>("platform_help");
   const [selectedDatasourceId, setSelectedDatasourceId] = useState<string>("");
   const [schemaName, setSchemaName] = useState<string>("");
+  const [schemaEdited, setSchemaEdited] = useState<boolean>(false);
   const [selectedDraftId, setSelectedDraftId] = useState<string | null>(null);
   const [promptInput, setPromptInput] = useState<string>("");
   const [executionPlanInput, setExecutionPlanInput] = useState<string>("");
@@ -86,8 +88,31 @@ export function AssistantPanel({
   const activeSelectedDraftId =
     selectedDraftId ?? currentSession?.selected_draft_id ?? null;
 
+  const workspaceDatasourceId = useAssistantContextStore((state) => state.activeDatasourceId);
+  const workspaceSchemaName = useAssistantContextStore((state) => state.activeSchemaName);
+
+  const workspaceFallbackDatasourceId =
+    !currentSession?.active_datasource_id &&
+    workspaceDatasourceId !== "" &&
+    datasourceOptions.some((item) => item.datasourceId === workspaceDatasourceId)
+      ? workspaceDatasourceId
+      : "";
+  const effectiveSelectedDatasourceId =
+    selectedDatasourceId || workspaceFallbackDatasourceId;
+  const workspaceFallbackSchemaName =
+    !currentSession?.active_schema_name &&
+    !currentSession?.active_datasource_id &&
+    workspaceDatasourceId !== "" &&
+    effectiveSelectedDatasourceId === workspaceDatasourceId &&
+    workspaceSchemaName !== ""
+      ? workspaceSchemaName
+      : "";
+  const effectiveSchemaNameInput = schemaEdited
+    ? schemaName
+    : schemaName || workspaceFallbackSchemaName;
+
   const selectedDatasourceOption = datasourceOptions.find(
-    (item) => item.datasourceId === selectedDatasourceId,
+    (item) => item.datasourceId === effectiveSelectedDatasourceId,
   );
 
   const datasourceSelectItems = useMemo(
@@ -102,15 +127,20 @@ export function AssistantPanel({
     effectiveSessionId,
     currentSession,
     messages,
-    selectedDatasourceId,
-    schemaName,
+    selectedDatasourceId: effectiveSelectedDatasourceId,
+    schemaName: effectiveSchemaNameInput,
     selectedDatasourceFlowId: selectedDatasourceOption?.flowId ?? null,
     activeSelectedDraftId,
     createSessionMutation,
     deleteSessionMutation,
     sendMessageMutation,
     cancelStreamMutation,
-    onSelectSessionId: setSelectedSessionId,
+    onSelectSessionId: (nextId) => {
+      setSelectedSessionId(nextId);
+      setSelectedDatasourceId("");
+      setSchemaName("");
+      setSchemaEdited(false);
+    },
     onSelectDraftId: setSelectedDraftId,
     onResetComposerInputs: () => {
       setPromptInput("");
@@ -195,6 +225,9 @@ export function AssistantPanel({
         onSuccess: (created) => {
           setSelectedSessionId(created.id);
           setSelectedDraftId(null);
+          setSelectedDatasourceId("");
+          setSchemaName("");
+          setSchemaEdited(false);
           appToast.success(t("assistant.newSession"));
         },
         onError: (err) => {
@@ -222,6 +255,9 @@ export function AssistantPanel({
           const remaining = sessions.filter((item) => item.id !== deletingId);
           setSelectedSessionId(remaining[0]?.id ?? null);
           setSelectedDraftId(null);
+          setSelectedDatasourceId("");
+          setSchemaName("");
+          setSchemaEdited(false);
           appToast.success(t("assistant.sessionDeleted"));
         },
         onError: (err) => {
@@ -252,9 +288,9 @@ export function AssistantPanel({
     }
 
     const effectiveDatasourceId =
-      selectedDatasourceId || currentSession?.active_datasource_id || null;
+      effectiveSelectedDatasourceId || currentSession?.active_datasource_id || null;
     const effectiveSchemaName =
-      schemaName.trim() || currentSession?.active_schema_name || null;
+      effectiveSchemaNameInput.trim() || currentSession?.active_schema_name || null;
     const effectiveFlowId =
       selectedDatasourceOption?.flowId ?? currentSession?.active_flow_id ?? null;
 
@@ -298,8 +334,8 @@ export function AssistantPanel({
         sessionSelectItems={sessionSelectItems}
         activeSessionDisplayTitle={activeSessionDisplayTitle}
         activeIntent={activeIntent}
-        selectedDatasourceId={selectedDatasourceId}
-        schemaName={schemaName}
+        selectedDatasourceId={effectiveSelectedDatasourceId}
+        schemaName={effectiveSchemaNameInput}
         datasourceOptions={datasourceOptions}
         datasourceSelectItems={datasourceSelectItems}
         isCreatePending={createSessionMutation.isPending}
@@ -311,12 +347,22 @@ export function AssistantPanel({
         onSelectSession={(val) => {
           setSelectedSessionId(val);
           setSelectedDraftId(null);
+          setSelectedDatasourceId("");
+          setSchemaName("");
+          setSchemaEdited(false);
           turnStream.setTypewriter(null);
           turnStream.setPanelError(null);
         }}
         onSelectIntent={setActiveIntent}
-        onSelectDatasource={setSelectedDatasourceId}
-        onSchemaNameChange={setSchemaName}
+        onSelectDatasource={(val) => {
+          setSelectedDatasourceId(val);
+          setSchemaName("");
+          setSchemaEdited(false);
+        }}
+        onSchemaNameChange={(val) => {
+          setSchemaEdited(true);
+          setSchemaName(val);
+        }}
       />
 
       <AssistantMessageList

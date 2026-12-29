@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { useSearchParams } from "react-router";
+import { Link, useSearchParams } from "react-router";
 import {
   Activity,
   Camera,
@@ -142,6 +142,14 @@ export default function AdminDiagnosticsPage() {
     },
     isAdmin && activeDatasourceId !== "",
   );
+
+  const activeDatasource = useMemo(
+    () => datasources.find((ds) => ds.id === activeDatasourceId) ?? null,
+    [datasources, activeDatasourceId],
+  );
+  const isDiagnosticsDisabled =
+    overviewQuery.data?.state === "disabled" ||
+    activeDatasource?.diagnostics_enabled === false;
 
   const detailQuery = useDiagnosticStatementDetail(
     activeDatasourceId,
@@ -299,9 +307,11 @@ export default function AdminDiagnosticsPage() {
                   <Badge variant="secondary" data-testid="diag-coverage-badge">
                     {t(`diagnostics.coverageMode.${overviewQuery.data.coverage_mode}`)}
                   </Badge>
-                  <Badge variant="outline" data-testid="diag-probe-badge">
-                    {t(`diagnostics.probeState.${overviewQuery.data.probe_state}`)}
-                  </Badge>
+                  {overviewQuery.data.state !== "disabled" ? (
+                    <Badge variant="outline" data-testid="diag-probe-badge">
+                      {t(`diagnostics.probeState.${overviewQuery.data.probe_state}`)}
+                    </Badge>
+                  ) : null}
                   <Badge variant="outline" data-testid="diag-circuit-badge">
                     {t(`diagnostics.circuitState.${overviewQuery.data.state}`)}
                   </Badge>
@@ -334,7 +344,8 @@ export default function AdminDiagnosticsPage() {
               <PendingButton
                 size="sm"
                 pending={triggerSnapshot.isPending}
-                disabled={!activeDatasourceId}
+                disabled={!activeDatasourceId || isDiagnosticsDisabled}
+                title={isDiagnosticsDisabled ? t("diagnostics.disabledBannerDesc") : undefined}
                 onClick={() => void handleManualSnapshot()}
                 data-testid="diag-manual-snapshot-btn"
               >
@@ -354,7 +365,21 @@ export default function AdminDiagnosticsPage() {
               <AlertDescription>{snapshotError}</AlertDescription>
             </Alert>
           ) : null}
-          {overviewQuery.data && overviewQuery.data.probe_state !== "ready" ? (
+          {overviewQuery.data && overviewQuery.data.state === "disabled" ? (
+            <Alert data-testid="diag-probe-status-banner">
+              <AlertTitle>{t("diagnostics.disabledBannerTitle")}</AlertTitle>
+              <AlertDescription className="flex flex-wrap items-center justify-between gap-2">
+                <span>{t("diagnostics.disabledBannerDesc")}</span>
+                <Link
+                  to="/admin/datasources"
+                  className="text-primary font-medium underline-offset-4 hover:underline"
+                  data-testid="diag-goto-datasources-link"
+                >
+                  {t("diagnostics.goToDatasources")}
+                </Link>
+              </AlertDescription>
+            </Alert>
+          ) : overviewQuery.data && overviewQuery.data.probe_state !== "ready" ? (
             <Alert data-testid="diag-probe-status-banner">
               <AlertTitle>
                 {t(`diagnostics.probeState.${overviewQuery.data.probe_state}`)}

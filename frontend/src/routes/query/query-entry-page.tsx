@@ -526,11 +526,11 @@ function AccessRequestDialog({ flow, onClose }: { flow: Flow | null; onClose: ()
           <DialogTitle>{t("query.apply.title", { name: flow?.name ?? "" })}</DialogTitle>
           <DialogDescription>{t("query.apply.description")}</DialogDescription>
         </DialogHeader>
-        <div className="flex flex-col gap-4">
+        <div className="flex flex-col gap-3">
           <div className="flex flex-col gap-2">
             <RequiredLabel required>{t("query.apply.datasources")}</RequiredLabel>
             <p className="text-muted-foreground text-xs">{t("query.apply.datasourcesHint")}</p>
-            <div className="flex flex-col gap-2">
+            <div className="flex max-h-40 flex-col gap-2 overflow-y-auto">
               {capabilities.map((capability) => (
                 <div
                   key={capability.datasource_id}

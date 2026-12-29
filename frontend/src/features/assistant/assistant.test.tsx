@@ -14,6 +14,10 @@ import type {
 import * as assistantApi from "@/api/generated/client/ai-assistant/ai-assistant";
 import * as changeDraftsApi from "@/api/generated/client/change-drafts/change-drafts";
 import { AssistantMarkdown } from "./assistant-markdown";
+import {
+  ASSISTANT_DOCKED_STORAGE_KEY,
+  useAssistantContextStore,
+} from "./assistant-context-store";
 import { AssistantPanel, unwrapAssistantReplyContent } from "./assistant-panel";
 import { AssistantWidget } from "./assistant-widget";
 import { SqlDraftCard } from "./sql-draft-card";
@@ -42,6 +46,7 @@ vi.mock("@/api/generated/client/ai-assistant/ai-assistant", () => ({
 
 vi.mock("@/api/generated/client/change-drafts/change-drafts", () => ({
   listCurrentUserFlows: vi.fn(),
+  getReviewRun: vi.fn(),
 }));
 
 const SAMPLE_FLOW: Flow = {
@@ -125,6 +130,8 @@ function renderWithProviders(ui: ReactNode) {
 describe("Database AI Assistant (FE-F13-AI-ASSISTANT)", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    window.localStorage.removeItem(ASSISTANT_DOCKED_STORAGE_KEY);
+    useAssistantContextStore.getState().setDocked(false);
     Object.defineProperty(window, "matchMedia", {
       writable: true,
       value: vi.fn().mockImplementation((query: string) => ({
@@ -1614,5 +1621,167 @@ describe("Database AI Assistant (FE-F13-AI-ASSISTANT)", () => {
         Reflect.deleteProperty(document, "execCommand");
       }
     }
+  });
+
+  it("auto-populates datasource and schema from active query workspace context", async () => {
+    useAssistantContextStore
+      .getState()
+      .setContext("22222222-2222-4222-8222-222222222222", "demo");
+    try {
+      vi.mocked(assistantApi.listAssistantSessions).mockResolvedValueOnce({
+        items: [],
+        page: { has_more: false, next_cursor: null },
+      } as never);
+      vi.mocked(assistantApi.getAssistantSession).mockResolvedValueOnce({
+        session: {
+          ...SAMPLE_SESSION,
+          active_datasource_id: null,
+          active_schema_name: null,
+        },
+        messages: [],
+        drafts: [],
+      } as never);
+      renderWithProviders(<AssistantPanel open={true} />);
+      fireEvent.click(await screen.findByTestId("assistant-intent-sql_generate"));
+      await waitFor(() => {
+        expect(screen.getByTestId<HTMLInputElement>("assistant-schema-input").value).toBe("demo");
+      });
+      expect(screen.getByTestId("assistant-datasource-select")).toHaveTextContent(
+        "prod-mysql-warehouse",
+      );
+      fireEvent.change(screen.getByTestId("assistant-schema-input"), { target: { value: "" } });
+      expect(screen.getByTestId<HTMLInputElement>("assistant-schema-input").value).toBe("");
+    } finally {
+      useAssistantContextStore.getState().clearContext();
+    }
+  });
+
+  it("does not leak workspace fallback schema onto an unmatched datasource", async () => {
+    useAssistantContextStore
+      .getState()
+      .setContext("99999999-9999-4999-8999-999999999999", "unmatched_demo");
+    try {
+      vi.mocked(assistantApi.listAssistantSessions).mockResolvedValueOnce({
+        items: [],
+        page: { has_more: false, next_cursor: null },
+      } as never);
+      vi.mocked(assistantApi.getAssistantSession).mockResolvedValueOnce({
+        session: {
+          ...SAMPLE_SESSION,
+          active_datasource_id: null,
+          active_schema_name: null,
+        },
+        messages: [],
+        drafts: [],
+      } as never);
+      renderWithProviders(<AssistantPanel open={true} />);
+      fireEvent.click(await screen.findByTestId("assistant-intent-sql_generate"));
+      await waitFor(() => {
+        expect(screen.getByTestId<HTMLInputElement>("assistant-schema-input").value).toBe("");
+      });
+    } finally {
+      useAssistantContextStore.getState().clearContext();
+    }
+  });
+
+  it("docks floating trigger to an edge peek tab, persists state, supports ⌘J, and keeps trigger visible while open", async () => {
+    vi.mocked(assistantApi.listAssistantSessions).mockResolvedValue({
+      items: [],
+      page: { has_more: false, next_cursor: null },
+    } as never);
+
+    renderWithProviders(<AssistantWidget />);
+    const trigger = screen.getByTestId("database-assistant-trigger");
+    expect(trigger).not.toHaveClass("pointer-events-none");
+
+    // Opening the popover keeps the floating orb visible below it.
+    fireEvent.click(trigger);
+    await screen.findByTestId("database-assistant-panel");
+    expect(trigger).not.toHaveClass("pointer-events-none");
+    expect(trigger).not.toHaveClass("opacity-0");
+    fireEvent.keyDown(screen.getByTestId("database-assistant-desktop-popover"), { key: "Escape" });
+
+    // Dock via the hover button -> renders peek tab aligned on the same horizontal line and persists to localStorage.
+    const dockBtn = await screen.findByTestId("database-assistant-dock");
+    expect(dockBtn).toHaveClass("top-1/2", "-translate-y-1/2");
+    fireEvent.click(dockBtn);
+    const restoreTab = await screen.findByTestId("database-assistant-restore");
+    expect(restoreTab).toHaveClass("bottom-14");
+    expect(window.localStorage.getItem(ASSISTANT_DOCKED_STORAGE_KEY)).toBe("1");
+    expect(screen.queryByTestId("database-assistant-trigger")).not.toBeInTheDocument();
+
+    // Restore via peek tab.
+    fireEvent.click(restoreTab);
+    expect(await screen.findByTestId("database-assistant-trigger")).toBeInTheDocument();
+    expect(window.localStorage.getItem(ASSISTANT_DOCKED_STORAGE_KEY)).toBe("0");
+
+    // ⌘J toggles docked <-> restored.
+    fireEvent.keyDown(window, { key: "j", metaKey: true });
+    expect(await screen.findByTestId("database-assistant-restore")).toBeInTheDocument();
+    fireEvent.keyDown(window, { key: "j", metaKey: true });
+    expect(await screen.findByTestId("database-assistant-trigger")).toBeInTheDocument();
+  });
+
+  it("polls getReviewRun while precheck_running and reveals submit button on ready", async () => {
+    const runningDraft: AssistantSqlDraft = {
+      ...SAMPLE_DRAFT,
+      submission_state: "precheck_running",
+      ephemeral_run_id: "66666666-6666-4666-8666-666666666666",
+    };
+    vi.mocked(changeDraftsApi.getReviewRun).mockResolvedValue({
+      id: "66666666-6666-4666-8666-666666666666",
+      state: "ready",
+    } as never);
+
+    renderWithProviders(
+      <SqlDraftCard
+        sessionId={SAMPLE_SESSION.id}
+        draft={runningDraft}
+        flows={[SAMPLE_FLOW]}
+        isSelected={true}
+        onSelectDraft={() => {}}
+      />,
+    );
+
+    expect(
+      await screen.findByTestId(`assistant-draft-open-submit-${SAMPLE_DRAFT.id}`),
+    ).toBeInTheDocument();
+    expect(changeDraftsApi.getReviewRun).toHaveBeenCalledWith(
+      "66666666-6666-4666-8666-666666666666",
+    );
+  });
+
+  it("exits precheck_running spinner and re-enables precheck when getReviewRun errors", async () => {
+    const runningDraft: AssistantSqlDraft = {
+      ...SAMPLE_DRAFT,
+      submission_state: "precheck_running",
+      ephemeral_run_id: "99999999-9999-4999-8999-999999999999",
+    };
+    vi.mocked(changeDraftsApi.getReviewRun).mockRejectedValue(
+      new BusinessError({
+        err_code: 1005,
+        message: "not found",
+        request_id: "req-404",
+        retryable: false,
+      }),
+    );
+
+    renderWithProviders(
+      <SqlDraftCard
+        sessionId={SAMPLE_SESSION.id}
+        draft={runningDraft}
+        flows={[SAMPLE_FLOW]}
+        isSelected={true}
+        onSelectDraft={() => {}}
+      />,
+    );
+
+    const precheckBtn = screen.getByTestId(`assistant-draft-precheck-${SAMPLE_DRAFT.id}`);
+    await waitFor(() => {
+      expect(precheckBtn).not.toBeDisabled();
+    });
+    expect(
+      screen.queryByTestId(`assistant-draft-open-submit-${SAMPLE_DRAFT.id}`),
+    ).not.toBeInTheDocument();
   });
 });

@@ -701,7 +701,10 @@ func isSQLKeywordForAnon(low string, toks []fingerprint.Token, idx int) bool {
 	if idx > 0 && toks[idx-1].IsPunct(".") {
 		return false
 	}
-	return sqlReservedAndBuiltins[low]
+	if sqlReservedAndBuiltins[low] {
+		return true
+	}
+	return idx+1 < len(toks) && toks[idx+1].IsPunct("(") && sqlBuiltinFunctions[low]
 }
 
 func isSQLKeywordOrGeneric(word string) bool {
@@ -736,12 +739,12 @@ var sqlReservedAndBuiltins = map[string]bool{
 	"stored": true, "virtual": true, "add": true, "column": true, "modify": true,
 	"change": true, "rename": true, "to": true, "if": true, "returning": true,
 	"conflict": true, "do": true, "nothing": true, "duplicate": true,
-	"varchar": true, "char": true, "text": true, "int": true, "integer": true,
+	"varchar": true, "char": true, "character": true, "varying": true, "text": true, "int": true, "integer": true,
 	"bigint": true, "smallint": true, "tinyint": true, "boolean": true, "bool": true,
 	"decimal": true, "numeric": true, "float": true, "double": true, "real": true,
 	"date": true, "datetime": true, "timestamp": true, "timestamptz": true,
 	"time": true, "json": true, "jsonb": true, "uuid": true, "bytea": true,
-	"blob": true, "unsigned": true, "zerofill": true, "engine": true,
+	"blob": true, "signed": true, "unsigned": true, "zerofill": true, "separator": true, "engine": true,
 	"innodb": true, "charset": true, "utf8mb4": true, "collate": true,
 	"btree": true, "hash": true, "gin": true, "gist": true, "over": true,
 	"partition": true, "row_number": true, "rank": true, "dense_rank": true,
@@ -756,4 +759,30 @@ var sqlReservedAndBuiltins = map[string]bool{
 	"repeat": true, "format_type": true, "pg_get_expr": true, "col_description": true,
 	"dialect": true, "template": true, "metadata": true, "mysql": true,
 	"postgresql": true, "mariadb": true, "tidb": true,
+}
+
+// sqlBuiltinFunctions allowlists side-effect-free scalar, string, math, date, aggregate,
+// and JSON functions only when immediately followed by "(", so real columns sharing these
+// names (e.g. age, format, sign, replace) remain anonymized and zero-leak protected.
+var sqlBuiltinFunctions = map[string]bool{
+	"char_length": true, "character_length": true, "octet_length": true, "bit_length": true,
+	"concat_ws": true, "replace": true, "regexp_replace": true, "lpad": true, "rpad": true,
+	"ltrim": true, "rtrim": true, "btrim": true, "reverse": true, "left": true, "right": true,
+	"locate": true, "instr": true, "position": true, "split_part": true, "initcap": true,
+	"format": true, "md5": true, "sha1": true, "sha2": true, "hex": true, "unhex": true,
+	"convert": true, "if": true, "ifnull": true, "nvl": true, "decode": true,
+	"round": true, "abs": true, "floor": true, "ceil": true, "ceiling": true,
+	"mod": true, "power": true, "sqrt": true, "trunc": true, "sign": true,
+	"date_format": true, "curdate": true, "curtime": true, "str_to_date": true,
+	"date_add": true, "date_sub": true, "datediff": true, "timestampdiff": true,
+	"unix_timestamp": true, "from_unixtime": true, "last_day": true, "quarter": true,
+	"week": true, "dayofweek": true, "dayofmonth": true, "dayofyear": true, "weekday": true,
+	"to_char": true, "to_date": true, "to_timestamp": true, "to_number": true,
+	"date_part": true, "age": true, "utc_timestamp": true, "utc_date": true, "utc_time": true,
+	"sysdate":      true,
+	"group_concat": true, "string_agg": true, "array_agg": true, "json_agg": true,
+	"jsonb_agg": true, "json_extract": true, "json_unquote": true, "json_object": true,
+	"json_array": true, "json_build_object": true, "jsonb_build_object": true,
+	"jsonb_extract_path_text": true, "json_length": true, "json_contains": true,
+	"json_typeof": true, "jsonb_typeof": true, "pg_typeof": true,
 }

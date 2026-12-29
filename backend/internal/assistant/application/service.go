@@ -300,20 +300,32 @@ func (s *Services) SendMessage(ctx context.Context, actor domain.Actor, in SendM
 		}
 	}
 
-	// 4. If an existing draft is selected and inputSQL is not explicitly provided in optimization mode, load it before table discovery
-	// so table-scoped metadata and internal experience also match the draft's tables.
-	if inputSQL == "" && capKind == domain.CapabilitySQLOptimize {
-		selectedID := firstNonEmptyString(in.SelectedDraftID, sess.SelectedDraftID)
-		if selectedID != "" {
-			if _, dp, derr := s.loadOwnedDraft(runCtx, s.DB, actor.UserID, sess.ID, selectedID); derr == nil {
+	// 4. Load session history and selected draft before table discovery so follow-up turns
+	// register referenced tables/columns for both anonymization and history scrubbing.
+	existingHistory, err := s.loadSessionMessagesForContext(runCtx, actor.UserID, sess.ID)
+	if err != nil {
+		return nil, err
+	}
+	var (
+		selectedDraftPayload  persistedDraftPayload
+		sameScopeDraftPayload *persistedDraftPayload
+	)
+	if selectedID := firstNonEmptyString(in.SelectedDraftID, sess.SelectedDraftID); selectedID != "" {
+		if dr, dp, derr := s.loadOwnedDraft(runCtx, s.DB, actor.UserID, sess.ID, selectedID); derr == nil && shouldReuseSelectedDraft(dr, dsTarget.DatasourceID, schemaName) {
+			selectedDraftPayload = dp
+			if inputSQL == "" && capKind == domain.CapabilitySQLOptimize {
 				inputSQL = dp.SQLText
 			}
+			sameScopeDraftPayload = &selectedDraftPayload
 		}
 	}
 
 	// 5. Load column, type, nullability, default behavior, and index metadata for referenced tables via controlled read-only tools within the authorized scope.
 	in.emit("tool", map[string]any{"tool": "catalog_inspector.load_schema_metadata", "status": "running", "schema": schemaName})
-	tablesToDescribe, catalogTables := s.resolveTablesAndCatalogToDescribe(runCtx, dsTarget, schemaName, targetTable, inputSQL, content, profile)
+	tablesToDescribe, catalogTables, directCount := s.resolveTablesAndCatalogForTurn(runCtx, dsTarget, schemaName, targetTable, inputSQL, content, sameScopeDraftPayload, profile)
+	if capKind == domain.CapabilitySQLGenerate && inputSQL == "" && directCount == 0 && sameScopeDraftPayload != nil && strings.TrimSpace(sameScopeDraftPayload.SQLText) != "" {
+		inputSQL = sameScopeDraftPayload.SQLText
+	}
 
 	var anonMetadata []*tool.AnonymizedTableDescription
 	describedSet := make(map[string]bool, len(tablesToDescribe))
@@ -389,11 +401,9 @@ func (s *Services) SendMessage(ctx context.Context, actor domain.Actor, in SendM
 		return nil, err
 	}
 
-	// 7. Load session history, automatically compact earlier turns within budget, and anonymize history entering the model using this turn's TurnPrivacySession.
-	existingHistory, err := s.loadSessionMessagesForContext(runCtx, actor.UserID, sess.ID)
-	if err != nil {
-		return nil, err
-	}
+	// 7. Register recent history tables for privacy-session scrubbing only (without bloating LLM metadata/knowledge),
+	// then compact earlier turns within budget and anonymize history entering the model.
+	s.registerHistoryTablesForScrubbing(runCtx, priv, dsTarget, schemaName, describedSet, catalogTables, existingHistory)
 	anonHistory, anonSummary, compactedNow, err := s.BuildAndCompactHistory(runCtx, sess, existingHistory, priv)
 	if err != nil {
 		return nil, err
@@ -504,6 +514,11 @@ func (s *Services) SendMessage(ctx context.Context, actor domain.Actor, in SendM
 	return s.persistTurnOutcome(runCtx, actor, sess, currentTitle, content, capKind,
 		persistedMessagePayload{Content: restoredReply},
 		draftSpec, compactedNow, assistantMsgID)
+}
+
+// shouldReuseSelectedDraft reports whether a previously selected SQL draft matches the active datasource and schema.
+func shouldReuseSelectedDraft(dr *persistence.AIAssistantSQLDraftModel, datasourceID, schemaName string) bool {
+	return dr != nil && dr.DatasourceID == datasourceID && strings.EqualFold(strings.TrimSpace(dr.SchemaName), strings.TrimSpace(schemaName))
 }
 
 // sanitizeRestorationLogReason extracts the fixed failure category from a 6004 domain error
@@ -684,7 +699,11 @@ func (s *Services) persistTurnOutcome(
 			if maxRev > 0 {
 				if err := tx.Model(&persistence.AIAssistantSQLDraftModel{}).
 					Where("session_id = ? and submission_state != ?", sess.ID, string(domain.SubmissionOrderSubmitted)).
-					Updates(map[string]any{"submission_state": string(domain.SubmissionStale), "updated_at": now}).Error; err != nil {
+					Updates(map[string]any{
+						"submission_state": string(domain.SubmissionStale),
+						"version":          gorm.Expr("version + 1"),
+						"updated_at":       now,
+					}).Error; err != nil {
 					return err
 				}
 			}

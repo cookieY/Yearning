@@ -325,6 +325,13 @@ func WithPerAttemptTimeout(ctx context.Context, d time.Duration) context.Context
 	return context.WithValue(ctx, perAttemptTimeoutKey{}, d)
 }
 
+func withDefaultPerAttemptTimeout(ctx context.Context, d time.Duration) context.Context {
+	if existing, ok := ctx.Value(perAttemptTimeoutKey{}).(time.Duration); ok && existing > 0 {
+		return ctx
+	}
+	return WithPerAttemptTimeout(ctx, d)
+}
+
 func withAttemptTimeout(ctx context.Context) (context.Context, context.CancelFunc) {
 	d, ok := ctx.Value(perAttemptTimeoutKey{}).(time.Duration)
 	if !ok || d <= 0 {
@@ -358,7 +365,7 @@ func ProbeRequest() Request {
 		ReviewRunID:          ProbeRunID,
 		EngineProfile:        "probe/probe",
 		SystemPrompt: "You are a database change review engine being probed for configuration health. " +
-			"Respond ONLY with JSON matching the provided schema; findings and tool_requests are empty arrays.",
+			"Respond immediately and concisely ONLY with JSON matching the provided schema; findings and tool_requests are empty arrays; do not explain or reason at length.",
 		AnonymizedStatementGroups: []AnonymizedGroup{{
 			GroupID:             "11111111-1111-4111-8111-111111111111",
 			RepresentativeShape: "kind=dml op=insert where=true",

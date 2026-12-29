@@ -1097,6 +1097,8 @@ describe("SubmissionWizard draft mode metadata", () => {
     fireEvent.click(screen.getByTestId("run-review"));
 
     const startErr = await screen.findByTestId("precheck-start-error");
+    expect(startErr).toHaveTextContent(i18n.t("precheck.wizard.startErrorTitle"));
+    expect(startErr).not.toHaveTextContent(i18n.t("errors.generic.business"));
     expect(startErr).toHaveTextContent("line 2, col 8");
     expect(startErr).toHaveTextContent("unclassifiable byte 0x60");
     expect(screen.queryByTestId("wizard-action-error")).not.toBeInTheDocument();

@@ -198,7 +198,7 @@ export function PrecheckResultDialog({
         {precheckRequestError !== null ? (
           <Alert variant="destructive" data-testid="precheck-start-error">
             <CircleAlert className="size-4" aria-hidden />
-            <AlertTitle>{t("errors.generic.business")}</AlertTitle>
+            <AlertTitle>{t("precheck.wizard.startErrorTitle")}</AlertTitle>
             <AlertDescription>{precheckRequestError}</AlertDescription>
           </Alert>
         ) : (

@@ -15,6 +15,7 @@ import { mockSession } from "./helpers/auth";
 const ALLOWED_STORAGE_KEYS = new Set([
   "vite-ui-theme",
   "yearning-locale",
+  "yearning-assistant-docked",
   "yearning-mock-scenario",
   "yearning-mock-auth",
 ]);

@@ -57,7 +57,9 @@ afterEach(() => {
 describe("AppHeader release bar", () => {
   it("shows a placeholder while the snapshot has not loaded", () => {
     renderHeader(undefined);
-    expect(screen.getByTestId("header-release").textContent).toContain("—");
+    const bar = screen.getByTestId("header-release");
+    expect(bar.textContent).toContain("—");
+    expect(bar.textContent).not.toContain("\u5df2\u662f\u6700\u65b0");
     expect(screen.queryByRole("link", { name: /\u66f4\u65b0\u65e5\u5fd7/ })).not.toBeInTheDocument();
   });
 

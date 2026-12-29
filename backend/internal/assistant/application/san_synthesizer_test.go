@@ -13,6 +13,7 @@ import (
 
 	"github.com/cookieY/YearningX/backend/internal/assistant/domain"
 	"github.com/cookieY/YearningX/backend/internal/assistant/help"
+	"github.com/cookieY/YearningX/backend/internal/assistant/persistence"
 	"github.com/cookieY/YearningX/backend/internal/assistant/privacy"
 	"github.com/cookieY/YearningX/backend/internal/assistant/tool"
 	"github.com/cookieY/YearningX/backend/internal/database"
@@ -904,5 +905,136 @@ func TestResolveTablesToDescribe_AuthoritativeCatalogAndBoundaryMatching(t *test
 	)
 	if len(fallback) != 1 || fallback[0] != "orders" {
 		t.Fatalf("expected fallback [orders], got %v", fallback)
+	}
+}
+
+func TestResolveTablesAndCatalogForTurn_MultiTurnDraftCarryForwardAndHistoryScrub(t *testing.T) {
+	ctx := context.Background()
+	pgProfile := fingerprint.Profile{Engine: "postgresql", Mode: "postgresql"}
+	ds := tool.DatasourceTarget{DatasourceID: "ds-1", Engine: "postgresql", CompatibilityMode: "postgresql"}
+	svc := &Services{
+		Authorizer: &tool.Authorizer{
+			Catalog: &stubScopeCatalog{tables: []string{"accounts", "items"}},
+		},
+	}
+
+	priorDraft := &persistedDraftPayload{
+		SQLText:          `SELECT CAST("id" AS TEXT) FROM "demo"."accounts" LIMIT 5`,
+		ReferencedTables: []string{"demo.accounts"},
+	}
+	history := []domain.MessageView{
+		{Sequence: 1, Role: "user", Content: "Query accounts and cast id to text"},
+		{Sequence: 2, Role: "assistant", Content: "Generated SQL for accounts selecting id and balance"},
+	}
+
+	// Follow-up turn without mentioning any table carries forward prior draft table (directCount == 0).
+	followTables, followCatalog, directCount := svc.resolveTablesAndCatalogForTurn(
+		ctx, ds, "demo", "", "",
+		"Rewrite CAST(id AS text) to id::text and cast balance to varchar(64)",
+		priorDraft, pgProfile,
+	)
+	if directCount != 0 || len(followTables) != 1 || followTables[0] != "accounts" {
+		t.Fatalf("expected carry-forward [accounts] with directCount=0, got tables=%v directCount=%d", followTables, directCount)
+	}
+	if len(followCatalog) != 2 {
+		t.Fatalf("expected 2 catalog tables, got %v", followCatalog)
+	}
+
+	// Simulate Turn 2 privacy session registration, scrubbing history, and restoring PostgreSQL casts.
+	priv := privacy.NewTurnPrivacySession()
+	defer priv.ZeroAndRelease()
+	if _, err := priv.RegisterSchema("demo"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := priv.RegisterTable("demo", followTables[0]); err != nil {
+		t.Fatal(err)
+	}
+	for _, col := range []string{"id", "balance"} {
+		if _, err := priv.RegisterColumn("demo", followTables[0], col); err != nil {
+			t.Fatal(err)
+		}
+	}
+	anonInputSQL, err := priv.AnonymizeSQL(priorDraft.SQLText, pgProfile)
+	if err != nil {
+		t.Fatalf("AnonymizeSQL prior draft: %v", err)
+	}
+	if err := priv.AssertZeroLeak(anonInputSQL); err != nil {
+		t.Fatalf("expected zero leak in anonymized input SQL, got %v", err)
+	}
+	scrubbedHist := priv.ScrubRegisteredTerms(history[1].Content)
+	if err := priv.AssertZeroLeak(scrubbedHist); err != nil {
+		t.Fatalf("expected zero leak in scrubbed history %q, got %v", scrubbedHist, err)
+	}
+	restored, err := privacy.ValidateAndRestoreSQL(
+		priv,
+		"SELECT column_1::TEXT, column_2::VARCHAR(64) FROM schema_1.table_1 LIMIT 5",
+		pgProfile,
+	)
+	if err != nil {
+		t.Fatalf("ValidateAndRestoreSQL follow-up failed: %v", err)
+	}
+	wantSQL := `SELECT "id"::TEXT, "balance"::VARCHAR(64) FROM "demo"."accounts" LIMIT 5`
+	if restored.RestoredSQL != wantSQL {
+		t.Fatalf("restored mismatch:\ngot:  %s\nwant: %s", restored.RestoredSQL, wantSQL)
+	}
+
+	// Switching to a new table (items) yields directCount == 1 so Turn 1 draft SQL and metadata
+	// are not carried into the active prompt, while collectHistoryTablesForScrubbing still picks
+	// up user-referenced tables even when assistant prose contains 4+ distractor catalog names.
+	switchTables, switchCatalog, switchDirect := svc.resolveTablesAndCatalogForTurn(
+		ctx, ds, "demo", "", "",
+		"Now query items",
+		priorDraft, pgProfile,
+	)
+	if switchDirect != 1 || len(switchTables) != 1 || switchTables[0] != "items" {
+		t.Fatalf("expected only [items] with directCount=1, got tables=%v directCount=%d", switchTables, switchDirect)
+	}
+	_ = switchCatalog
+	noisyCatalog := []string{"items", "order", "status", "user", "log", "events", "payroll_records"}
+	noisyHistory := []domain.MessageView{
+		{Sequence: 1, Role: "user", Content: "Query payroll_records for last month"},
+		{Sequence: 2, Role: "assistant", Content: "Review order status user log events carefully"},
+	}
+	histTables := collectHistoryTablesForScrubbing(noisyCatalog, map[string]bool{"items": true}, noisyHistory, DefaultKeepRecentMessages)
+	if len(histTables) == 0 || histTables[0] != "payroll_records" {
+		t.Fatalf("expected user-turn table payroll_records prioritized before assistant prose, got %v", histTables)
+	}
+}
+
+func TestShouldReuseSelectedDraft(t *testing.T) {
+	draft := &persistence.AIAssistantSQLDraftModel{DatasourceID: "ds-pg", SchemaName: "Demo"}
+	if !shouldReuseSelectedDraft(draft, "ds-pg", "demo") {
+		t.Fatal("expected same datasource and case-insensitive schema to reuse draft")
+	}
+	if shouldReuseSelectedDraft(draft, "ds-mysql", "demo") {
+		t.Fatal("expected cross-datasource draft reuse to be rejected")
+	}
+	if shouldReuseSelectedDraft(draft, "ds-pg", "public") {
+		t.Fatal("expected cross-schema draft reuse to be rejected")
+	}
+	if shouldReuseSelectedDraft(nil, "ds-pg", "demo") {
+		t.Fatal("expected nil draft to return false")
+	}
+}
+
+func TestMapEphemeralRunStateToDraftState(t *testing.T) {
+	cases := []struct {
+		in       string
+		want     string
+		terminal bool
+	}{
+		{"ready", string(domain.SubmissionPrecheckReady), true},
+		{"blocked", string(domain.SubmissionPrecheckBlocked), true},
+		{"failed", string(domain.SubmissionPrecheckBlocked), true},
+		{"partial", string(domain.SubmissionPrecheckBlocked), true},
+		{"outdated", string(domain.SubmissionPrecheckBlocked), true},
+		{"running", "", false},
+		{"queued", "", false},
+	}
+	for _, tc := range cases {
+		got, ok := mapEphemeralRunStateToDraftState(tc.in)
+		if got != tc.want || ok != tc.terminal {
+			t.Fatalf("mapEphemeralRunStateToDraftState(%q) = (%q, %v), want (%q, %v)", tc.in, got, ok, tc.want, tc.terminal)
+		}
 	}
 }

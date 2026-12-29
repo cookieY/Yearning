@@ -26,10 +26,10 @@ test.describe("provider genparams & pricing (@provider-genparams)", () => {
     for (const tab of ["provider-tab-connection", "provider-tab-generation", "provider-tab-pricing"]) {
       await expect(dialog.getByTestId(tab)).toBeVisible();
     }
-    // Generation parameter backfill: stored values take precedence (fixture primary: medium / 0.7), unconfigured = default placeholder.
+    // Generation parameter backfill: stored values take precedence (fixture primary: medium / 0.7), unconfigured fields use unified defaults (max_tokens 8192).
     await dialog.getByTestId("provider-tab-generation").click();
     await expect(dialog.getByTestId("provider-gen-reasoning")).toContainText("medium");
-    await expect(dialog.getByTestId("provider-gen-max-tokens")).toHaveValue("");
+    await expect(dialog.getByTestId("provider-gen-max-tokens")).toHaveValue("8192");
     await expect(dialog.getByTestId("provider-gen-max-tokens")).toHaveAttribute(
       "placeholder",
       "\u670d\u52a1\u5546\u9ed8\u8ba4",

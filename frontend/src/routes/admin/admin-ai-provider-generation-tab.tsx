@@ -6,6 +6,7 @@ import {
   allowedHeadsEqual,
   isAllAllowedHeads,
   normalizeAllowedHeads,
+  paramFieldErrors,
   type ProviderFormState,
 } from "@/routes/admin/admin-ai-provider-form-model";
 import { Button } from "@/shared/components/ui/button";
@@ -47,6 +48,11 @@ export function ProviderGenerationTabContent({
   setParamErrors: Dispatch<SetStateAction<ProviderParamErrorState>>;
 }) {
   const { t } = useTranslation();
+
+  const validateFieldOnBlur = (field: keyof ReturnType<typeof paramFieldErrors>) => {
+    const key = paramFieldErrors(form)[field];
+    setParamErrors((current) => ({ ...current, [field]: key !== null ? t(key) : null }));
+  };
 
   const resolvedProfileMessage =
     form.systemPromptProfile === "san"
@@ -156,6 +162,9 @@ export function ProviderGenerationTabContent({
               setParamErrors((current) => ({ ...current, maxTokens: null }));
               setForm({ ...form, maxTokens: event.target.value });
             }}
+            onBlur={() => {
+              validateFieldOnBlur("maxTokens");
+            }}
             placeholder={t("admin.providers.gen.reasoningEffortDefault")}
             aria-invalid={paramErrors.maxTokens !== null}
             data-testid="provider-gen-max-tokens"
@@ -187,6 +196,9 @@ export function ProviderGenerationTabContent({
             onChange={(event) => {
               setParamErrors((current) => ({ ...current, contextWindow: null }));
               setForm({ ...form, contextWindow: event.target.value });
+            }}
+            onBlur={() => {
+              validateFieldOnBlur("contextWindow");
             }}
             placeholder={t("admin.providers.gen.contextWindowUnspecified")}
             aria-invalid={paramErrors.contextWindow !== null}
@@ -221,6 +233,9 @@ export function ProviderGenerationTabContent({
             onChange={(event) => {
               setParamErrors((current) => ({ ...current, temperature: null }));
               setForm({ ...form, temperature: event.target.value });
+            }}
+            onBlur={() => {
+              validateFieldOnBlur("temperature");
             }}
             placeholder={t("admin.providers.gen.reasoningEffortDefault")}
             aria-invalid={paramErrors.temperature !== null}
@@ -426,6 +441,9 @@ export function ProviderGenerationTabContent({
                   setParamErrors((current) => ({ ...current, skillShardSize: null }));
                   setForm((prev) => ({ ...prev, skillShardSize: event.target.value }));
                 }}
+                onBlur={() => {
+                  validateFieldOnBlur("skillShardSize");
+                }}
                 aria-invalid={paramErrors.skillShardSize !== null}
                 data-testid="provider-gen-skill-shard-size"
                 className="font-mono"
@@ -460,6 +478,9 @@ export function ProviderGenerationTabContent({
                   setParamErrors((current) => ({ ...current, expShardSize: null }));
                   setForm((prev) => ({ ...prev, expShardSize: event.target.value }));
                 }}
+                onBlur={() => {
+                  validateFieldOnBlur("expShardSize");
+                }}
                 aria-invalid={paramErrors.expShardSize !== null}
                 data-testid="provider-gen-exp-shard-size"
                 className="font-mono"
@@ -493,6 +514,9 @@ export function ProviderGenerationTabContent({
                 onChange={(event) => {
                   setParamErrors((current) => ({ ...current, maxShardConcurrency: null }));
                   setForm((prev) => ({ ...prev, maxShardConcurrency: event.target.value }));
+                }}
+                onBlur={() => {
+                  validateFieldOnBlur("maxShardConcurrency");
                 }}
                 aria-invalid={paramErrors.maxShardConcurrency !== null}
                 data-testid="provider-gen-max-shard-concurrency"

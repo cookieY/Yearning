@@ -397,6 +397,7 @@
       "resultsCard": "检测结果",
       "viewResults": "查看预审结果",
       "progressTitle": "正在进行 AI 预审",
+      "startErrorTitle": "无法启动预审",
       "progressComplete": "预审完成",
       "progressPercent": "预审进度 {{percent}}%",
       "progressStarting": "正在发起 AI 预审任务…",
@@ -1072,7 +1073,7 @@
         "grantState": "授权状态",
         "expiresAt": "有效期至",
         "revoked": "访问资格已被撤销",
-        "revokedMetaPending": "撤销操作者与时间字段尚未在契约读面声明（RCP-pending）。"
+        "revokedMetaPending": "撤销操作者与时间详情暂未展示。"
       }
     }
   },
@@ -1749,7 +1750,8 @@
       "title": "退出查询会话",
       "description": "退出将终止本会话并请求取消仍在运行的查询；重新进入会按当前流程重新解析数据源。",
       "reason": "退出原因（选填）",
-      "confirm": "确认退出"
+      "confirm": "确认退出",
+      "done": "已退出查询会话"
     },
     "session": {
       "state": {
@@ -1812,7 +1814,7 @@
     "noScopeTitle": "无可见的审计范围",
     "noScopeDescription": "审计事件读取面仅对内置admin开放；普通用户的业务记录请查看我的工单。",
     "card": "审计事件",
-    "cardDescription": "分页倒序；筛选参数尚未在契约声明（RCP-pending）。",
+    "cardDescription": "按时间倒序分页展示系统审计事件。",
     "empty": "暂无审计事件。",
     "column": {
       "time": "时间",
@@ -1891,9 +1893,9 @@
     "description": "用户管理页面：创建、编辑与删除（删除前展示完整影响）。",
     "create": "创建用户",
     "createTitle": "创建用户",
-    "createDescription": "用户名、显示名与初始密码；不提供角色管理（P102）。",
+    "createDescription": "填写用户名、显示名与初始密码；权限通过权限组统一分配。",
     "card": "用户列表",
-    "cardDescription": "无停用态：用户仅有删除（P105）。",
+    "cardDescription": "用户创建后即生效，仅支持删除，历史工单与审计记录将完整保留。",
     "empty": "暂无用户。",
     "searchPlaceholder": "搜索用户名 / 显示名 / 邮箱（类型、状态等请用条件筛选）",
     "column": {
@@ -1928,7 +1930,7 @@
       "groupMemberships": "权限组成员关系",
       "activeGrants": "生效中的查询授权",
       "activeSessions": "进行中的查询会话",
-      "snapshotsPreserved": "历史快照与业务事实将保留（P105）。",
+      "snapshotsPreserved": "历史工单快照与审计记录将完整保留。",
       "blocked": "存在阻断项，不能删除",
       "confirm": "确认删除",
       "blocker": {
@@ -1943,7 +1945,7 @@
   },
   "adminGroups": {
     "title": "权限组",
-    "description": "权限组控制成员可进入的变更与查询流程（P101），不直接授权数据源。",
+    "description": "权限组控制成员可进入的变更与查询流程，不直接授权数据源。",
     "create": "新建权限组",
     "createTitle": "新建权限组",
     "editTitle": "编辑权限组：{{name}}",
@@ -1957,7 +1959,7 @@
       "noFlows": "无有效流程授权"
     },
     "card": "权限组列表",
-    "cardDescription": "旧版三个数据源Transfer（ddl/dml/query）已删除（§3）。",
+    "cardDescription": "所有访问权限均通过变更与查询流程统一治理。",
     "empty": "暂无权限组。",
     "searchPlaceholder": "搜索组名（启用、成员、授权流程请用条件筛选）",
     "column": {
@@ -1992,7 +1994,7 @@
     "createChange": "新建审核流程",
     "createQuery": "新建查询流程",
     "card": "流程列表",
-    "cardDescription": "模板修改不影响已提交工单（§3）。",
+    "cardDescription": "模板修改不会影响已提交工单的审批快照。",
     "empty": "暂无流程。",
     "searchPlaceholder": "搜索流程名（类型、启用请用条件筛选）",
     "column": {
@@ -2611,6 +2613,11 @@
   },
   "assistant": {
     "triggerLabel": "打开数据库 AI 助手",
+    "dockLabel": "收起 AI 助手到边缘 (⌘J)",
+    "restoreLabel": "恢复悬浮 AI 助手 (⌘J)",
+    "commandHide": "隐藏悬浮 AI 助手",
+    "commandShow": "显示悬浮 AI 助手",
+    "commandKeywords": "助手 隐藏 显示 悬浮 收起 恢复",
     "panelTitle": "数据库 AI 助手",
     "readOnlyGuardBadge": "仅生成与分析 · 不执行 SQL",
     "newSession": "新建对话",
@@ -2746,6 +2753,9 @@
     "snapshotSuccess": "已采集快照：{{count}} 条 SQL 指纹（耗时 {{durationMs}} ms）",
     "emptyDatasourcesTitle": "暂无可诊断的数据源",
     "emptyDatasourcesDesc": "请先在「数据源」页面添加具备只读凭据的数据源。",
+    "disabledBannerTitle": "当前数据源未开启慢 SQL 诊断",
+    "disabledBannerDesc": "请先在数据源管理中为该数据源开启诊断采集，开启后可查看监控图表并手动采集快照。",
+    "goToDatasources": "前往数据源管理",
     "insufficientSamples": "样本不足（需 ≥3 个有效桶且 Δcalls ≥ 10）",
     "probeState": {
       "ready": "探针就绪",

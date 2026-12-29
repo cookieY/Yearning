@@ -28,7 +28,25 @@ const (
 	OutputModeJSONSchema = "json_schema"
 	OutputModeJSONObject = "json_object"
 	ConfigKeyOutputMode  = "structured_output_mode"
+
+	probeAttemptTimeout  = 20 * time.Second
+	probeMaxTokensCap    = 1024
+	probeMaxHTTPRequests = 2
 )
+
+type structuredCallOptions struct {
+	maxHTTPRequests     int
+	allowSchemaRepair   bool
+	maxTokensCap        int
+	omitReasoningEffort bool
+}
+
+func capMaxTokens(maxTokens, capVal int) int {
+	if capVal > 0 && maxTokens > capVal {
+		return capVal
+	}
+	return maxTokens
+}
 
 func configuredOutputMode(cfg map[string]any) string {
 	if cfg[ConfigKeyOutputMode] == OutputModeJSONObject {
@@ -136,7 +154,13 @@ func (a *OpenAIAdapter) probeRequest() Request {
 
 // ValidateConfiguration runs a structured probe request to verify connectivity and schema conformance.
 func (a *OpenAIAdapter) ValidateConfiguration(ctx context.Context) error {
-	_, err := a.ReviewStructured(ctx, a.probeRequest())
+	ctx = withDefaultPerAttemptTimeout(ctx, probeAttemptTimeout)
+	_, err := a.reviewStructuredWithOptions(ctx, a.probeRequest(), structuredCallOptions{
+		maxHTTPRequests:     probeMaxHTTPRequests,
+		allowSchemaRepair:   true,
+		maxTokensCap:        probeMaxTokensCap,
+		omitReasoningEffort: true,
+	})
 	return err
 }
 
@@ -147,10 +171,17 @@ func (a *OpenAIAdapter) Health(ctx context.Context) error {
 
 // ReviewStructured dispatches a structured review call, falling back once to json_object only on format rejection.
 func (a *OpenAIAdapter) ReviewStructured(ctx context.Context, req Request) (CallOutcome, error) {
+	return a.reviewStructuredWithOptions(ctx, req, structuredCallOptions{
+		maxHTTPRequests:   maxHTTPRequestsPerStructuredCall,
+		allowSchemaRepair: true,
+	})
+}
+
+func (a *OpenAIAdapter) reviewStructuredWithOptions(ctx context.Context, req Request, opts structuredCallOptions) (CallOutcome, error) {
 	mode := configuredOutputMode(a.Endpoint.Configuration)
-	out, err := a.reviewStructuredMode(ctx, req, mode)
+	out, err := a.reviewStructuredModeWithOptions(ctx, req, mode, opts)
 	if err != nil && mode == OutputModeJSONSchema && isFormatStatusError(err) {
-		fallbackOut, fallbackErr := a.reviewStructuredMode(ctx, req, OutputModeJSONObject)
+		fallbackOut, fallbackErr := a.reviewStructuredModeWithOptions(ctx, req, OutputModeJSONObject, opts)
 		fallbackOut.Calls = append(out.Calls, fallbackOut.Calls...)
 		fallbackOut.Usage.InputTokens += out.Usage.InputTokens
 		fallbackOut.Usage.OutputTokens += out.Usage.OutputTokens
@@ -175,13 +206,24 @@ func isFormatStatusError(err error) bool {
 
 // NegotiateOutputMode tries strict json_schema first during provider setup and falls back to json_object on unsupported endpoints.
 func (a *OpenAIAdapter) NegotiateOutputMode(ctx context.Context) (string, error) {
+	ctx = withDefaultPerAttemptTimeout(ctx, probeAttemptTimeout)
 	probe := a.probeRequest()
-	if _, err := a.reviewStructuredMode(ctx, probe, OutputModeJSONSchema); err == nil {
+	if _, err := a.reviewStructuredModeWithOptions(ctx, probe, OutputModeJSONSchema, structuredCallOptions{
+		maxHTTPRequests:     probeMaxHTTPRequests,
+		allowSchemaRepair:   false,
+		maxTokensCap:        probeMaxTokensCap,
+		omitReasoningEffort: true,
+	}); err == nil {
 		return OutputModeJSONSchema, nil
 	} else if !shouldFallbackToJSONObject(err) {
 		return "", err
 	}
-	if _, err := a.reviewStructuredMode(ctx, probe, OutputModeJSONObject); err != nil {
+	if _, err := a.reviewStructuredModeWithOptions(ctx, probe, OutputModeJSONObject, structuredCallOptions{
+		maxHTTPRequests:     probeMaxHTTPRequests,
+		allowSchemaRepair:   true,
+		maxTokensCap:        probeMaxTokensCap,
+		omitReasoningEffort: true,
+	}); err != nil {
 		return "", err
 	}
 	return OutputModeJSONObject, nil
@@ -215,6 +257,52 @@ func isRelayFormatError(se *statusError) bool {
 }
 
 func (a *OpenAIAdapter) reviewStructuredMode(ctx context.Context, req Request, mode string) (CallOutcome, error) {
+	return a.reviewStructuredModeWithOptions(ctx, req, mode, structuredCallOptions{
+		maxHTTPRequests:   maxHTTPRequestsPerStructuredCall,
+		allowSchemaRepair: true,
+	})
+}
+
+func buildStructuredResponseFormat(mode string) *responseFormat {
+	if mode == OutputModeJSONObject {
+		return &responseFormat{Type: OutputModeJSONObject}
+	}
+	return &responseFormat{
+		Type: OutputModeJSONSchema,
+		JSONSchema: &jsonSchemaFormat{
+			Name: "yearning_review_output", Strict: true,
+			Schema: compileOutputSchema(),
+		},
+	}
+}
+
+func marshalStructuredRequestPayload(req Request, isSAN bool) ([]byte, error) {
+	if !isSAN {
+		// Strip SystemPrompt from the serialized JSON user message since it is already sent on the system channel.
+		payloadCopy := req
+		payloadCopy.SystemPrompt = ""
+		return json.Marshal(payloadCopy)
+	}
+	groups := make([]AnonymizedGroup, len(req.AnonymizedStatementGroups))
+	for i, grp := range req.AnonymizedStatementGroups {
+		groups[i] = grp
+		groups[i].RepresentativeAnonymizedSQL = promptprofile.TruncateSQL(grp.RepresentativeAnonymizedSQL)
+	}
+	ev := req.NormalizedEvidence
+	if ev == nil {
+		ev = []NormalizedEvidenceRef{}
+	}
+	return json.Marshal(sanWireRequest{
+		RequestSchemaVersion:      req.RequestSchemaVersion,
+		ReviewRunID:               req.ReviewRunID,
+		EngineProfile:             req.EngineProfile,
+		AnonymizedStatementGroups: groups,
+		NormalizedEvidence:        ev,
+		AllowedToolDescriptors:    []ToolDescriptor{},
+	})
+}
+
+func (a *OpenAIAdapter) buildStructuredChatRequest(req Request, mode string, opts structuredCallOptions) (chatRequest, error) {
 	isSAN := a.Endpoint.EffectivePromptProfile() == promptprofile.ProfileSAN
 	sys := req.SystemPrompt
 	if sys == "" {
@@ -223,64 +311,40 @@ func (a *OpenAIAdapter) reviewStructuredMode(ctx context.Context, req Request, m
 	if !isSAN && !strings.Contains(sys, "=== OUTPUT FORMAT (mandatory) ===") {
 		sys += jsonObjectPromptSuffix()
 	}
-	var rf *responseFormat
-	switch mode {
-	case OutputModeJSONObject:
-		rf = &responseFormat{Type: OutputModeJSONObject}
-	default:
-		rf = &responseFormat{
-			Type: OutputModeJSONSchema,
-			JSONSchema: &jsonSchemaFormat{
-				Name: "yearning_review_output", Strict: true,
-				Schema: compileOutputSchema(),
-			},
-		}
-	}
-	// Strip SystemPrompt from the serialized JSON user message since it is already sent on the system channel.
-	var payloadBytes []byte
-	var err error
-	if isSAN {
-		groups := make([]AnonymizedGroup, len(req.AnonymizedStatementGroups))
-		for i, grp := range req.AnonymizedStatementGroups {
-			groups[i] = grp
-			groups[i].RepresentativeAnonymizedSQL = promptprofile.TruncateSQL(grp.RepresentativeAnonymizedSQL)
-		}
-		ev := req.NormalizedEvidence
-		if ev == nil {
-			ev = []NormalizedEvidenceRef{}
-		}
-		wire := sanWireRequest{
-			RequestSchemaVersion:      req.RequestSchemaVersion,
-			ReviewRunID:               req.ReviewRunID,
-			EngineProfile:             req.EngineProfile,
-			AnonymizedStatementGroups: groups,
-			NormalizedEvidence:        ev,
-			AllowedToolDescriptors:    []ToolDescriptor{},
-		}
-		payloadBytes, err = json.Marshal(wire)
-	} else {
-		payloadCopy := req
-		payloadCopy.SystemPrompt = ""
-		payloadBytes, err = json.Marshal(payloadCopy)
-	}
+	payloadBytes, err := marshalStructuredRequestPayload(req, isSAN)
 	if err != nil {
-		return CallOutcome{}, err
+		return chatRequest{}, err
 	}
 	user := "Review request JSON payload follows. Respond ONLY with a single json object matching the required JSON Schema.\n" + string(payloadBytes)
 	msgs := []chatMessage{{Role: "system", Content: sys}, {Role: "user", Content: user}}
+	reasoningEffort := ""
+	if !opts.omitReasoningEffort {
+		reasoningEffort = configString(a.Endpoint.Configuration, "reasoning_effort")
+	}
 	cr := chatRequest{
 		Model:           a.Endpoint.ModelName,
 		Messages:        msgs,
-		ResponseFormat:  rf,
-		MaxTokens:       ResolveMaxTokens(a.Endpoint.Configuration, toPromptMessages(msgs)),
+		ResponseFormat:  buildStructuredResponseFormat(mode),
+		MaxTokens:       capMaxTokens(ResolveMaxTokens(a.Endpoint.Configuration, toPromptMessages(msgs)), opts.maxTokensCap),
 		Temperature:     configFloatPtr(a.Endpoint.Configuration, "temperature"),
-		ReasoningEffort: configString(a.Endpoint.Configuration, "reasoning_effort"),
+		ReasoningEffort: reasoningEffort,
 	}
 	if useStreamLoopBreaker(a.Endpoint) {
 		cr.Stream = true
 		cr.StreamOptions = &streamOptions{IncludeUsage: true}
 	}
-	remainingBudget := maxHTTPRequestsPerStructuredCall
+	return cr, nil
+}
+
+func (a *OpenAIAdapter) reviewStructuredModeWithOptions(ctx context.Context, req Request, mode string, opts structuredCallOptions) (CallOutcome, error) {
+	cr, err := a.buildStructuredChatRequest(req, mode, opts)
+	if err != nil {
+		return CallOutcome{}, err
+	}
+	remainingBudget := opts.maxHTTPRequests
+	if remainingBudget <= 0 {
+		remainingBudget = maxHTTPRequestsPerStructuredCall
+	}
 	body, finishReason, usage, calls, effectiveMax, healed, streamOptsStripped, err := a.postWithOverflowRetry(ctx, cr, true, &remainingBudget)
 	if err != nil {
 		return CallOutcome{Calls: calls}, err
@@ -295,7 +359,7 @@ func (a *OpenAIAdapter) reviewStructuredMode(ctx context.Context, req Request, m
 	// Preserve reported usage on schema_failed records (Usage-02), then attempt at most one schema repair turn.
 	markLastCallOutcome(calls, CallOutcomeSchemaFailed)
 	truncated1 := strings.EqualFold(finishReason, "length")
-	if remainingBudget <= 0 {
+	if !opts.allowSchemaRepair || remainingBudget <= 0 {
 		if truncated1 {
 			return CallOutcome{Calls: calls}, fmt.Errorf("%w: %v", ErrOutputTruncated, decodeErr)
 		}
@@ -322,7 +386,7 @@ func (a *OpenAIAdapter) reviewStructuredMode(ctx context.Context, req Request, m
 		// keep max_tokens omitted on the larger repair prompt.
 		repair.MaxTokens = 0
 	} else {
-		repair.MaxTokens = ResolveMaxTokens(a.Endpoint.Configuration, toPromptMessages(repair.Messages))
+		repair.MaxTokens = capMaxTokens(ResolveMaxTokens(a.Endpoint.Configuration, toPromptMessages(repair.Messages)), opts.maxTokensCap)
 		if effectiveMax > 0 && repair.MaxTokens > effectiveMax {
 			repair.MaxTokens = effectiveMax
 		}

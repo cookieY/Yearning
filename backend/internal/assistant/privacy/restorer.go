@@ -168,6 +168,10 @@ func ValidateAndRestoreSQL(
 				outTokens = append(outTokens, lit)
 				continue
 			}
+			if anonScope.isAliasDeclSite(i) || anonScope.isDeclaredSelectAliasRef(toks, i, low) {
+				outTokens = append(outTokens, quoteIdentifierForProfile(t.Text, profile))
+				continue
+			}
 			if isSQLKeywordForAnon(low, toks, i) {
 				outTokens = append(outTokens, strings.ToUpper(low))
 				continue

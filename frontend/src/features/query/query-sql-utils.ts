@@ -233,14 +233,61 @@ export function isExplainSelectStatement(sql: string): boolean {
   return tokens[0]?.kind === "word" && tokens[0].value.toLowerCase() === "explain";
 }
 
+function collectCteNames(tokens: SqlToken[]): Set<string> {
+  const cteNames = new Set<string>();
+  let idx = 0;
+  if (tokens[idx]?.kind === "word" && tokens[idx]?.value.toLowerCase() === "explain") {
+    idx += 1;
+    // Skip EXPLAIN option keywords (e.g. ANALYZE) and parenthesized option groups (e.g. (FORMAT JSON)).
+    while (idx < tokens.length) {
+      const tok = tokens[idx];
+      if (tok === undefined) break;
+      if (tok.kind === "symbol" && tok.value === ";") break;
+      if (tok.depth > 0 || (tok.kind === "symbol" && (tok.value === "(" || tok.value === ")"))) {
+        idx += 1;
+        continue;
+      }
+      const low = tok.value.toLowerCase();
+      if (tok.kind === "word" && (low === "with" || low === "select")) break;
+      idx += 1;
+    }
+  }
+  const first = tokens[idx];
+  if (first === undefined || first.depth !== 0 || first.kind !== "word" || first.value.toLowerCase() !== "with") {
+    return cteNames;
+  }
+  idx += 1;
+  if (tokens[idx]?.kind === "word" && tokens[idx]?.value.toLowerCase() === "recursive") {
+    idx += 1;
+  }
+  let expectName = true;
+  for (; idx < tokens.length; idx += 1) {
+    const tok = tokens[idx];
+    if (tok === undefined || tok.depth !== 0) continue;
+    if (tok.kind === "word" && tok.value.toLowerCase() === "select" && !expectName) {
+      break;
+    }
+    if (tok.kind === "symbol" && tok.value === ",") {
+      expectName = true;
+      continue;
+    }
+    if (expectName && (tok.kind === "word" || tok.kind === "quoted")) {
+      cteNames.add(tok.value.toLowerCase());
+      expectName = false;
+    }
+  }
+  return cteNames;
+}
+
 /**
  * Extracts the primary target schema and table from a SELECT statement.
  * Prefers the first top-level (paren depth 0) FROM table reference so CTEs
  * and scalar subqueries in SELECT lists resolve to the outer queried table;
- * falls back to nested FROM clauses for derived-table queries.
+ * falls back to nested FROM clauses for derived-table queries and CTE-only outer SELECTs.
  */
 export function extractQueryTarget(sql: string): QueryStatementTarget {
   const tokens = tokenizeSqlForTarget(sql);
+  const cteNames = collectCteNames(tokens);
   let fallback: QueryStatementTarget | null = null;
 
   for (let i = 0; i < tokens.length; i += 1) {
@@ -250,6 +297,9 @@ export function extractQueryTarget(sql: string): QueryStatementTarget {
     }
     const target = readTargetAfterFrom(tokens, i);
     if (target === null) continue;
+    if (target.schema === null && target.table !== null && cteNames.has(target.table.toLowerCase())) {
+      continue;
+    }
     if (tok.depth === 0) {
       return target;
     }

@@ -797,7 +797,7 @@ export function YearningHome() {
                 </a>
               </div>
               <p className="yn-legal-note">
-                v4.0.0 · AGPL-3.0-or-later · Go 1.25 · React 19 · PostgreSQL 14–18
+                v4.0.1 · AGPL-3.0-or-later · Go 1.25 · React 19 · PostgreSQL 14–18
               </p>
               {isEn ? (
                 <nav className="yn-legal-links" aria-label="Pricing and legal links">

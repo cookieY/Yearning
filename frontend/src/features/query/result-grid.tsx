@@ -203,10 +203,18 @@ export function ResultGrid({ tab, continuationError }: ResultGridProps) {
                   >
                     {row.map((cell, cellIndex) => {
                       const columnName = tab.columns[cellIndex]?.name ?? String(cellIndex);
-                      const text = cell === null || cell === undefined ? "" : stringifyCell(cell);
+                      const isNull = cell === null || cell === undefined;
+                      const text = isNull ? "NULL" : stringifyCell(cell);
                       return (
                         <td key={cellIndex} className="overflow-hidden border-r px-3">
-                          {text.length > LONG_CELL_THRESHOLD ? (
+                          {isNull ? (
+                            <span
+                              className="text-muted-foreground/60 block truncate italic"
+                              data-testid={`query-cell-null-${columnName}-${String(globalIndex)}`}
+                            >
+                              NULL
+                            </span>
+                          ) : text.length > LONG_CELL_THRESHOLD ? (
                             <Tooltip>
                               <TooltipTrigger className="block max-w-full truncate text-left" data-testid={`query-cell-${columnName}-${String(globalIndex)}`}>
                                 {text}

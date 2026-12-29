@@ -71,7 +71,7 @@ export function DatePicker({
   const formattedDate = selected === undefined ? "" : formatLocalDate(selected);
   const displayText =
     formattedDate === ""
-      ? (placeholder ?? "--/--/----")
+      ? (placeholder ?? "YYYY-MM-DD")
       : time !== undefined && time !== ""
         ? `${formattedDate} ${time}`
         : formattedDate;

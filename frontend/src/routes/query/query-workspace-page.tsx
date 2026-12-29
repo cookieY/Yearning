@@ -6,7 +6,7 @@ import { Ban, Copy, Database, Download, LogOut, Play, ShieldAlert, Table2 } from
 import type { QueryGrant } from "@/api/generated/client/yearningV4HTTPAPI.schemas";
 import { SESSION_QUERY_KEY, useSession } from "@/features/auth/session-provider";
 import { describeQueryErrorText } from "@/features/query/query-error-text";
-import { pickWorkspaceActiveGrant, resolveStatementSchema } from "@/features/query/query-sql-utils";
+import { extractQueryTarget, pickWorkspaceActiveGrant, resolveStatementSchema } from "@/features/query/query-sql-utils";
 import {
   CloseSessionDialog,
   ExportDialog,
@@ -130,6 +130,7 @@ export default function QueryWorkspacePage() {
     capability,
     datasourceId,
     schemaName,
+    defaultSchemaName: schemaNames[0] ?? "",
     sql,
     selectedSqlRef,
   });
@@ -196,7 +197,13 @@ export default function QueryWorkspacePage() {
     [datasourceId, handleSelectionChange, resetTargetAndError],
   );
 
-  const exportSchemaName = resolveStatementSchema(sql, schemaName);
+  const rawExportSchema = resolveStatementSchema(sql, schemaName);
+  const exportSchemaName =
+    rawExportSchema !== ""
+      ? rawExportSchema
+      : extractQueryTarget(sql).table === null
+        ? (schemaNames[0] ?? "")
+        : "";
 
   if (sessionQuery.isPending) {
     return (
@@ -541,7 +548,7 @@ export default function QueryWorkspacePage() {
           void closeSession
             .mutateAsync({ sessionId, reason: closeReason })
             .then(() => {
-              toast.info(t("query.exit.confirm"));
+              toast.info(t("query.exit.done"));
               setCloseOpen(false);
               void navigate("/query");
             })

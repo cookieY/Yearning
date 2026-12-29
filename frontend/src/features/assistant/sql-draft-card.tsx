@@ -1,15 +1,10 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router";
 import { useTranslation } from "react-i18next";
-import type {
-  AssistantSqlDraft,
-  ChangeOrder,
-  Flow,
-} from "@/api/generated/client/yearningV4HTTPAPI.schemas";
-import {
-  usePrecheckAssistantSqlDraft,
-  useSubmitAssistantSqlDraftOrder,
-} from "./use-assistant";
+import type { AssistantSqlDraft, ChangeOrder, Flow } from "@/api/generated/client/yearningV4HTTPAPI.schemas";
+import { usePrecheckAssistantSqlDraft, useSubmitAssistantSqlDraftOrder } from "./use-assistant";
+import { useReviewRun } from "@/features/review/use-draft-workspace";
 import { describeError } from "@/shared/api/error-display";
 import { InlineCodeText } from "@/shared/components/inline-code-text";
 import { FieldError, RequiredLabel } from "@/shared/components/form-field";
@@ -95,22 +90,50 @@ export function SqlDraftCard({
 
   const precheckMutation = usePrecheckAssistantSqlDraft(sessionId);
   const submitOrderMutation = useSubmitAssistantSqlDraftOrder(sessionId);
+  const queryClient = useQueryClient();
+  const notifiedRunRef = useRef<string | null>(null);
 
   const activeDraft =
     precheckedDraft !== null &&
     precheckedDraft.id === draft.id &&
     precheckedDraft.revision === draft.revision &&
-    precheckedDraft.sql_hmac === draft.sql_hmac
+    precheckedDraft.sql_hmac === draft.sql_hmac &&
+    precheckedDraft.version >= draft.version
       ? precheckedDraft
       : draft;
 
-  const effectiveFlowId =
-    selectedFlowId || activeDraft.flow_id || flows[0]?.id || "";
-  const isChangeStatement =
-    activeDraft.risk_category === "dml" || activeDraft.risk_category === "ddl";
-  const effectiveSubmissionState =
-    submittedOrder !== null ? "order_submitted" : activeDraft.submission_state;
+  const effectiveFlowId = selectedFlowId || activeDraft.flow_id || flows[0]?.id || "";
+  const isChangeStatement = activeDraft.risk_category === "dml" || activeDraft.risk_category === "ddl";
+  const effectiveSubmissionState = submittedOrder !== null ? "order_submitted" : activeDraft.submission_state;
   const effectiveRunId = activeDraft.ephemeral_run_id;
+  const pollRunId = effectiveSubmissionState === "precheck_running" && effectiveRunId !== null ? effectiveRunId : null;
+  const reviewProgress = useReviewRun(pollRunId);
+  const resolvedSubmissionState =
+    effectiveSubmissionState !== "precheck_running"
+      ? effectiveSubmissionState
+      : reviewProgress.phase === "ready"
+        ? "precheck_ready"
+        : reviewProgress.isError ||
+            reviewProgress.phase === "blocked" ||
+            reviewProgress.phase === "failed" ||
+            reviewProgress.phase === "partial" ||
+            reviewProgress.phase === "outdated"
+          ? "precheck_blocked"
+          : effectiveSubmissionState;
+
+  useEffect(() => {
+    if (effectiveSubmissionState !== "precheck_running" || effectiveRunId === null) return;
+    if (resolvedSubmissionState !== "precheck_ready" && resolvedSubmissionState !== "precheck_blocked") return;
+    const key = `${effectiveRunId}:${resolvedSubmissionState}`;
+    if (notifiedRunRef.current === key) return;
+    notifiedRunRef.current = key;
+    if (resolvedSubmissionState === "precheck_ready") {
+      appToast.success(t("assistant.draft.submissionState.precheck_ready"));
+    } else {
+      appToast.warning(t("assistant.draft.submissionState.precheck_blocked"));
+    }
+    void queryClient.invalidateQueries({ queryKey: ["assistant-session", sessionId] });
+  }, [effectiveRunId, effectiveSubmissionState, queryClient, resolvedSubmissionState, sessionId, t]);
   const effectiveOrderId = submittedOrder?.id ?? activeDraft.submitted_order_id;
   const effectiveOrderDisplayNo =
     submittedOrder?.display_number ?? activeDraft.submitted_order_display_no;
@@ -149,7 +172,7 @@ export function SqlDraftCard({
             ...res.draft,
             ephemeral_run_id: res.ephemeral_run_id,
           });
-          appToast.success(t("assistant.draft.precheckAction"));
+          appToast.success(t("assistant.draft.submissionState.precheck_running"));
         },
         onError: (err) => {
           const display = describeError(err, "precheckAssistantSqlDraft");
@@ -255,8 +278,11 @@ export function SqlDraftCard({
         <CardTitle className="text-xs font-semibold">
           {t("assistant.draft.cardTitle")}
         </CardTitle>
-        <CardDescription className="text-xs">
-          {t(`assistant.draft.submissionState.${effectiveSubmissionState}`)}
+        <CardDescription className="flex items-center gap-1.5 text-xs">
+          {resolvedSubmissionState === "precheck_running" && (
+            <Spinner className="size-3" aria-hidden="true" />
+          )}
+          <span>{t(`assistant.draft.submissionState.${resolvedSubmissionState}`)}</span>
         </CardDescription>
       </CardHeader>
 
@@ -345,7 +371,7 @@ export function SqlDraftCard({
           </Alert>
         )}
 
-        {effectiveSubmissionState === "order_submitted" &&
+        {resolvedSubmissionState === "order_submitted" &&
           effectiveOrderDisplayNo !== null && (
             <Alert data-testid={`assistant-draft-order-banner-${draft.id}`}>
               <CheckCircle2 aria-hidden="true" />
@@ -370,7 +396,7 @@ export function SqlDraftCard({
           )}
       </CardContent>
 
-      {isChangeStatement && effectiveSubmissionState !== "order_submitted" && (
+      {isChangeStatement && resolvedSubmissionState !== "order_submitted" && (
         <CardFooter className="flex flex-wrap items-center justify-between gap-2 border-t pt-3">
           {flows.length > 0 && (
             <div className="flex min-w-40 items-center gap-2">
@@ -406,7 +432,11 @@ export function SqlDraftCard({
               type="button"
               variant="outline"
               size="sm"
-              disabled={!effectiveFlowId || precheckMutation.isPending}
+              disabled={
+                !effectiveFlowId ||
+                precheckMutation.isPending ||
+                resolvedSubmissionState === "precheck_running"
+              }
               onClick={handleRunPrecheck}
               data-testid={`assistant-draft-precheck-${draft.id}`}
             >
@@ -418,7 +448,7 @@ export function SqlDraftCard({
               {t("assistant.draft.runPrecheck")}
             </Button>
 
-            {effectiveSubmissionState === "precheck_ready" &&
+            {resolvedSubmissionState === "precheck_ready" &&
               effectiveRunId !== null && (
                 <Button
                   type="button"

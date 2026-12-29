@@ -218,6 +218,86 @@ func TestConfigChangedEmptyOverrideTriggersProbe(t *testing.T) {
 	}
 }
 
+func TestConfigChangedSkipsProbeForNonEndpointEdits(t *testing.T) {
+	row := replaceProviderRow{
+		Name:              "ds",
+		ProviderKind:      "openai_compatible",
+		BaseURL:           "https://x.example",
+		ModelName:         "m",
+		SelectionPriority: 1,
+		Configuration:     []byte(`{"max_tokens":8192,"temperature":0,"structured_output_mode":"json_schema"}`),
+	}
+	base := ReplaceAIProviderInput{
+		Name:              "ds",
+		ProviderKind:      "openai_compatible",
+		BaseURL:           "https://x.example",
+		ModelName:         "m",
+		SelectionPriority: 1,
+		Configuration: map[string]any{
+			"max_tokens":           8192,
+			"temperature":          0,
+			"sharding_strategy":    "semantic",
+			"skill_shard_size":     40,
+			"allowed_heads":        []string{"review"},
+			"enable_rule_sharding": true,
+		},
+	}
+	nonEndpoint := base
+	nonEndpoint.Name = "ds-renamed"
+	nonEndpoint.SelectionPriority = 2
+	if configChanged(row, nonEndpoint) {
+		t.Fatal("editing name, priority, sharding, or allowed_heads on negotiated provider must skip re-probe")
+	}
+	for _, tc := range []struct {
+		name string
+		edit func(*ReplaceAIProviderInput)
+	}{
+		{"max_tokens", func(in *ReplaceAIProviderInput) {
+			in.Configuration = map[string]any{"max_tokens": 4096, "temperature": 0}
+		}},
+		{"temperature", func(in *ReplaceAIProviderInput) {
+			in.Configuration = map[string]any{"max_tokens": 8192, "temperature": 0.2}
+		}},
+		{"reasoning_effort", func(in *ReplaceAIProviderInput) {
+			in.Configuration = map[string]any{"max_tokens": 8192, "temperature": 0, "reasoning_effort": "low"}
+		}},
+		{"system_prompt_profile", func(in *ReplaceAIProviderInput) {
+			in.Configuration = map[string]any{"max_tokens": 8192, "temperature": 0, "system_prompt_profile": "san"}
+		}},
+		{"base_url", func(in *ReplaceAIProviderInput) { in.BaseURL = "https://other.example" }},
+		{"model_name", func(in *ReplaceAIProviderInput) { in.ModelName = "m2" }},
+		{"clear_overrides", func(in *ReplaceAIProviderInput) { in.Configuration = map[string]any{} }},
+	} {
+		in := base
+		tc.edit(&in)
+		if !configChanged(row, in) {
+			t.Fatalf("expected re-probe on %s change", tc.name)
+		}
+	}
+}
+
+func TestMissingNegotiatedOutputMode(t *testing.T) {
+	cases := []struct {
+		name string
+		raw  string
+		want bool
+	}{
+		{"nil_or_empty", "", true},
+		{"empty_object", `{}`, true},
+		{"missing_key", `{"max_tokens":4096}`, true},
+		{"empty_mode_value", `{"structured_output_mode":""}`, true},
+		{"json_schema_present", `{"structured_output_mode":"json_schema"}`, false},
+		{"json_object_present", `{"structured_output_mode":"json_object"}`, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := missingNegotiatedOutputMode([]byte(tc.raw)); got != tc.want {
+				t.Fatalf("missingNegotiatedOutputMode(%q) = %v, want %v", tc.raw, got, tc.want)
+			}
+		})
+	}
+}
+
 // TestValidateProviderConfigurationGenParams Param-05: reasoning_effort enum,
 // system key rejection, and existing boundary checks unchanged.
 func TestValidateProviderConfigurationGenParams(t *testing.T) {

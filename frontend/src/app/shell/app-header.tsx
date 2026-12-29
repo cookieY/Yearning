@@ -125,14 +125,14 @@ export function AppHeader() {
               <Tags className="size-4" aria-hidden />
               {currentVersion ?? "—"}
             </span>
-            <span className="bg-muted-foreground/40 size-1 rounded-full" aria-hidden />
-            <span className={hasUpdate ? "text-success" : undefined}>
-              {hasUpdate
-                ? t("shell.release.hasUpdate", { latest: releaseSnapshot?.tag_name ?? "" })
-                : t("shell.release.upToDate")}
-            </span>
             {releaseSnapshot !== null && (
               <>
+                <span className="bg-muted-foreground/40 size-1 rounded-full" aria-hidden />
+                <span className={hasUpdate ? "text-success" : undefined}>
+                  {hasUpdate
+                    ? t("shell.release.hasUpdate", { latest: releaseSnapshot.tag_name })
+                    : t("shell.release.upToDate")}
+                </span>
                 <span className="bg-muted-foreground/40 size-1 rounded-full" aria-hidden />
                 <a
                   href={releaseSnapshot.html_url}

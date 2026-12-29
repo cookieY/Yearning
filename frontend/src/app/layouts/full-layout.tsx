@@ -8,6 +8,7 @@ import { YearningSidebar } from "@/app/shell/yearning-sidebar";
 import { AppHeader } from "@/app/shell/app-header";
 import { AppFooter } from "@/app/shell/app-footer";
 import { AssistantWidget } from "@/features/assistant/assistant-widget";
+import { useSession } from "@/features/auth/session-provider";
 import { GlobalEventBridge } from "@/shared/events/sse-event-bus";
 
 // Statically dead-code-eliminated in release builds (VITE_DEMO_MODE !== "true")
@@ -39,6 +40,7 @@ const DevViewAsToolbar =
  * source is wired.
  */
 export function FullLayout() {
+  const session = useSession();
   return (
     <SidebarProvider
       defaultOpen={true}
@@ -92,7 +94,7 @@ export function FullLayout() {
             <AppFooter />
           </div>
         </ScrollArea>
-        <AssistantWidget />
+        {session.status === "authenticated" ? <AssistantWidget /> : null}
       </SidebarInset>
     </SidebarProvider>
   );

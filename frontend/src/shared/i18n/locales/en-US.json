@@ -397,6 +397,7 @@
       "resultsCard": "Precheck Findings",
       "viewResults": "View Findings",
       "progressTitle": "Running AI Precheck",
+      "startErrorTitle": "Unable to start precheck",
       "progressComplete": "Precheck Complete",
       "progressPercent": "{{percent}}%",
       "progressStarting": "Starting AI precheck…",
@@ -1749,7 +1750,8 @@
       "title": "Close SQL Console Session",
       "description": "Closes this session and cancels any in-flight queries; re-entering resolves DBs from the current workflow.",
       "reason": "Reason (optional)",
-      "confirm": "Close Session"
+      "confirm": "Close Session",
+      "done": "Query session closed"
     },
     "session": {
       "state": {
@@ -2611,6 +2613,11 @@
   },
   "assistant": {
     "triggerLabel": "Open DB AI Assistant",
+    "dockLabel": "Dock AI Assistant to Edge (⌘J)",
+    "restoreLabel": "Restore Floating AI Assistant (⌘J)",
+    "commandHide": "Hide Floating AI Assistant",
+    "commandShow": "Show Floating AI Assistant",
+    "commandKeywords": "hide show floating peek collapse expand",
     "panelTitle": "DB AI Assistant",
     "readOnlyGuardBadge": "Draft & Analyze Only · Never Runs SQL",
     "newSession": "New Chat",
@@ -2746,6 +2753,9 @@
     "snapshotSuccess": "Captured {{count}} SQL digests ({{durationMs}} ms)",
     "emptyDatasourcesTitle": "No Diagnosable Data Sources",
     "emptyDatasourcesDesc": "Configure a data source with RO credentials under Data Sources first.",
+    "disabledBannerTitle": "Slow SQL diagnostics disabled",
+    "disabledBannerDesc": "Enable diagnostics collection for this datasource in Datasource Management to view charts or trigger manual snapshots.",
+    "goToDatasources": "Open Datasource Management",
     "insufficientSamples": "Insufficient data (needs ≥3 buckets and Δcalls ≥ 10)",
     "probeState": {
       "ready": "Ready",

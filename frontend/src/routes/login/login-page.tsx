@@ -183,10 +183,11 @@ export default function LoginPage() {
       <div className="flex w-full flex-1 items-center justify-center">
       {/* ShineBorder (owner ruling 2026-10-24): the gradient ring only exists
           under the cursor; at rest the card looks exactly as before. */}
+      <div className="relative flex w-full max-w-sm flex-col">
       <ShineBorder
         borderWidth={2}
         gradient="from-shine-from via-shine-via to-shine-to"
-        className="w-full max-w-sm"
+        className="w-full"
       >
       <Card
         data-testid="login-card"
@@ -303,20 +304,6 @@ export default function LoginPage() {
                 />
                 <FieldError message={passwordError} testId="login-password-error" />
               </div>
-              {error != null &&
-                errorDisplay !== null &&
-                (isAdminLocked ? (
-                  <Alert variant="destructive">
-                    <ShieldAlert />
-                    <AlertTitle>{t("login.adminLocked.title")}</AlertTitle>
-                    <AlertDescription>
-                      {t("login.adminLocked.prompt")}{" "}
-                      <code className="font-mono text-xs">./Yearning --reset-admin-password</code>
-                    </AlertDescription>
-                  </Alert>
-                ) : (
-                  <ErrorState error={error} operationId={operationId} />
-                ))}
               <PendingButton
                 type="submit"
                 className="h-9 w-full rounded-md shadow-none"
@@ -333,6 +320,24 @@ export default function LoginPage() {
         </CardContent>
       </Card>
       </ShineBorder>
+      {error != null &&
+        errorDisplay !== null && (
+          <div className="absolute top-full right-0 left-0 mt-3">
+            {isAdminLocked ? (
+              <Alert variant="destructive">
+                <ShieldAlert />
+                <AlertTitle>{t("login.adminLocked.title")}</AlertTitle>
+                <AlertDescription>
+                  {t("login.adminLocked.prompt")}{" "}
+                  <code className="font-mono text-xs">./Yearning --reset-admin-password</code>
+                </AlertDescription>
+              </Alert>
+            ) : (
+              <ErrorState error={error} operationId={operationId} />
+            )}
+          </div>
+        )}
+      </div>
       </div>
       <footer className="mt-6 flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-center text-xs text-muted-foreground">
         <span>{FOOTER_TEXT}</span>

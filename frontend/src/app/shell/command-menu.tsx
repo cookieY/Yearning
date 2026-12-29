@@ -1,7 +1,8 @@
 import { useMemo, useRef, useState, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router";
-import { Search } from "lucide-react";
+import { Search, Sparkles } from "lucide-react";
+import type { LucideIcon } from "lucide-react";
 import {
   Dialog,
   DialogContent,
@@ -9,15 +10,20 @@ import {
 } from "@/shared/components/ui/dialog";
 import { Input } from "@/shared/components/ui/input";
 import { ScrollArea } from "@/shared/components/ui/scroll-area";
+import { useAssistantContextStore } from "@/features/assistant/assistant-context-store";
 import { useSession } from "@/features/auth/session-provider";
 import { sessionRoleFromCurrentUser } from "@/shared/session/session";
 import { cn } from "@/shared/lib/utils";
-import { filterNavGroups, NAV_GROUPS, type NavItem } from "./nav-model";
+import { filterNavGroups, NAV_GROUPS } from "./nav-model";
 
 interface Entry {
-  item: NavItem;
+  id: string;
+  to?: string;
+  icon: LucideIcon;
   label: string;
   groupLabel: string;
+  keywords?: string;
+  onRun?: () => void;
 }
 
 /**
@@ -68,20 +74,33 @@ function CommandMenuBody({ onClose }: { onClose: () => void }) {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const { user } = useSession();
+  const docked = useAssistantContextStore((state) => state.docked);
+  const toggleDocked = useAssistantContextStore((state) => state.toggleDocked);
   const [query, setQuery] = useState("");
   const [activeIndex, setActiveIndex] = useState(0);
   const listRef = useRef<HTMLUListElement | null>(null);
 
   const entries = useMemo<Entry[]>(() => {
     const groups = filterNavGroups(NAV_GROUPS, sessionRoleFromCurrentUser(user));
-    return groups.flatMap((group) =>
+    const navEntries: Entry[] = groups.flatMap((group) =>
       group.items.map((item) => ({
-        item,
+        id: item.to,
+        to: item.to,
+        icon: item.icon,
         label: t(item.labelKey),
         groupLabel: t(group.labelKey),
       })),
     );
-  }, [t, user]);
+    navEntries.push({
+      id: "action:toggle-assistant-dock",
+      icon: Sparkles,
+      label: docked ? t("assistant.commandShow") : t("assistant.commandHide"),
+      groupLabel: t("assistant.panelTitle"),
+      keywords: `ai assistant dock restore cmd j ${t("assistant.commandKeywords")}`,
+      onRun: toggleDocked,
+    });
+    return navEntries;
+  }, [docked, t, toggleDocked, user]);
 
   const needle = query.trim().toLowerCase();
   const results = useMemo(
@@ -91,7 +110,8 @@ function CommandMenuBody({ onClose }: { onClose: () => void }) {
         : entries.filter(
             (entry) =>
               entry.label.toLowerCase().includes(needle) ||
-              entry.item.to.toLowerCase().includes(needle),
+              (entry.to?.toLowerCase().includes(needle) ?? false) ||
+              (entry.keywords?.toLowerCase().includes(needle) ?? false),
           ),
     [entries, needle],
   );
@@ -103,7 +123,13 @@ function CommandMenuBody({ onClose }: { onClose: () => void }) {
   const run = (entry: Entry | undefined) => {
     if (entry === undefined) return;
     onClose();
-    void navigate(entry.item.to);
+    if (entry.onRun !== undefined) {
+      entry.onRun();
+      return;
+    }
+    if (entry.to !== undefined) {
+      void navigate(entry.to);
+    }
   };
 
   const active = results[highlight];
@@ -170,9 +196,9 @@ function CommandMenuBody({ onClose }: { onClose: () => void }) {
           </li>
         )}
         {results.map((entry, index) => {
-          const Icon = entry.item.icon;
+          const Icon = entry.icon;
           return (
-            <li key={entry.item.to}>
+            <li key={entry.id}>
               <button
                 type="button"
                 id={`command-menu-item-${String(index)}`}

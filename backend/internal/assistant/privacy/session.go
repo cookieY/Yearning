@@ -181,6 +181,10 @@ func (s *TurnPrivacySession) AnonymizeSQL(sqlText string, profile fingerprint.Pr
 			}
 			parts = append(parts, tok)
 		case fingerprint.TokPunct:
+			if t.Text == ":" && len(parts) > 0 && parts[len(parts)-1] == ":" {
+				parts[len(parts)-1] = "::"
+				continue
+			}
 			parts = append(parts, t.Text)
 		default:
 			s.mu.Unlock()
@@ -189,7 +193,7 @@ func (s *TurnPrivacySession) AnonymizeSQL(sqlText string, profile fingerprint.Pr
 	}
 	s.mu.Unlock()
 
-	anonSQL := strings.Join(parts, " ")
+	anonSQL := formatTokenStreamSQL(parts)
 	if err := s.AssertZeroLeak(anonSQL); err != nil {
 		return "", err
 	}

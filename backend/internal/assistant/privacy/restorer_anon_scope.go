@@ -21,6 +21,7 @@ type anonScopeAnalysis struct {
 	selectAliases      map[string]bool
 	indexNames         map[string]bool
 	constraintNames    map[string]bool
+	aliasDeclSites     map[int]bool
 	selectAliasRefSite []bool
 }
 
@@ -60,17 +61,26 @@ type anonScopeWalk struct {
 	depth              int
 	fromClauseAtDepth  map[int]bool
 	funcArgDepth       map[int]bool
+	castParenDepth     map[int]bool
 	subqueryParenDepth map[int]bool
 	clauseAtDepth      map[int]string
 }
 
 func (w *anonScopeWalk) handleOpenParen(i int) {
 	isTableSubquery := isRawTablePosition(w.toks, i, w.stmtKind, w.fromClauseAtDepth[w.depth], w.funcArgDepth[w.depth])
+	isCast := i > 0 && w.toks[i-1].IsWord("cast")
+	isFuncArg := i > 0 && w.toks[i-1].Kind == fingerprint.TokWord && isFunctionParenFrom(strings.ToLower(w.toks[i-1].Text))
+	parentClause := w.clauseAtDepth[w.depth]
 	w.depth++
 	if isTableSubquery {
 		w.subqueryParenDepth[w.depth] = true
+	} else if !isCast && !isFuncArg && (parentClause == "group" || parentClause == "having" || parentClause == "order") {
+		w.clauseAtDepth[w.depth] = parentClause
 	}
-	if i > 0 && w.toks[i-1].Kind == fingerprint.TokWord && isFunctionParenFrom(strings.ToLower(w.toks[i-1].Text)) {
+	if isCast {
+		w.castParenDepth[w.depth] = true
+	}
+	if isFuncArg {
 		w.funcArgDepth[w.depth] = true
 	}
 }
@@ -79,6 +89,7 @@ func (w *anonScopeWalk) handleCloseParen(i int) int {
 	wasSubquery := w.subqueryParenDepth[w.depth]
 	delete(w.fromClauseAtDepth, w.depth)
 	delete(w.funcArgDepth, w.depth)
+	delete(w.castParenDepth, w.depth)
 	delete(w.subqueryParenDepth, w.depth)
 	delete(w.clauseAtDepth, w.depth)
 	if w.depth > 0 {
@@ -97,25 +108,26 @@ func (w *anonScopeWalk) handleCloseParen(i int) int {
 }
 
 func (w *anonScopeWalk) updateClauseState(i int, t fingerprint.Token) {
-	if t.Kind != fingerprint.TokWord {
-		return
-	}
-	switch strings.ToLower(t.Text) {
-	case "from":
-		if !w.funcArgDepth[w.depth] {
-			w.fromClauseAtDepth[w.depth] = true
-			w.clauseAtDepth[w.depth] = "from"
+	if t.Kind == fingerprint.TokWord {
+		switch strings.ToLower(t.Text) {
+		case "from":
+			if !w.funcArgDepth[w.depth] {
+				w.fromClauseAtDepth[w.depth] = true
+				w.clauseAtDepth[w.depth] = "from"
+			}
+		case "group", "having", "order":
+			w.fromClauseAtDepth[w.depth] = false
+			w.clauseAtDepth[w.depth] = strings.ToLower(t.Text)
+		case "where", "limit", "offset", "fetch", "union", "intersect", "except", "set", "values", "returning", "select", "window", "on", "using", "check":
+			w.fromClauseAtDepth[w.depth] = false
+			w.clauseAtDepth[w.depth] = strings.ToLower(t.Text)
 		}
-	case "group", "having", "order":
-		w.fromClauseAtDepth[w.depth] = false
-		w.clauseAtDepth[w.depth] = strings.ToLower(t.Text)
-	case "where", "limit", "offset", "fetch", "union", "intersect", "except", "set", "values", "returning", "select", "window", "on", "using", "check":
-		w.fromClauseAtDepth[w.depth] = false
-		w.clauseAtDepth[w.depth] = strings.ToLower(t.Text)
 	}
-	switch w.clauseAtDepth[w.depth] {
-	case "group", "having", "order":
-		w.st.selectAliasRefSite[i] = true
+	if (t.Kind == fingerprint.TokWord || t.Kind == fingerprint.TokQuotedIdent) && !w.castParenDepth[w.depth] && !w.funcArgDepth[w.depth] {
+		switch w.clauseAtDepth[w.depth] {
+		case "group", "having", "order":
+			w.st.selectAliasRefSite[i] = true
+		}
 	}
 }
 
@@ -141,12 +153,45 @@ func (w *anonScopeWalk) tryConsumeDeclaration(i int) int {
 		}
 	}
 	if prevIsAliasContext(w.toks, i) {
-		if low, ok := isValidAnonLocalIdent(t); ok && !(w.stmtKind == domain.StmtCreateTable && t.IsWord("select")) {
+		inSelectOrReturning := w.clauseAtDepth[w.depth] == "select" || w.clauseAtDepth[w.depth] == "returning"
+		if !w.castParenDepth[w.depth] && inSelectOrReturning {
+			if low, ok := isValidAnonSelectAlias(t); ok {
+				w.st.selectAliases[low] = true
+				w.st.consumed[i] = true
+				w.st.aliasDeclSites[i] = true
+			}
+		} else if low, ok := isValidAnonLocalIdent(t); ok && !(w.stmtKind == domain.StmtCreateTable && t.IsWord("select")) {
 			w.st.selectAliases[low] = true
 			w.st.consumed[i] = true
 		}
 	}
 	return i
+}
+
+func isValidAnonSelectAlias(tok fingerprint.Token) (string, bool) {
+	ident, ok := rawIdentName(tok)
+	if !ok {
+		return "", false
+	}
+	low := strings.ToLower(strings.TrimSpace(ident))
+	if low == "" || isReservedAnonObjectToken(low) || valPlaceholderRe.MatchString(low) {
+		return "", false
+	}
+	return low, true
+}
+
+func isOrderGroupGrammarKeyword(low string, toks []fingerprint.Token, idx int) bool {
+	switch low {
+	case "group", "having", "order":
+		// After BY or ",", a clause word can only be a declared column/SELECT alias.
+		return !(idx > 0 && (toks[idx-1].IsWord("by") || toks[idx-1].IsPunct(",")))
+	case "by", "asc", "desc", "nulls", "first", "last",
+		"and", "or", "not", "is", "null", "true", "false",
+		"case", "when", "then", "else", "end", "between", "in",
+		"like", "ilike", "collate":
+		return true
+	}
+	return false
 }
 
 func collectAnonDeclaredScope(toks []fingerprint.Token, stmtKind domain.StatementKind) *anonScopeAnalysis {
@@ -160,6 +205,7 @@ func collectAnonDeclaredScope(toks []fingerprint.Token, stmtKind domain.Statemen
 		selectAliases:      make(map[string]bool),
 		indexNames:         make(map[string]bool),
 		constraintNames:    make(map[string]bool),
+		aliasDeclSites:     make(map[int]bool),
 		selectAliasRefSite: make([]bool, len(toks)),
 	}
 	if stmtKind == domain.StmtSelect && len(toks) > 0 && toks[0].IsWord("with") {
@@ -171,6 +217,7 @@ func collectAnonDeclaredScope(toks []fingerprint.Token, stmtKind domain.Statemen
 		st:                 st,
 		fromClauseAtDepth:  make(map[int]bool),
 		funcArgDepth:       make(map[int]bool),
+		castParenDepth:     make(map[int]bool),
 		subqueryParenDepth: make(map[int]bool),
 		clauseAtDepth:      make(map[int]string),
 	}
@@ -184,7 +231,9 @@ func collectAnonDeclaredScope(toks []fingerprint.Token, stmtKind domain.Statemen
 			i = w.handleCloseParen(i)
 			continue
 		}
-		w.updateClauseState(i, t)
+		if !(prevIsAliasContext(toks, i) && !w.castParenDepth[w.depth]) {
+			w.updateClauseState(i, t)
+		}
 		if !st.consumed[i] {
 			i = w.tryConsumeDeclaration(i)
 		}
@@ -380,4 +429,24 @@ func (st *anonScopeAnalysis) isAllowedLocalIdentifier(toks []fingerprint.Token, 
 		return true
 	}
 	return len(st.referencedCTEs) > 0 && st.cteCols[low]
+}
+
+func (st *anonScopeAnalysis) isAliasDeclSite(idx int) bool {
+	return st != nil && st.aliasDeclSites[idx]
+}
+
+func (st *anonScopeAnalysis) isDeclaredSelectAliasRef(toks []fingerprint.Token, idx int, low string) bool {
+	if st == nil || low == "" || idx < 0 || idx >= len(st.selectAliasRefSite) || !st.selectAliasRefSite[idx] || !st.selectAliases[low] {
+		return false
+	}
+	if prevIsAliasContext(toks, idx) {
+		return false
+	}
+	if idx > 0 && toks[idx-1].IsPunct(".") {
+		return false
+	}
+	if idx+1 < len(toks) && toks[idx+1].IsPunct("(") {
+		return false
+	}
+	return !isOrderGroupGrammarKeyword(low, toks, idx)
 }

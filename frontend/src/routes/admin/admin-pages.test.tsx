@@ -2355,8 +2355,14 @@ describe("provider allowed_heads task-head routing configuration", () => {
     expect(within(dialog).getByTestId<HTMLInputElement>("provider-gen-exp-shard-size").value).toBe("20");
     expect(within(dialog).getByTestId<HTMLInputElement>("provider-gen-max-shard-concurrency").value).toBe("4");
 
-    // Client-side validation rejects out-of-range values inline (skill_shard_size > 40).
-    fireEvent.change(within(dialog).getByTestId("provider-gen-skill-shard-size"), { target: { value: "41" } });
+    // Client-side validation rejects out-of-range values inline on blur (skill_shard_size > 40).
+    const skillShardInput = within(dialog).getByTestId("provider-gen-skill-shard-size");
+    fireEvent.change(skillShardInput, { target: { value: "12" } });
+    fireEvent.blur(skillShardInput);
+    expect(within(dialog).getByTestId("provider-gen-skill-shard-size-error")).toBeInTheDocument();
+    fireEvent.change(skillShardInput, { target: { value: "41" } });
+    fireEvent.blur(skillShardInput);
+    expect(within(dialog).getByTestId("provider-gen-skill-shard-size-error")).toBeInTheDocument();
     fireEvent.change(within(dialog).getByTestId("provider-gen-max-shard-concurrency"), { target: { value: "8" } });
     await userEvent.click(within(dialog).getByTestId("provider-submit"));
     expect(within(dialog).getByTestId("provider-gen-skill-shard-size-error")).toBeInTheDocument();

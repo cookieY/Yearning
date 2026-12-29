@@ -51,19 +51,13 @@ describe("BrandTypewriter", () => {
     expect(typedText(container)).toBe(PHRASE);
   });
 
-  it("types the phrase out, holds, deletes it and starts over", () => {
+  it("starts settled with the full phrase, holds, deletes it and retypes", () => {
     allowMotion();
     vi.useFakeTimers();
     const { container } = render(<BrandTypewriter phrase={PHRASE} />);
 
-    expect(typedText(container)).toBe("");
-
-    for (let i = 1; i <= PHRASE.length; i += 1) {
-      act(() => {
-        vi.advanceTimersByTime(100);
-      });
-      expect(typedText(container)).toBe(PHRASE.slice(0, i));
-    }
+    // First paint shows the full headline to prevent blank or single-character flicker.
+    expect(typedText(container)).toBe(PHRASE);
 
     // Full phrase holds; advancing into the hold must not delete anything.
     act(() => {
@@ -86,13 +80,15 @@ describe("BrandTypewriter", () => {
     }
     expect(typedText(container)).toBe("");
 
-    // After the retype pause the loop starts typing again.
+    // After the retype pause the loop types the phrase back out.
     act(() => {
       vi.advanceTimersByTime(400);
     });
-    act(() => {
-      vi.advanceTimersByTime(100);
-    });
-    expect(typedText(container)).toBe("\u5b89");
+    for (let i = 1; i <= PHRASE.length; i += 1) {
+      act(() => {
+        vi.advanceTimersByTime(100);
+      });
+      expect(typedText(container)).toBe(PHRASE.slice(0, i));
+    }
   });
 });

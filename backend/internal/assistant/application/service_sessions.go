@@ -14,6 +14,7 @@ import (
 	"github.com/cookieY/YearningX/backend/internal/platform/pagecursor"
 	"github.com/cookieY/YearningX/backend/internal/platform/pagination"
 	"github.com/cookieY/YearningX/backend/internal/review/application"
+	reviewdomain "github.com/cookieY/YearningX/backend/internal/review/domain"
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 	"strings"
@@ -267,6 +268,7 @@ func (s *Services) GetSessionDetail(ctx context.Context, actor domain.Actor, ses
 	draftByID := make(map[string]domain.SQLDraftView, len(draftRows))
 	draftViews := make([]domain.SQLDraftView, 0, len(draftRows))
 	for i := range draftRows {
+		s.reconcileDraftPrecheckState(ctx, actor.UserID, &draftRows[i])
 		payload, oerr := s.openDraftPayload(&draftRows[i])
 		if oerr != nil {
 			return nil, oerr
@@ -309,6 +311,44 @@ func (s *Services) GetSessionDetail(ctx context.Context, actor domain.Actor, ses
 		Messages: msgViews,
 		Drafts:   draftViews,
 	}, nil
+}
+
+func mapEphemeralRunStateToDraftState(state string) (string, bool) {
+	switch state {
+	case string(reviewdomain.RunStateReady):
+		return string(domain.SubmissionPrecheckReady), true
+	case string(reviewdomain.RunStateBlocked), string(reviewdomain.RunStateFailed), string(reviewdomain.RunStatePartial), string(reviewdomain.RunStateOutdated):
+		return string(domain.SubmissionPrecheckBlocked), true
+	default:
+		return "", false
+	}
+}
+
+func (s *Services) reconcileDraftPrecheckState(ctx context.Context, userID string, draft *persistence.AIAssistantSQLDraftModel) {
+	if draft == nil || draft.SubmissionState != string(domain.SubmissionPrecheckRunning) || draft.EphemeralRunID == nil || *draft.EphemeralRunID == "" || s.Review == nil {
+		return
+	}
+	er := s.Review.LookupEphemeralRun(*draft.EphemeralRunID, userID)
+	if er == nil {
+		return
+	}
+	nextState, terminal := mapEphemeralRunStateToDraftState(string(er.State()))
+	if !terminal {
+		return
+	}
+	now := time.Now().UTC()
+	res := s.DB.WithContext(ctx).Model(&persistence.AIAssistantSQLDraftModel{}).
+		Where("id = ? and version = ? and submission_state = ?", draft.ID, draft.Version, string(domain.SubmissionPrecheckRunning)).
+		Updates(map[string]any{
+			"submission_state": nextState,
+			"version":          draft.Version + 1,
+			"updated_at":       now,
+		})
+	if res.Error == nil && res.RowsAffected == 1 {
+		draft.SubmissionState = nextState
+		draft.Version++
+		draft.UpdatedAt = now
+	}
 }
 
 // DeleteSession soft-deletes session metadata and immediately purges all encrypted messages, SQL drafts, and context summary ciphertexts (PRD §5.7 A3).

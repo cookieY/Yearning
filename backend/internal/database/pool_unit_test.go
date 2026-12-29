@@ -573,3 +573,18 @@ func TestOpenSelectCursorUsesColumnTypes(t *testing.T) {
 		}
 	}
 }
+
+func TestNormalizeDateColumnFormatsYYYYMMDD(t *testing.T) {
+	sem, mode := classifyColumnType("DATE")
+	if sem != "string" || mode != colModeDate {
+		t.Fatalf("classifyColumnType(DATE) = (%q, %v), want (string, colModeDate)", sem, mode)
+	}
+	got := normalizeValueWithMode(time.Date(2026, 12, 29, 0, 0, 0, 0, time.UTC), mode)
+	want := QueryValue{Kind: "string", Text: "2026-12-29"}
+	if got != want {
+		t.Fatalf("normalizeValueWithMode(DATE) = %+v, want %+v", got, want)
+	}
+	if s := normalizeValueWithMode("2026-12-29", mode); s != want {
+		t.Fatalf("normalizeValueWithMode(DATE string) = %+v, want %+v", s, want)
+	}
+}

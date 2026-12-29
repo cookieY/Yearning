@@ -20,6 +20,7 @@ const (
 	colModeSafeInt
 	colModeFloat
 	colModeBool
+	colModeDate
 )
 
 func isSafeJSInt(n int64) bool {
@@ -54,6 +55,8 @@ func classifyColumnType(dbType string) (string, columnValueMode) {
 		return "number", colModeFloat
 	case "BOOL", "BOOLEAN":
 		return "boolean", colModeBool
+	case "DATE":
+		return "string", colModeDate
 	default:
 		return "string", colModeString
 	}
@@ -75,9 +78,18 @@ func normalizeValueWithMode(v any, mode columnValueMode) QueryValue {
 		return normalizeAsFloat(v)
 	case colModeBool:
 		return normalizeAsBool(v)
+	case colModeDate:
+		return normalizeAsDate(v)
 	default:
 		return normalizeAsFallback(v)
 	}
+}
+
+func normalizeAsDate(v any) QueryValue {
+	if t, ok := v.(time.Time); ok {
+		return QueryValue{Kind: "string", Text: t.Format("2006-01-02")}
+	}
+	return normalizeAsString(v)
 }
 
 func normalizeString(s string) QueryValue {

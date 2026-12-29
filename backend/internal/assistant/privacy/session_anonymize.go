@@ -9,7 +9,6 @@ import (
 	"regexp"
 	"sort"
 	"strings"
-	"unicode"
 )
 
 // NewTurnPrivacySession creates a per-request in-memory anonymization session.
@@ -652,10 +651,13 @@ func replaceAsciiIdentifierBoundary(text, raw, tok string) string {
 	last := 0
 	for _, m := range matches {
 		start, end := m[0], m[1]
-		if start > 0 && isIdentBoundaryRune(rune(text[start-1])) {
+		if start > 0 && (isAsciiIdentByte(text[start-1]) || isBoundPlaceholderPrefix(text, start-1)) {
 			continue
 		}
-		if end < len(text) && isIdentBoundaryRune(rune(text[end])) {
+		if start >= 2 && text[start-2] == ':' && text[start-1] == ':' && isSQLKeywordOrGeneric(raw) {
+			continue
+		}
+		if end < len(text) && isAsciiIdentByte(text[end]) {
 			continue
 		}
 		b.WriteString(text[last:start])
@@ -666,8 +668,37 @@ func replaceAsciiIdentifierBoundary(text, raw, tok string) string {
 	return b.String()
 }
 
-func isIdentBoundaryRune(r rune) bool {
-	return r == '_' || r == ':' || (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') && unicode.IsPrint(r)
+func isAsciiIdentByte(b byte) bool {
+	return b == '_' || (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9')
+}
+
+func isBoundPlaceholderPrefix(text string, colonIdx int) bool {
+	if colonIdx < 0 || colonIdx+5 > len(text) || text[colonIdx] != ':' {
+		return false
+	}
+	if !strings.EqualFold(text[colonIdx:colonIdx+5], ":val_") {
+		return false
+	}
+	end := colonIdx + 1
+	for end < len(text) && isAsciiIdentByte(text[end]) {
+		end++
+	}
+	return valPlaceholderRe.MatchString(strings.ToLower(text[colonIdx+1 : end]))
+}
+
+var (
+	reSpacedPGCast           = regexp.MustCompile(`(?i)([a-zA-Z0-9_` + "`" + `"])\s*:\s+:\s*(text|varchar|char|int|integer|bigint|smallint|numeric|decimal|boolean|bool|date|timestamp|timestamptz|json|jsonb|uuid|bytea|float|double|real|inet|cidr|macaddr)\b`)
+	reSQLValueOperatorSuffix = regexp.MustCompile(`(?i)(?:=|!=|<>|~|\~\*|\b(?:like|ilike)|\b(?:in|values)\s*\([^)]*)\s*$`)
+)
+
+func isQuotedBoundary(text string, start, end int) bool {
+	if start > 0 && end < len(text) {
+		prev, next := text[start-1], text[end]
+		if (prev == '\'' && next == '\'') || (prev == '"' && next == '"') || (prev == '`' && next == '`') {
+			return true
+		}
+	}
+	return false
 }
 
 // RestoreTextTokens restores per-turn anonymous object tokens and value placeholders in natural-language/Markdown prose back to their original identifiers and literals.
@@ -681,19 +712,35 @@ func (s *TurnPrivacySession) RestoreTextTokens(text string) string {
 	if s.released {
 		return text
 	}
-	return textRestoreTokenRe.ReplaceAllStringFunc(text, func(match string) string {
+	indices := textRestoreTokenRe.FindAllStringIndex(text, -1)
+	if len(indices) == 0 {
+		return reSpacedPGCast.ReplaceAllString(text, "$1::$2")
+	}
+	var b strings.Builder
+	b.Grow(len(text))
+	last := 0
+	for _, span := range indices {
+		start, end := span[0], span[1]
+		b.WriteString(text[last:start])
+		match := text[start:end]
 		low := strings.ToLower(match)
+		repl := match
 		if strings.HasPrefix(low, ":val_") {
 			if bv, ok := s.valByToken[low]; ok {
-				return bv.RawValue
+				if bv.Kind == ValString && !isQuotedBoundary(text, start, end) && reSQLValueOperatorSuffix.MatchString(text[:start]) {
+					repl = "'" + strings.ReplaceAll(bv.RawValue, "'", "''") + "'"
+				} else {
+					repl = bv.RawValue
+				}
 			}
-			return match
+		} else if _, orig, ok := s.mapper.Original(low); ok && orig != "" {
+			repl = orig
 		}
-		if _, orig, ok := s.mapper.Original(low); ok && orig != "" {
-			return orig
-		}
-		return match
-	})
+		b.WriteString(repl)
+		last = end
+	}
+	b.WriteString(text[last:])
+	return reSpacedPGCast.ReplaceAllString(b.String(), "$1::$2")
 }
 
 // RestoreTextSlice applies natural-language anonymous token restoration to each item in a string slice.
