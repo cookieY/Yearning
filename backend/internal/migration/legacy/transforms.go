@@ -540,6 +540,11 @@ func isLegacyDelaySet(v any) bool {
 	return s != "" && s != "none" && s != "null" && s != "false" && s != "0" && zeroAware(s) != ""
 }
 
+// isLegacyDelayKilled reports whether core_sql_orders.delay records the explicit v3 "kill" cancellation marker.
+func isLegacyDelayKilled(v any) bool {
+	return strings.EqualFold(strings.TrimSpace(rowString(v)), "kill")
+}
+
 // zeroAware normalizes legacy zero-date placeholder strings to the empty string.
 func zeroAware(s string) string {
 	switch s {
@@ -547,4 +552,11 @@ func zeroAware(s string) string {
 		return ""
 	}
 	return s
+}
+
+func fallbackName(realName, username string) string {
+	if name := strings.TrimSpace(realName); name != "" {
+		return name
+	}
+	return username
 }

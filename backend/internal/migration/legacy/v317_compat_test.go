@@ -667,3 +667,46 @@ func TestV317QueryRecordUnresolvedUserAndExTimeRange(t *testing.T) {
 		t.Fatalf("expected parent datasource fallback to succeed: ok=%v err=%v q=%+v", ok, err, tc.Quarantine)
 	}
 }
+
+func TestV317SQLOrderStatus7DelayKillAdjudication(t *testing.T) {
+	tc := newTestLegacyCtx(t)
+	ev := v317TestEvidence()
+
+	// Positive: status=7 + delay=kill with no execution records and no workflow events -> withdrawn.
+	ok, blocking, err := tc.TransformSQLOrder(Row{
+		"id": int64(1), "work_id": "W-KILL-OK", "username": "alice", "real_name": "Alice",
+		"status": int64(7), "type": int64(1), "sql": "update t set a=1;",
+		"source_id": "uuid-sql-1", "source": "mysql-prod",
+		"date": "2026-06-17 18:26", "execute_time": "", "delay": "kill",
+	}, ev)
+	if err != nil || !ok || blocking {
+		t.Fatalf("W-KILL-OK ok=%v blocking=%v err=%v q=%+v", ok, blocking, err, tc.Quarantine)
+	}
+	if len(tc.Quarantine) != 0 {
+		t.Fatalf("unexpected quarantines: %+v", tc.Quarantine)
+	}
+	var gotState string
+	for _, w := range tc.writes {
+		if m, ok := w.Model.(ChangeOrderModel); ok && m.Title == "Legacy order W-KILL-OK" {
+			gotState = m.State
+		}
+	}
+	if gotState != "withdrawn" {
+		t.Fatalf("W-KILL-OK state = %q, want withdrawn", gotState)
+	}
+
+	// Negative (fail-closed): status=7 + delay=kill with execution success record and no terminate event -> blocking quarantine.
+	tc.Records["W-KILL-CONFLICT"] = []recordMeta{{Success: true}}
+	ok, blocking, err = tc.TransformSQLOrder(Row{
+		"id": int64(2), "work_id": "W-KILL-CONFLICT", "username": "alice", "real_name": "Alice",
+		"status": int64(7), "type": int64(1), "sql": "update t set a=2;",
+		"source_id": "uuid-sql-1", "source": "mysql-prod",
+		"date": "2026-06-17 18:26", "execute_time": "2026-06-17 18:30", "delay": "kill",
+	}, ev)
+	if err != nil || ok || !blocking {
+		t.Fatalf("W-KILL-CONFLICT ok=%v blocking=%v err=%v, want quarantine blocking", ok, blocking, err)
+	}
+	if len(tc.Quarantine) != 1 || !strings.Contains(tc.Quarantine[0].Reason, "row evidence inconclusive") {
+		t.Fatalf("unexpected quarantine for W-KILL-CONFLICT: %+v", tc.Quarantine)
+	}
+}

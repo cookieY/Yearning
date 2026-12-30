@@ -298,6 +298,9 @@ func (tc *TransformContext) resolveAmbiguousSQL(status int64, row Row) (bool, st
 		}
 		return false, ""
 	case 7:
+		if isLegacyDelayKilled(row["delay"]) && !hasSuccess && !hasError {
+			return true, "cancelled"
+		}
 		for _, action := range tc.WorkflowEvents[workID] {
 			lower := strings.ToLower(action)
 			if strings.Contains(lower, "terminate") || strings.Contains(action, "\u7ec8\u6b62") {
@@ -346,13 +349,6 @@ func sourceWallClock(instant time.Time, sourceZone *time.Location) time.Time {
 		return instant.UTC()
 	}
 	return instant.In(sourceZone)
-}
-
-func fallbackName(realName, username string) string {
-	if name := strings.TrimSpace(realName); name != "" {
-		return name
-	}
-	return username
 }
 
 // TransformSQLRecord -> historical execution_statements facts (must attach to the execution attempt of an already mapped ticket).
