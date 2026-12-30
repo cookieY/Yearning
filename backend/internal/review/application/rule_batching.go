@@ -51,7 +51,7 @@ func planRuleBatches(
 	}
 
 	baseSysTokens := estimateTextTokensConservative(baseReq.SystemPrompt)
-	items := make([]measuredRuleItem, 0, len(rawSkills)+len(rawKnowledge))
+	items := make([]measuredRuleItem, 0, len(rawSkills))
 	totalRuleTokens := 0
 
 	for i := range rawSkills {

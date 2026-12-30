@@ -75,7 +75,7 @@ func planGroupShards(
 		maxBaseTokens = max(1, int(math.Floor(float64(contextWindow)*groupShardBaseTokenRatio)))
 	}
 
-	shards := make([]groupShard, 0, (len(groups)+groupShardMaxGroups-1)/groupShardMaxGroups)
+	shards := make([]groupShard, 0, len(groups)/groupShardMaxGroups)
 	var appendFitting func(startIdx, endIdx int) error
 	appendFitting = func(startIdx, endIdx int) error {
 		sub := groups[startIdx:endIdx]

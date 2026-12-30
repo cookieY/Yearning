@@ -305,7 +305,7 @@ func (st *renderState) renderSpecialAnon(s *specialSpan, i int, mapper *privacy.
 		if err != nil {
 			return nil, 0, err
 		}
-		out := make([]string, 0, len(inner)+3)
+		out := make([]string, 0, len(inner))
 		out = append(out, "(")
 		out = append(out, inner...)
 		out = append(out, ")", fmt.Sprintf("[%d]", s.count))

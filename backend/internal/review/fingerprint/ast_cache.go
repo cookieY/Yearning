@@ -58,7 +58,7 @@ func astBlueprintCacheKey(mode string, toks []Token) (string, bool) {
 		}
 	}
 	var b strings.Builder
-	b.Grow(len(mode) + len(toks)*8)
+	b.Grow(boundedBuilderGrowHint(len(mode), len(toks), 8, maxBuilderGrowHintBytes))
 	b.WriteString(mode)
 	for _, tok := range toks {
 		if tok.IsWord("collate") {

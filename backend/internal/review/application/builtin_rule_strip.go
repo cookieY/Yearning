@@ -416,7 +416,7 @@ func (r *AgentRunner) tryPreAIDeterministicPassShortCircuit(
 		}
 		preHandoff = &h
 	}
-	evRefs := make([]provider.NormalizedEvidenceRef, 0, len(pre.evidenceRefs)+len(preRes.addedEvidence))
+	evRefs := make([]provider.NormalizedEvidenceRef, 0, len(pre.evidenceRefs))
 	evRefs = append(evRefs, pre.evidenceRefs...)
 	evRefs = append(evRefs, preRes.addedEvidence...)
 	if !pre.objectScope.observed(evRefs) ||

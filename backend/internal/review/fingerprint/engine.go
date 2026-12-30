@@ -184,7 +184,7 @@ func (e *Engine) AnalyzeLexed(profile Profile, sql []byte, lex LexOutput, mapper
 		}
 		res.Quality = QualityExact
 		res.StatementKind = kind
-		feats := make([]string, 0, len(lex.Features)+len(plan.features))
+		feats := make([]string, 0, len(lex.Features))
 		feats = append(feats, lex.Features...)
 		feats = append(feats, plan.features...)
 		res.DialectFeatures = dedupSorted(feats)

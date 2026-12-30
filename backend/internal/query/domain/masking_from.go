@@ -590,7 +590,7 @@ func mergeKeys(dst, src map[string]bool) {
 }
 
 func union(a, b map[string]bool) map[string]bool {
-	out := make(map[string]bool, len(a)+len(b))
+	out := make(map[string]bool, len(a))
 	for k := range a {
 		out[k] = true
 	}

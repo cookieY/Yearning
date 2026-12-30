@@ -456,7 +456,7 @@ func buildEvalProviderConfig(
 	skillSize, expSize, maxConc, minTotalRules int,
 	stripDeterministicBuiltins bool,
 ) (map[string]any, provider.RuleShardingConfig, error) {
-	cfgMap := make(map[string]any, len(tplCfg)+7)
+	cfgMap := make(map[string]any, len(tplCfg))
 	for k, v := range tplCfg {
 		cfgMap[k] = v
 	}

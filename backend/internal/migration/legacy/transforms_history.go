@@ -2,6 +2,7 @@ package legacy
 
 import (
 	"fmt"
+	"math"
 	"sort"
 	"strings"
 	"time"
@@ -116,6 +117,11 @@ func (tc *TransformContext) TransformSQLOrder(row Row, ev *StatusEvidence) (ok b
 		SnapshotHash: tc.hash64("order-snapshot", []byte(mustJSON(snapshot))), CreatedAt: tc.Now,
 	})
 
+	// Record datasource and terminal timestamp before building the execution chain.
+	if sourceID := strings.TrimSpace(rowString(row["source_id"])); sourceID != "" {
+		tc.orderDatasource[workID] = sourceID
+	}
+	tc.orderTerminalAt[workID] = terminalAt
 	// Build the execution chain only for terminal states that actually executed (completed/failed).
 	if state == "completed" || state == "failed" {
 		if err := tc.buildExecutionChain(workID, orderID, uid, username, execKind, state, sqlText, submittedAt, terminalAt); err != nil {
@@ -161,7 +167,20 @@ func (tc *TransformContext) buildExecutionChain(workID string, orderID, uid uuid
 		CreatedAt: submittedAt, StartedAt: &submittedAt, FinishedAt: terminalAt,
 	})
 	stageSnapshotID := tc.detID("stage_review_snapshots", workID)
-	dsFingerprint := tc.hash64("datasource-identity", []byte("legacy:"+workID))
+	stageDS := tc.legacyStageDatasource(workID)
+	dsFingerprint := tc.DSFingerprint[stageDS]
+	if dsFingerprint == "" {
+		dsFingerprint = tc.hash64("datasource-identity", []byte("legacy:"+workID))
+	}
+	dsName, dsEngine := "legacy", "legacy"
+	if meta, ok := tc.DatasourceMeta[stageDS]; ok {
+		if meta.Name != "" {
+			dsName = meta.Name
+		}
+		if meta.Engine != "" {
+			dsEngine = meta.Engine
+		}
+	}
 	// AAD mirrors the runtime writer semantics in fakerunner: PrimaryKey = reviewRunID#stagePosition
 	// (the composite locator key for this table) rather than the snapshot row's own UUID.
 	contextSealed, err := tc.sealJSON("review-context", tc.aad("stage_review_snapshots", reviewRunID.String()+"#1", "normalized_context_ciphertext", crypto.PurposePayload), map[string]any{"origin": "legacy_rule_engine", "ai_review": false})
@@ -170,7 +189,7 @@ func (tc *TransformContext) buildExecutionChain(workID string, orderID, uid uuid
 	}
 	tc.addWrite("stage_review_snapshots", StageReviewSnapshotModel{
 		ID: stageSnapshotID.String(), ReviewRunID: reviewRunID.String(),
-		StagePosition: 1, DatasourceID: tc.legacyStageDatasource(workID).String(),
+		StagePosition: 1, DatasourceID: stageDS.String(),
 		DatasourceIdentityFingerprint: dsFingerprint,
 		State:                         "passed", HighestSeverity: "none", GatePassed: true,
 		NormalizedContextCiphertext: contextSealed.Ciphertext,
@@ -195,8 +214,8 @@ func (tc *TransformContext) buildExecutionChain(workID string, orderID, uid uuid
 	}
 	tc.addWrite("order_stages", OrderStageModel{
 		ID: stageID.String(), OrderID: orderID.String(), Position: 1,
-		DatasourceID:           tc.legacyStageDatasource(workID).String(),
-		DatasourceNameSnapshot: "legacy", DatasourceEngineSnapshot: "legacy",
+		DatasourceID:           stageDS.String(),
+		DatasourceNameSnapshot: dsName, DatasourceEngineSnapshot: dsEngine,
 		DatasourceIdentityFingerprint: dsFingerprint,
 		StageReviewSnapshotID:         stageSnapshotID.String(),
 		ReviewSnapshotHash:            tc.hash64("stage-review", []byte(workID)),
@@ -271,13 +290,11 @@ func (tc *TransformContext) resolveAmbiguousSQL(status int64, row Row) (bool, st
 		}
 		return false, ""
 	case 4:
-		delay, _ := rowInt64(row["delay"])
-		execTime := zeroAware(strings.TrimSpace(rowString(row["execute_time"])))
-		if delay > 0 && execTime == "" && !hasSuccess {
-			return true, "cancelled"
-		}
 		if hasError {
 			return true, "failed"
+		}
+		if isLegacyDelaySet(row["delay"]) && !hasSuccess {
+			return true, "cancelled"
 		}
 		return false, ""
 	case 7:
@@ -290,15 +307,6 @@ func (tc *TransformContext) resolveAmbiguousSQL(status int64, row Row) (bool, st
 		return false, ""
 	}
 	return false, ""
-}
-
-// zeroAware normalizes legacy zero-date placeholder strings to the empty string.
-func zeroAware(s string) string {
-	switch s {
-	case "", "0000-00-00 00:00:00", "0000-00-00", "0":
-		return ""
-	}
-	return s
 }
 
 func terminalTime(tc *TransformContext, row Row) *time.Time {
@@ -356,20 +364,37 @@ func (tc *TransformContext) TransformSQLRecord(row Row) (bool, error) {
 		tc.quarantine("core_sql_records", key, "parent order has no execution chain")
 		return false, nil
 	}
-	finishedAt, err := tc.parseLegacyTime(row["time"], "time")
-	if err != nil {
-		tc.quarantine("core_sql_records", key, "time invalid: "+err.Error())
+	errText := rowString(row["error"])
+	rawState := strings.TrimSpace(rowString(row["state"]))
+	recordSuccess, recordFailed := classifyLegacySQLRecordState(rawState, errText)
+	if !recordFailed && !recordSuccess && rawState != "" {
+		tc.quarantine("core_sql_records", key, "unrecognized sql record state")
 		return false, nil
 	}
-	errText := rowString(row["error"])
 	state := "succeeded"
 	var bizCode *int
 	var failureName *string
-	if errText != "" {
+	if recordFailed {
 		state = "failed"
 		code := 2600
 		name := "legacy_execution_error"
 		bizCode, failureName = &code, &name
+	}
+	// v3.1.7 stores a Go duration string (or empty on failed statements) in core_sql_records.time;
+	// fall back to the parent order terminal timestamp when time is a duration or empty failure.
+	var finishedAt *time.Time
+	if t, err := tc.parseLegacyTime(row["time"], "time"); err == nil {
+		finishedAt = &t
+	} else {
+		rawTime := strings.TrimSpace(rowString(row["time"]))
+		if rawTime == "" && state == "failed" {
+			finishedAt = tc.orderTerminalAt[workID]
+		} else if dur, dErr := time.ParseDuration(rawTime); dErr == nil && dur >= 0 {
+			finishedAt = tc.orderTerminalAt[workID]
+		} else {
+			tc.quarantine("core_sql_records", key, "time invalid: "+err.Error())
+			return false, nil
+		}
 	}
 	var affected *int64
 	if n, ok := rowInt64(row["affectrow"]); ok && n >= 0 {
@@ -380,10 +405,10 @@ func (tc *TransformContext) TransformSQLRecord(row Row) (bool, error) {
 		AttemptID:     attemptID.String(),
 		Ordinal:       tc.statementOrdinal(workID),
 		StatementKind: "dml", State: state,
-		AffectedRowCount: affected, FinishedAt: &finishedAt,
+		AffectedRowCount: affected, FinishedAt: finishedAt,
 		BusinessErrCode: bizCode, FailureName: failureName,
 	}
-	if errText != "" {
+	if strings.TrimSpace(errText) != "" {
 		// AAD mirrors runtime reader/writer sealErrorDetail/openErrorDetail:
 		// PrimaryKey = attemptID#ordinal rather than the statement row's own UUID.
 		sealed, err := tc.sealBytes("statement-error", tc.aad("execution_statements", fmt.Sprintf("%s#%d", stmt.AttemptID, stmt.Ordinal), "error_detail", crypto.PurposePayload), []byte(errText))
@@ -582,6 +607,10 @@ func (tc *TransformContext) TransformQueryOrder(row Row, ev *StatusEvidence) (bo
 	}
 	requestID := tc.detID("query_access_requests", workID)
 	tc.QueryOrders[workID] = requestID
+	tc.queryOrderRequester[workID] = queryRequester{UserID: uid, Username: username}
+	if sourceID := strings.TrimSpace(rowString(row["source_id"])); sourceID != "" {
+		tc.queryOrderDatasource[workID] = sourceID
+	}
 	terminalAt := tc.Now
 	snapshot := map[string]any{
 		"text": rowString(row["text"]), "assigned": rowString(row["assigned"]),
@@ -620,12 +649,55 @@ func (tc *TransformContext) TransformQueryRecord(row Row) (bool, error) {
 		return false, nil
 	}
 	username := strings.TrimSpace(rowString(row["username"]))
-	uid, _ := tc.Users[strings.ToLower(username)]
+	var uid uuid.UUID
+	if username != "" {
+		var found bool
+		uid, found = tc.Users[strings.ToLower(username)]
+		if !found {
+			tc.quarantine("core_query_records", key, "requester unresolved")
+			return false, nil
+		}
+	} else if req, ok := tc.queryOrderRequester[workID]; ok {
+		uid, username = req.UserID, req.Username
+	}
+	if uid == uuid.Nil {
+		tc.quarantine("core_query_records", key, "requester unresolved")
+		return false, nil
+	}
 	finishedAt, err := tc.parseLegacyTime(row["time"], "time")
 	if err != nil {
 		tc.quarantine("core_query_records", key, "time invalid: "+err.Error())
 		return false, nil
 	}
+	var dsID uuid.UUID
+	var dsOK bool
+	if sourceID := strings.TrimSpace(rowString(row["source_id"])); sourceID != "" {
+		dsID, dsOK = tc.Datasources[sourceID]
+	} else if sourceName := strings.TrimSpace(rowString(row["source"])); sourceName != "" {
+		if tc.duplicateDatasourceName[sourceName] {
+			tc.quarantine("core_query_records", key, "datasource name ambiguous")
+			return false, nil
+		}
+		dsID, dsOK = tc.DatasourcesByName[sourceName]
+	} else if sourceID := tc.queryOrderDatasource[workID]; sourceID != "" {
+		dsID, dsOK = tc.Datasources[sourceID]
+	}
+	if !dsOK {
+		tc.quarantine("core_query_records", key, "datasource unresolved")
+		return false, nil
+	}
+	ms, ok := rowInt64(row["ex_time"])
+	if !ok {
+		// Legacy records missing execution duration are quarantined per contract ("checked" conversions must be verifiable).
+		tc.quarantine("core_query_records", key, "ex_time missing")
+		return false, nil
+	}
+	if ms < 0 || ms > math.MaxInt32 {
+		tc.quarantine("core_query_records", key, "ex_time out of range")
+		return false, nil
+	}
+	v := int32(ms)
+	elapsed := &v
 	sqlText := rowString(row["sql"])
 	execID := tc.detID("query_executions", key).String()
 	sealed, err := tc.sealBytes("query-sql", tc.aad("query_executions", execID, "query_payload", crypto.PurposePayload), []byte(sqlText))
@@ -633,22 +705,7 @@ func (tc *TransformContext) TransformQueryRecord(row Row) (bool, error) {
 		return false, err
 	}
 	sessionID, grantID := tc.ensureLegacyQuerySession(workID, requestID, uid, username)
-	dsID, dsOK := tc.Datasources[strings.TrimSpace(rowString(row["source_id"]))]
-	if !dsOK {
-		tc.quarantine("core_query_records", key, "datasource unresolved")
-		return false, nil
-	}
-	var elapsed *int32
-	if ms, ok := rowInt64(row["ex_time"]); ok && ms >= 0 {
-		v := int32(ms * 1000)
-		elapsed = &v
-	}
 	state := "succeeded"
-	if elapsed == nil {
-		// Legacy records missing execution duration are quarantined per contract ("checked" conversions must be verifiable).
-		tc.quarantine("core_query_records", key, "ex_time missing")
-		return false, nil
-	}
 	tc.addWrite("query_executions", QueryExecutionModel{
 		ID:        execID,
 		SessionID: sessionID.String(), UserIDSnapshot: uid.String(), DatasourceID: dsID.String(),

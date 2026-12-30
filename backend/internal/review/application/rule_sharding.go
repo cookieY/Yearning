@@ -266,7 +266,7 @@ func mergeSkillSlices(prefix, rest []agent.SkillInjection) []agent.SkillInjectio
 	if len(prefix) == 0 && len(rest) == 0 {
 		return nil
 	}
-	out := make([]agent.SkillInjection, 0, len(prefix)+len(rest))
+	out := make([]agent.SkillInjection, 0, len(prefix))
 	out = append(out, prefix...)
 	out = append(out, rest...)
 	return out

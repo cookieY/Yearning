@@ -395,7 +395,7 @@ func (s *Services) probeCandidate(ctx context.Context, ep provider.Endpoint) (st
 // (section 18.76-A; unforgeable by clients: ValidateProviderConfiguration rejects unknown keys, so this
 // key is written exclusively from probe negotiation results).
 func withOutputMode(cfg map[string]any, mode string) map[string]any {
-	out := make(map[string]any, len(cfg)+1)
+	out := make(map[string]any, len(cfg))
 	for k, v := range cfg {
 		out[k] = v
 	}

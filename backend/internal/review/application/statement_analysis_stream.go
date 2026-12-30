@@ -156,7 +156,7 @@ func mergeObjectOrdinalRangesTracked(
 	incoming []fingerprint.StatementOrdinalRange,
 	limit int,
 ) ([]fingerprint.StatementOrdinalRange, int, bool, bool) {
-	out := make([]fingerprint.StatementOrdinalRange, len(existing), len(existing)+len(incoming))
+	out := make([]fingerprint.StatementOrdinalRange, len(existing))
 	copy(out, existing)
 	added := 0
 	truncated := false

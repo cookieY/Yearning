@@ -86,7 +86,7 @@ func WriteCodedError(c *gin.Context, code int, name, message string, meta map[st
 	}
 	if code == 1012 {
 		be.Retryable = true
-		cloned := make(map[string]any, len(meta)+1)
+		cloned := make(map[string]any, len(meta))
 		for k, v := range meta {
 			cloned[k] = v
 		}

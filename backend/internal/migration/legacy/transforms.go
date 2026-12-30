@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -25,6 +26,7 @@ type TransformContext struct {
 	Usernames      map[uuid.UUID]string
 	Datasources    map[string]uuid.UUID // source_id → datasources.id
 	DSFingerprint  map[uuid.UUID]string
+	DatasourceMeta map[uuid.UUID]datasourceMeta
 	Orders         map[string]uuid.UUID    // work_id → change_orders.id
 	QueryOrders    map[string]uuid.UUID    // work_id → query_access_requests.id
 	QuerySessions  map[string]uuid.UUID    // query work_id → synthetic session id
@@ -36,17 +38,23 @@ type TransformContext struct {
 	// pendingRollbacks buffers legacy rollback SQL statements in arrival order (ascending source row ID);
 	// FinalizeRollbackBundles merges them into the corresponding ticket snapshots and reseals them after all
 	// table transforms complete, ensuring rollback_bundle is sealed inside order_flow_snapshots ciphertext (E003/M002).
-	pendingRollbacks    map[string][]string
-	attemptOfOrder      map[string]uuid.UUID
-	orderDatasource     map[string]string
-	ordinalCounter      map[string]int64
-	sequenceCounter     map[string]int64
-	legacyAuditRoleHash string
-	groupIDs            map[string]uuid.UUID // legacy group name / GroupId -> permission_groups.id
-	groupGrants         map[string]any
-	flowTemplates       []flowTemplateRef
-	ruleSets            []uuid.UUID
-	nameSeen            map[string]int
+	pendingRollbacks        map[string][]string
+	attemptOfOrder          map[string]uuid.UUID
+	orderDatasource         map[string]string
+	orderTerminalAt         map[string]*time.Time
+	queryOrderRequester     map[string]queryRequester
+	queryOrderDatasource    map[string]string
+	DatasourcesByName       map[string]uuid.UUID
+	duplicateDatasourceName map[string]bool
+	flowIDToDatasources     map[string][]uuid.UUID
+	ordinalCounter          map[string]int64
+	sequenceCounter         map[string]int64
+	legacyAuditRoleHash     string
+	groupIDs                map[string]uuid.UUID // legacy group name / GroupId -> permission_groups.id
+	groupGrants             map[string]any
+	flowTemplates           []flowTemplateRef
+	ruleSets                []uuid.UUID
+	nameSeen                map[string]int
 
 	ExistingBuiltinAdmin  uuid.UUID // Bootstrapped builtin admin (zero UUID if none)
 	AdminMergedToExisting bool
@@ -65,6 +73,11 @@ type WriteOp struct {
 	Model any
 }
 
+type datasourceMeta struct {
+	Name   string
+	Engine string
+}
+
 type flowTemplateRef struct {
 	Key        string
 	Datasource uuid.UUID
@@ -76,6 +89,11 @@ type recordMeta struct {
 	Success    bool
 	HasError   bool
 	FinishedAt time.Time
+}
+
+type queryRequester struct {
+	UserID   uuid.UUID
+	Username string
 }
 
 // QuarantineRecord represents a quarantined source row (contains no plaintext content).
@@ -91,13 +109,20 @@ func NewTransformContext(runID uuid.UUID, c *Crypter, tz *time.Location) *Transf
 		RunID: runID, Crypter: c, Timezone: tz, Now: time.Now().UTC(),
 		Users: map[string]uuid.UUID{}, Usernames: map[uuid.UUID]string{},
 		Datasources: map[string]uuid.UUID{}, DSFingerprint: map[uuid.UUID]string{},
-		Orders: map[string]uuid.UUID{}, QueryOrders: map[string]uuid.UUID{},
+		DatasourceMeta: map[uuid.UUID]datasourceMeta{},
+		Orders:         map[string]uuid.UUID{}, QueryOrders: map[string]uuid.UUID{},
 		QuerySessions: map[string]uuid.UUID{}, Records: map[string][]recordMeta{},
 		FlowOfDS: map[string]uuid.UUID{}, OrderSnapshots: map[string]map[string]any{},
 		QuerySnapshots: map[string]map[string]any{}, WorkflowEvents: map[string][]string{},
 		pendingRollbacks: map[string][]string{},
 		attemptOfOrder:   map[string]uuid.UUID{}, orderDatasource: map[string]string{},
-		ordinalCounter: map[string]int64{}, sequenceCounter: map[string]int64{},
+		orderTerminalAt:         map[string]*time.Time{},
+		queryOrderRequester:     map[string]queryRequester{},
+		queryOrderDatasource:    map[string]string{},
+		DatasourcesByName:       map[string]uuid.UUID{},
+		duplicateDatasourceName: map[string]bool{},
+		flowIDToDatasources:     map[string][]uuid.UUID{},
+		ordinalCounter:          map[string]int64{}, sequenceCounter: map[string]int64{},
 		groupIDs:    map[string]uuid.UUID{},
 		groupGrants: map[string]any{}, nameSeen: map[string]int{},
 		Report: map[string]any{},
@@ -207,7 +232,7 @@ func (tc *TransformContext) parseLegacyTime(v any, field string) (time.Time, err
 	case nil:
 		return time.Time{}, fmt.Errorf("%s is null", field)
 	case string:
-		if t == "" || t == "0000-00-00 00:00:00" || t == "0000-00-00" {
+		if t == "" || t == "0000-00-00 00:00:00" || t == "0000-00-00 00:00" || t == "0000-00-00" {
 			return time.Time{}, fmt.Errorf("%s is empty", field)
 		}
 		// RFC3339 carries its own explicit offset and is parsed directly; all other layouts lack an offset and use source_timezone.
@@ -223,7 +248,13 @@ func (tc *TransformContext) parseLegacyTime(v any, field string) (time.Time, err
 		if tc.Timezone == nil {
 			return time.Time{}, fmt.Errorf("%s: source_timezone is not configured", field)
 		}
-		layouts := []string{"2006-01-02 15:04:05", "2006-01-02T15:04:05", "2006-01-02"}
+		layouts := []string{
+			"2006-01-02 15:04:05",
+			"2006-01-02 15:04",
+			"2006-01-02T15:04:05",
+			"2006-01-02T15:04",
+			"2006-01-02",
+		}
 		for _, layout := range layouts {
 			if parsed, err := time.ParseInLocation(layout, t, tc.Timezone); err == nil {
 				// Equivalent to the time.Time branch: year <= 0 is an invalid timestamp, not a valid instant in year 0 AD.
@@ -308,15 +339,29 @@ func (tc *TransformContext) parseJSONObject(table, key, field string, raw any) (
 	return out, true
 }
 
-// allowlistFilter filters out unknown JSON keys against an allowlist and returns the sorted list of unknown keys (for quarantine).
-func allowlistFilter(obj map[string]any, allowed map[string]bool) (map[string]any, []string) {
+// allowlistNormalize maps accepted JSON keys (such as v3 snake_case and synthetic PascalCase aliases)
+// to canonical output keys deterministically (canonical keys take precedence over aliases)
+// and returns the sorted list of unknown keys (for quarantine).
+func allowlistNormalize(obj map[string]any, canonical map[string]string) (map[string]any, []string) {
+	keys := make([]string, 0, len(obj))
+	for k := range obj {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
 	out := make(map[string]any, len(obj))
+	canonicalSeen := make(map[string]bool, len(obj))
 	var unknown []string
-	for k, v := range obj {
-		if allowed[k] {
-			out[k] = v
-		} else {
+	for _, k := range keys {
+		target, ok := canonical[k]
+		if !ok {
 			unknown = append(unknown, k)
+			continue
+		}
+		if k == target {
+			out[target] = obj[k]
+			canonicalSeen[target] = true
+		} else if !canonicalSeen[target] {
+			out[target] = obj[k]
 		}
 	}
 	return out, unknown
@@ -469,4 +514,37 @@ func VerifyDjangoHash(password, stored string) bool {
 	}
 	dk := pbkdf2Key([]byte(password), []byte(parts[2]), iters, 32)
 	return hmacEqual(encodeHex(dk), parts[3])
+}
+
+// classifyLegacySQLRecordState recognizes both v3.1.7 Chinese execution states and synthetic numeric/English states.
+func classifyLegacySQLRecordState(state, errText string) (success bool, failed bool) {
+	s := strings.TrimSpace(state)
+	lower := strings.ToLower(s)
+	hasErr := strings.TrimSpace(errText) != ""
+	failed = hasErr || s == "2" || strings.Contains(lower, "fail") || strings.Contains(lower, "error") || strings.Contains(s, "\u5931\u8d25")
+	if !failed {
+		success = s == "1" || lower == "success" || strings.Contains(lower, "success") || strings.Contains(s, "\u6210\u529f")
+	}
+	return success, failed
+}
+
+// isLegacyDelaySet reports whether core_sql_orders.delay carries a scheduled delay (integer seconds or timestamp string).
+func isLegacyDelaySet(v any) bool {
+	if b, ok := v.(bool); ok {
+		return b
+	}
+	if n, ok := rowInt64(v); ok {
+		return n > 0
+	}
+	s := strings.ToLower(strings.TrimSpace(rowString(v)))
+	return s != "" && s != "none" && s != "null" && s != "false" && s != "0" && zeroAware(s) != ""
+}
+
+// zeroAware normalizes legacy zero-date placeholder strings to the empty string.
+func zeroAware(s string) string {
+	switch s {
+	case "", "0000-00-00 00:00:00", "0000-00-00 00:00", "0000-00-00", "0":
+		return ""
+	}
+	return s
 }

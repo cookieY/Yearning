@@ -462,7 +462,7 @@ func postgresRelationRequests(
 				}
 			}
 			if seenLarge == nil && len(requests)-stmtStart >= 8 {
-				seenLarge = make(map[string]struct{}, len(requests)-stmtStart+4)
+				seenLarge = make(map[string]struct{}, len(requests)-stmtStart)
 				for k := stmtStart; k < len(requests); k++ {
 					seenLarge[requests[k].TableToken] = struct{}{}
 				}

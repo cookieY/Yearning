@@ -302,8 +302,8 @@ func (r *Recorder) NotifyRealtimeTargets(
 	if hub == nil && !isPG {
 		return nil
 	}
-	seen := make(map[string]struct{}, len(targetUserIDs)+1)
-	targets := make([]string, 0, len(targetUserIDs)+1)
+	seen := make(map[string]struct{}, len(targetUserIDs))
+	targets := make([]string, 0, len(targetUserIDs))
 	add := func(uid string) {
 		uid = strings.TrimSpace(uid)
 		if uid == "" || uid == systemNilUserID {

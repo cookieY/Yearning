@@ -4,6 +4,7 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
+	"math"
 	"strings"
 	"testing"
 
@@ -343,5 +344,33 @@ func TestAnalyzeLexedParityAndValidation(t *testing.T) {
 	}
 	if _, err := e.AnalyzeLexed(Profile{Engine: "mysql", Mode: "mysql"}, []byte("   "), LexOutput{}, nil); err == nil {
 		t.Fatal("expected empty token error")
+	}
+}
+
+func TestBoundedBuilderGrowHint(t *testing.T) {
+	const maxBytes = 64 * 1024
+	cases := []struct {
+		name                      string
+		base, count, stride, maxB int
+		want                      int
+	}{
+		{"zero_max", 10, 10, 5, 0, 0},
+		{"zero_stride", 10, 10, 0, maxBytes, 0},
+		{"negative_base", -5, 4, 8, maxBytes, 32},
+		{"base_at_max", maxBytes, 4, 8, maxBytes, maxBytes},
+		{"base_over_max", maxBytes + 10, 4, 8, maxBytes, maxBytes},
+		{"zero_count", 12, 0, 8, maxBytes, 12},
+		{"negative_count", 12, -3, 8, maxBytes, 12},
+		{"normal", 5, 10, 8, maxBytes, 85},
+		{"exact_cap", 4, 10, 6, 64, 64},
+		{"exact_floor_below_max", 0, 1, 5, 8, 5},
+		{"saturate_cap", 4, 11, 6, 64, 64},
+		{"maxint_count", 5, math.MaxInt, 8, maxBytes, maxBytes},
+		{"maxint_base", math.MaxInt, 10, 8, maxBytes, maxBytes},
+	}
+	for _, tc := range cases {
+		if got := boundedBuilderGrowHint(tc.base, tc.count, tc.stride, tc.maxB); got != tc.want {
+			t.Errorf("%s: boundedBuilderGrowHint(%d,%d,%d,%d) = %d, want %d", tc.name, tc.base, tc.count, tc.stride, tc.maxB, got, tc.want)
+		}
 	}
 }

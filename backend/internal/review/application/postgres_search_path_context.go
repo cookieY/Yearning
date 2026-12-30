@@ -379,7 +379,7 @@ func withFrozenPostgresBinding(
 	if err != nil {
 		return nil, err
 	}
-	out := make(map[string]any, len(value)+2)
+	out := make(map[string]any, len(value))
 	for key, item := range value {
 		out[key] = item
 	}

@@ -569,7 +569,7 @@ func buildPostgresCreateTableDDL(meta *TableRollbackMetadata) string {
 	if err1 != nil || err2 != nil {
 		return ""
 	}
-	lines := make([]string, 0, len(meta.Columns)+len(meta.Constraints))
+	lines := make([]string, 0, len(meta.Columns))
 	for _, col := range meta.Columns {
 		qCol, err := quotePostgresOpen(col.Name)
 		if err != nil {

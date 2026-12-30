@@ -166,11 +166,13 @@ func ASCIIEditDistance(a, b string) int {
 	if len(b) == 0 {
 		return len(a)
 	}
-	prev := make([]int, len(b)+1)
-	curr := make([]int, len(b)+1)
+	prev := make([]int, len(b))
+	prev = append(prev, 0)
 	for j := range prev {
 		prev[j] = j
 	}
+	curr := make([]int, len(b))
+	curr = append(curr, 0)
 	for i := 1; i <= len(a); i++ {
 		curr[0] = i
 		for j := 1; j <= len(b); j++ {

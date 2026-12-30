@@ -153,3 +153,24 @@ func TestFakeAdapterRejectsFreeForm(t *testing.T) {
 		t.Fatal("free-form response accepted")
 	}
 }
+
+func TestASCIIEditDistance(t *testing.T) {
+	cases := []struct {
+		a, b string
+		want int
+	}{
+		{"", "", 0},
+		{"", "abc", 3},
+		{"abc", "", 3},
+		{"kitten", "sitting", 3},
+		{"a", "中", 3},
+		{"中", "a", 3},
+		{"x", "中文测试", 12},
+		{"中文测试", "x", 12},
+	}
+	for _, tc := range cases {
+		if got := ASCIIEditDistance(tc.a, tc.b); got != tc.want {
+			t.Errorf("ASCIIEditDistance(%q, %q) = %d, want %d", tc.a, tc.b, got, tc.want)
+		}
+	}
+}

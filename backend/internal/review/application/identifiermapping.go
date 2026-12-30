@@ -182,7 +182,7 @@ func mergeMappingPairs(stored, current []privacy.MappingPair) ([]privacy.Mapping
 	for _, p := range stored {
 		storedByKey[string(p.Kind)+"\x00"+p.Scope+"\x00"+p.Original] = p
 	}
-	merged := make([]privacy.MappingPair, 0, len(stored)+len(current))
+	merged := make([]privacy.MappingPair, 0, len(current))
 	matched, changed := 0, false
 	for _, p := range current {
 		if s, ok := storedByKey[string(p.Kind)+"\x00"+p.Scope+"\x00"+p.Original]; ok {

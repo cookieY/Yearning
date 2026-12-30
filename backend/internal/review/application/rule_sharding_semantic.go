@@ -446,7 +446,7 @@ func planSemanticSkillShards(rawSkills, compiledSkills []agent.SkillInjection, s
 	out := make([]skillShardGroup, 0, len(bins))
 	for _, bin := range bins {
 		// Prepend broadcast exemptions consistently across shards to improve prefix reuse without touching wire format.
-		combined := make([]indexedSkillPair, 0, len(broadcastPairs)+len(bin))
+		combined := make([]indexedSkillPair, 0, len(bin))
 		combined = append(combined, broadcastPairs...)
 		combined = append(combined, bin...)
 		out = append(out, materializeSkillShardGroup(combined, hasCompiled))

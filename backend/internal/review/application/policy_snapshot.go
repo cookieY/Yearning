@@ -201,7 +201,7 @@ func policyIdentityParts(policy FrozenReviewPolicy) (string, string, string, str
 }
 
 func effectiveFrozenPolicyToolHash(policy FrozenReviewPolicy) string {
-	hashes := make([]string, 0, len(policy.PromptTools)+len(policy.KnowledgeEntries))
+	hashes := make([]string, 0, len(policy.PromptTools))
 	for _, tool := range policy.PromptTools {
 		hashes = append(hashes, tool.ConfigHash)
 	}

@@ -198,7 +198,7 @@ func injectOpsIntoMessages(messages []any, opsCtx map[string]any) bool {
 			continue
 		}
 		ne, _ := payload["normalized_evidence"].([]any)
-		filtered := make([]any, 0, len(ne)+1)
+		filtered := make([]any, 0, len(ne))
 		for _, item := range ne {
 			if im, ok := item.(map[string]any); ok && im["evidence_id"] == SyntheticOpsEvidenceID {
 				continue

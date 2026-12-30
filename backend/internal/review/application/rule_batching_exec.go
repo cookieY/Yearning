@@ -174,7 +174,7 @@ func (st *stageEvidenceStore) buildPrehydratePlan() []prehydratePlanItem {
 		return schemaTables[i].table < schemaTables[j].table
 	})
 
-	planned := make([]prehydratePlanItem, 0, min(len(schemaTables)*3, maxPrehydrateCalls))
+	planned := make([]prehydratePlanItem, 0, min(len(schemaTables), maxPrehydrateCalls))
 	for _, toolName := range []string{"schema_metadata", "index_metadata", "table_statistics"} {
 		for _, tk := range schemaTables {
 			if len(planned) >= maxPrehydrateCalls {

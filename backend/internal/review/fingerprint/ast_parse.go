@@ -79,12 +79,36 @@ func ParseMySQLAST(p *parser.Parser, stmtText string) ([]ast.StmtNode, MySQLInse
 	return out, meta, nil
 }
 
+const maxBuilderGrowHintBytes = 64 * 1024
+
+// boundedBuilderGrowHint returns a capped preallocation hint for strings.Builder.Grow
+// without overflowing int arithmetic on large inputs.
+func boundedBuilderGrowHint(base, count, stride, maxBytes int) int {
+	if maxBytes <= 0 || stride <= 0 {
+		return 0
+	}
+	if base < 0 {
+		base = 0
+	}
+	if base >= maxBytes {
+		return maxBytes
+	}
+	if count <= 0 {
+		return base
+	}
+	rem := maxBytes - base
+	if count > rem/stride {
+		return maxBytes
+	}
+	return base + count*stride
+}
+
 // QuickSyntaxShapeFromTokens normalizes literals and numbers while keeping identifier spelling,
 // quoting, case, and punctuation intact so homogeneous bulk batches can share AST parse results.
 func QuickSyntaxShapeFromTokens(tokens []Token) string {
 	var b strings.Builder
 	if len(tokens) > 0 {
-		b.Grow(len(tokens) * 5)
+		b.Grow(boundedBuilderGrowHint(0, len(tokens), 5, maxBuilderGrowHintBytes))
 	}
 	for i, tok := range tokens {
 		if i > 0 {

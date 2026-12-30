@@ -78,7 +78,7 @@ func normalizeWindows(in []RateWindowInput) ([]RateWindowInput, error) {
 		return nil, &domain.Error{Code: 1001, Name: "VALIDATION_FAILED", Detail: "windows must contain 1..24 entries",
 			Fields: map[string][]string{"windows": {"must contain 1..24 entries"}}}
 	}
-	out := make([]RateWindowInput, 0, len(in)*2)
+	out := make([]RateWindowInput, 0, len(in))
 	for _, w := range in {
 		if w.StartMinute < 0 || w.StartMinute > 1439 || w.EndMinute < 1 || w.EndMinute > 1440 {
 			return nil, &domain.Error{Code: 1001, Name: "VALIDATION_FAILED", Detail: "window minutes out of range",

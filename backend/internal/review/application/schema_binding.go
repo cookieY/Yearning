@@ -506,7 +506,7 @@ func resolveStageBindingToolArgs(b *stageSchemaBinding, args map[string]any) (ma
 	if b == nil {
 		return nil, false // Unknown boundary (missing binding) fails closed
 	}
-	out := make(map[string]any, len(args)+1)
+	out := make(map[string]any, len(args))
 	for key, value := range args {
 		out[key] = value
 	}

@@ -315,7 +315,7 @@ func ValidateSANGroupStatistics(branch string, stats map[string]any) error {
 		forbidden[k] = true
 	}
 
-	allowed := make(map[string]SANStatisticsKeySpec, len(SANStatisticsKeySchema.UniversalKeys)+len(branchSchema.Keys))
+	allowed := make(map[string]SANStatisticsKeySpec)
 	for _, spec := range SANStatisticsKeySchema.UniversalKeys {
 		allowed[spec.Name] = spec
 	}

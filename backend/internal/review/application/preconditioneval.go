@@ -600,7 +600,7 @@ func hasUnsupportedEngineCondition(
 }
 
 func appendUnique(dst []string, values ...string) []string {
-	seen := make(map[string]bool, len(dst)+len(values))
+	seen := make(map[string]bool, len(dst))
 	for _, value := range dst {
 		seen[value] = true
 	}

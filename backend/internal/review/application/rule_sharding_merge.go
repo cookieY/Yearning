@@ -318,7 +318,7 @@ func finalizeShardedFindings(
 		switch {
 		case len(entry.validEvSet) > 0:
 			entry.finding.FactBasis = "evidence"
-			evIDs := make([]string, 0, len(entry.validEvSet)+len(entry.invalidEvSet))
+			evIDs := make([]string, 0, len(entry.validEvSet))
 			for eid := range entry.validEvSet {
 				evIDs = append(evIDs, eid)
 			}

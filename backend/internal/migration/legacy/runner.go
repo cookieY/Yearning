@@ -223,11 +223,12 @@ func (r *Runner) runPass(ctx context.Context, runID uuid.UUID) (*runPass, error)
 			for _, row := range rows {
 				res := result(table)
 				res.Read++
+				qBefore := len(pass.Ctx.Quarantine)
 				ok, err := fn(row)
 				if err != nil {
 					return err
 				}
-				if !ok {
+				if !ok || len(pass.Ctx.Quarantine) > qBefore {
 					res.Quarantined++
 				}
 			}
@@ -246,7 +247,11 @@ func (r *Runner) runPass(ctx context.Context, runID uuid.UUID) (*runPass, error)
 		return nil, err
 	}
 	if err = exec("core_global_configurations", func(row Row) (bool, error) {
+		qStart := len(pass.Ctx.Quarantine)
 		ok, err := pass.Ctx.TransformGlobalConfig(row)
+		if hasUnknownJSONKeyQuarantine(pass.Ctx.Quarantine[qStart:]) {
+			pass.Blocking = true
+		}
 		return ok, err
 	}); err != nil {
 		return nil, err
@@ -257,7 +262,12 @@ func (r *Runner) runPass(ctx context.Context, runID uuid.UUID) (*runPass, error)
 		return nil, err
 	}
 	if err = exec("core_role_groups", func(row Row) (bool, error) {
-		return true, pass.Ctx.TransformRoleGroup(row)
+		qStart := len(pass.Ctx.Quarantine)
+		err := pass.Ctx.TransformRoleGroup(row)
+		if hasUnknownJSONKeyQuarantine(pass.Ctx.Quarantine[qStart:]) {
+			pass.Blocking = true
+		}
+		return true, err
 	}); err != nil {
 		return nil, err
 	}
@@ -352,8 +362,9 @@ func (r *Runner) preloadEvidence(ctx context.Context, pass *runPass) error {
 			workID := strings.TrimSpace(rowString(row["work_id"]))
 			errText := rowString(row["error"])
 			state := rowString(row["state"])
+			success, failed := classifyLegacySQLRecordState(state, errText)
 			pass.Ctx.Records[workID] = append(pass.Ctx.Records[workID], recordMeta{
-				Success: state == "1" || state == "success", HasError: errText != "",
+				Success: success, HasError: failed,
 			})
 		}
 		return nil
@@ -369,8 +380,20 @@ func (r *Runner) preloadEvidence(ctx context.Context, pass *runPass) error {
 	})
 }
 
+func hasUnknownJSONKeyQuarantine(records []QuarantineRecord) bool {
+	for _, rec := range records {
+		if strings.HasPrefix(rec.Reason, "unknown json keys:") {
+			return true
+		}
+	}
+	return false
+}
+
 // existingBuiltinAdmin returns the existing builtin admin user row in the target database (or nil if none exists).
 func (r *Runner) existingBuiltinAdmin(ctx context.Context) *uuid.UUID {
+	if r.Pool == nil {
+		return nil
+	}
 	var idStr string
 	err := r.Pool.QueryRow(ctx, `select id::text from users where is_builtin_admin limit 1`).Scan(&idStr)
 	if err != nil {

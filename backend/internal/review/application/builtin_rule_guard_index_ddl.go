@@ -93,7 +93,7 @@ func hasExtraIncludedColumns(addedIncluded []string, existing indexedTableEntry)
 	if len(addedIncluded) == 0 {
 		return false
 	}
-	covered := make(map[string]bool, len(existing.columns)+len(existing.included))
+	covered := make(map[string]bool, len(existing.columns))
 	for _, c := range existing.columns {
 		covered[c] = true
 	}

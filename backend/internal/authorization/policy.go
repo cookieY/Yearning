@@ -104,7 +104,7 @@ var (
 
 	// policy is the canonical operation -> requirement mapping; unlisted operations default to deny.
 	policy = func() map[string]Requirement {
-		m := make(map[string]Requirement, len(authEntryOps)+len(authenticatedOps)+len(builtinAdminOps))
+		m := make(map[string]Requirement)
 		register := func(ops []string, req Requirement) {
 			for _, op := range ops {
 				if _, dup := m[op]; dup {

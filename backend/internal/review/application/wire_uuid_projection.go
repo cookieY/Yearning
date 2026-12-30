@@ -28,9 +28,16 @@ func deterministicWireRunIDFromContext(ctx context.Context) string {
 // deterministicUUIDv4 derives a valid RFC 4122 UUIDv4 (version=4, variant=10xx)
 // deterministically from SHA-256 over a length-prefixed domain tag and keyless parts.
 func deterministicUUIDv4(domainTag string, parts ...string) string {
+	return deterministicUUIDv4WithExtra(domainTag, parts)
+}
+
+func deterministicUUIDv4WithExtra(domainTag string, parts []string, extra ...string) string {
 	h := sha256.New()
 	writeLenPrefixed(h, domainTag)
 	for _, p := range parts {
+		writeLenPrefixed(h, p)
+	}
+	for _, p := range extra {
 		writeLenPrefixed(h, p)
 	}
 	sum := h.Sum(nil)
@@ -101,12 +108,9 @@ func assignBijectiveWireUUID(
 	for salt := 0; ; salt++ {
 		var cand string
 		if salt == 0 {
-			cand = deterministicUUIDv4(domainTag, parts...)
+			cand = deterministicUUIDv4WithExtra(domainTag, parts)
 		} else {
-			salted := make([]string, len(parts)+1)
-			copy(salted, parts)
-			salted[len(parts)] = "salt=" + strconv.Itoa(salt)
-			cand = deterministicUUIDv4(domainTag, salted...)
+			cand = deterministicUUIDv4WithExtra(domainTag, parts, "salt="+strconv.Itoa(salt))
 		}
 		if prev, taken := wireToOrig[cand]; !taken || prev == origID {
 			origToWire[origID] = cand
@@ -208,10 +212,7 @@ func (p *wireUUIDProjector) projectRequestRunID(engineProfile, reviewRunID strin
 	case p.overrideRunID != "":
 		p.wireRunID = p.overrideRunID
 	case reviewRunID != "" && isValidUUIDString(reviewRunID) && len(projectedGroupIDs) > 0:
-		parts := make([]string, 0, len(projectedGroupIDs)+1)
-		parts = append(parts, engineProfile)
-		parts = append(parts, projectedGroupIDs...)
-		p.wireRunID = deterministicUUIDv4("san-wire-run-v1", parts...)
+		p.wireRunID = deterministicUUIDv4WithExtra("san-wire-run-v1", []string{engineProfile}, projectedGroupIDs...)
 	default:
 		p.wireRunID = reviewRunID
 	}

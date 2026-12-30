@@ -36,12 +36,27 @@ func (tc *TransformContext) TransformGlobalConfig(row Row) (bool, error) {
 		return false, nil
 	}
 
+	// Validate Other allowlist before emitting any writes so quarantined rows leave zero partial writes.
+	allowedOther := map[string]string{
+		"limit": "limit", "Limit": "limit",
+		"idc": "idc", "IDC": "idc",
+		"query": "query", "Query": "query",
+		"register": "register", "Register": "register",
+		"export": "export", "Export": "export",
+		"ex_query_time": "ex_query_time", "ExQueryTime": "ex_query_time",
+		"domain": "domain", "Domain": "domain",
+	}
+	settings, unknown := allowlistNormalize(otherObj, allowedOther)
+	if !tc.ensureUnknownIsError("core_global_configurations", key, unknown) {
+		return false, nil
+	}
+
 	// Ldap -> identity_providers (typed configuration; secret sealed; disabled until admin connection test succeeds).
-	if ldapURL := strings.TrimSpace(stringValue(ldapObj, "Url")); ldapURL != "" {
-		secret := stringValue(ldapObj, "Password")
+	if ldapURL := strings.TrimSpace(stringValueAny(ldapObj, "url", "Url")); ldapURL != "" {
+		secret := stringValueAny(ldapObj, "password", "Password")
 		cfg := map[string]any{
-			"url": ldapURL, "user": stringValue(ldapObj, "User"),
-			"type": stringValue(ldapObj, "Type"), "sc": stringValue(ldapObj, "Sc"),
+			"url": ldapURL, "user": stringValueAny(ldapObj, "user", "User"),
+			"type": stringValueAny(ldapObj, "type", "Type"), "sc": stringValueAny(ldapObj, "sc", "Sc"),
 		}
 		cfgRaw := mustJSON(cfg)
 		idp := IdentityProviderModel{
@@ -64,9 +79,9 @@ func (tc *TransformContext) TransformGlobalConfig(row Row) (bool, error) {
 	}
 
 	// Message -> email and DingTalk notification channels; secrets re-encrypted; disabled until tested.
-	if host := strings.TrimSpace(stringValue(messageObj, "Host")); host != "" {
-		cfg := map[string]any{"host": host, "port": intValue(messageObj, "Port"),
-			"user": stringValue(messageObj, "User"), "to_user": stringValue(messageObj, "ToUser")}
+	if host := strings.TrimSpace(stringValueAny(messageObj, "host", "Host")); host != "" {
+		cfg := map[string]any{"host": host, "port": intValueAny(messageObj, "port", "Port"),
+			"user": stringValueAny(messageObj, "user", "User"), "to_user": stringValueAny(messageObj, "to_user", "ToUser")}
 		raw := mustJSON(cfg)
 		ch := NotificationChannelModel{
 			ID:   tc.detID("notification_channels", "email").String(),
@@ -75,7 +90,7 @@ func (tc *TransformContext) TransformGlobalConfig(row Row) (bool, error) {
 			SecretKeyID:   tc.Crypter.keyID, SecretAlgorithm: EnvelopeAlgorithm,
 			CreatedByUserID: tc.builtinAdminID(), CreatedAt: tc.Now, UpdatedAt: tc.Now,
 		}
-		if pw := stringValue(messageObj, "Password"); pw != "" {
+		if pw := stringValueAny(messageObj, "password", "Password"); pw != "" {
 			sealed, err := tc.sealBytes("notification-secret", tc.aad("notification_channels", ch.ID, "secret", crypto.PurposePayload), []byte(pw))
 			if err != nil {
 				return false, err
@@ -84,7 +99,7 @@ func (tc *TransformContext) TransformGlobalConfig(row Row) (bool, error) {
 		}
 		tc.addWrite("notification_channels", ch)
 	}
-	if hook := strings.TrimSpace(stringValue(messageObj, "WebHook")); hook != "" {
+	if hook := strings.TrimSpace(stringValueAny(messageObj, "web_hook", "WebHook")); hook != "" {
 		cfg := map[string]any{"webhook": hook}
 		raw := mustJSON(cfg)
 		dingID := tc.detID("notification_channels", "dingtalk").String()
@@ -101,19 +116,7 @@ func (tc *TransformContext) TransformGlobalConfig(row Row) (bool, error) {
 		})
 	}
 
-	// Other -> system_settings with field allowlist; unknown keys quarantine the row and block Apply.
-	allowedOther := map[string]bool{
-		"Limit": true, "IDC": true, "Query": true, "Register": true,
-		"Export": true, "ExQueryTime": true,
-	}
-	filtered, unknown := allowlistFilter(otherObj, allowedOther)
-	if !tc.ensureUnknownIsError("core_global_configurations", key, unknown) {
-		return false, nil
-	}
-	settings := map[string]any{}
-	for k, v := range filtered {
-		settings[strings.ToLower(k)] = v
-	}
+	// Other -> system_settings (already validated against the field allowlist above).
 	raw := mustJSON(settings)
 	tc.addWrite("system_settings", SystemSettingModel{
 		Namespace: "general", SchemaVersion: 1, Settings: raw,
@@ -121,17 +124,20 @@ func (tc *TransformContext) TransformGlobalConfig(row Row) (bool, error) {
 	})
 
 	// AI -> ai_providers candidate (disabled with sealed API key).
-	if baseURL := strings.TrimSpace(stringValue(aiObj, "BaseUrl")); baseURL != "" {
+	if baseURL := strings.TrimSpace(stringValueAny(aiObj, "base_url", "BaseUrl")); baseURL != "" {
 		cfg := map[string]any{
-			"frequency_penalty": aiObj["FrequencyPenalty"], "max_tokens": aiObj["MaxTokens"],
-			"presence_penalty": aiObj["PresencePenalty"], "temperature": aiObj["Temperature"],
-			"top_p": aiObj["TopP"], "proxy_url": stringValue(aiObj, "ProxyURL"),
+			"frequency_penalty": anyValue(aiObj, "frequency_penalty", "FrequencyPenalty"),
+			"max_tokens":        anyValue(aiObj, "max_tokens", "MaxTokens"),
+			"presence_penalty":  anyValue(aiObj, "presence_penalty", "PresencePenalty"),
+			"temperature":       anyValue(aiObj, "temperature", "Temperature"),
+			"top_p":             anyValue(aiObj, "top_p", "TopP"),
+			"proxy_url":         stringValueAny(aiObj, "proxy_url", "ProxyURL"),
 		}
 		cfgRaw := mustJSON(cfg)
 		p := AIProviderModel{
 			ID:   tc.detID("ai_providers", "legacy-openai").String(),
 			Name: "Legacy OpenAI", ProviderKind: "openai_compatible",
-			BaseURL: baseURL, ModelName: stringValue(aiObj, "Model"),
+			BaseURL: baseURL, ModelName: stringValueAny(aiObj, "model", "Model"),
 			Enabled: false, SelectionPriority: 100,
 			PrivacyContractHash: tc.hash64("privacy-contract", []byte("legacy:unverified")),
 			OutputSchemaHash:    tc.hash64("output-schema", []byte("legacy:unverified")),
@@ -139,7 +145,7 @@ func (tc *TransformContext) TransformGlobalConfig(row Row) (bool, error) {
 			SecretKeyID:         tc.Crypter.keyID, SecretAlgorithm: EnvelopeAlgorithm,
 			CreatedByUserID: tc.builtinAdminID(), CreatedAt: tc.Now, UpdatedAt: tc.Now,
 		}
-		if key2 := stringValue(aiObj, "APIKey"); key2 != "" {
+		if key2 := stringValueAny(aiObj, "api_key", "APIKey"); key2 != "" {
 			sealed, err := tc.sealBytes("ai-secret", tc.aad("ai_providers", p.ID, "secret_ciphertext", "provider_secret"), []byte(key2))
 			if err != nil {
 				return false, err
@@ -225,7 +231,16 @@ func (tc *TransformContext) TransformDataSource(row Row, ev *StatusEvidence) err
 		CreatedByUserID: tc.builtinAdminID(), CreatedAt: tc.Now, UpdatedAt: tc.Now,
 	})
 	tc.Datasources[sourceID] = dsID
+	if existing, exists := tc.DatasourcesByName[name]; exists && existing != dsID {
+		tc.duplicateDatasourceName[name] = true
+	} else {
+		tc.DatasourcesByName[name] = dsID
+	}
+	if flowID := strings.TrimSpace(rowString(row["flow_id"])); flowID != "" && flowID != "0" && flowID != "-1" {
+		tc.flowIDToDatasources[flowID] = append(tc.flowIDToDatasources[flowID], dsID)
+	}
 	tc.DSFingerprint[dsID] = tc.hash64("datasource-identity", []byte(strings.ToLower(engine+"|"+host+"|"+fmt.Sprint(port)+"|"+name)))
+	tc.DatasourceMeta[dsID] = datasourceMeta{Name: name, Engine: engine}
 
 	// Credentials: plaintext is sealed directly in v4 format; ciphertext requires legacy_secret_key (quarantined if missing).
 	// Payload format matches runtime credentialPayload JSON {username,password} (consumed by json.Unmarshal
@@ -330,6 +345,19 @@ func (tc *TransformContext) TransformRoleGroup(row Row) error {
 		tc.quarantine("core_role_groups", key, "empty group name")
 		return nil
 	}
+	permObj, ok := tc.parseJSONObject("core_role_groups", key, "permissions", row["permissions"])
+	if !ok {
+		return nil
+	}
+	allowed := map[string]string{
+		"ddl_source": "ddl_source", "DDLSource": "ddl_source",
+		"dml_source": "dml_source", "DMLSource": "dml_source",
+		"query_source": "query_source", "QuerySource": "query_source",
+	}
+	def, unknown := allowlistNormalize(permObj, allowed)
+	if !tc.ensureUnknownIsError("core_role_groups", key, unknown) {
+		return nil
+	}
 	groupID := tc.detID("permission_groups", rowString(row["group_id"]))
 	tc.addWrite("permission_groups", PermissionGroupModel{
 		ID: groupID.String(), Name: tc.uniqueName(name), Enabled: true,
@@ -339,19 +367,6 @@ func (tc *TransformContext) TransformRoleGroup(row Row) error {
 	tc.groupIDs[name] = groupID
 	if gid := strings.TrimSpace(rowString(row["group_id"])); gid != "" {
 		tc.groupIDs[gid] = groupID
-	}
-	permObj, ok := tc.parseJSONObject("core_role_groups", key, "permissions", row["permissions"])
-	if !ok {
-		return nil
-	}
-	allowed := map[string]bool{"DDLSource": true, "DMLSource": true, "QuerySource": true}
-	filtered, unknown := allowlistFilter(permObj, allowed)
-	if !tc.ensureUnknownIsError("core_role_groups", key, unknown) {
-		return nil
-	}
-	def := map[string]any{
-		"ddl_source": filtered["DDLSource"], "dml_source": filtered["DMLSource"],
-		"query_source": filtered["QuerySource"],
 	}
 	tc.appendCandidate(ManifestCandidate{
 		CandidateID: tc.detID("candidate", "group-grant|"+key).String(),
@@ -398,35 +413,61 @@ func (tc *TransformContext) TransformGrained(row Row) error {
 // CoreWorkflowTpl -> flow candidate (single-stage by default).
 func (tc *TransformContext) TransformWorkflowTpl(row Row) error {
 	key := rowString(row["id"])
-	sourceID := strings.TrimSpace(rowString(row["source"]))
-	ds, ok := tc.Datasources[sourceID]
-	if !ok {
-		tc.quarantine("core_workflow_tpls", key, "datasource unresolved")
+	sourceLabel := strings.TrimSpace(rowString(row["source"]))
+	if sourceLabel == "" {
+		tc.quarantine("core_workflow_tpls", key, "empty workflow source label")
 		return nil
 	}
-	stepsObj, ok := tc.parseJSONObject("core_workflow_tpls", key, "steps", row["steps"])
-	if !ok && row["steps"] != nil {
-		// Also quarantine when steps is a JSON array rather than an object.
-		if !isArrayJSON(rowString(row["steps"])) {
-			return nil
+	stepsRaw := strings.TrimSpace(rowString(row["steps"]))
+	stepCount := 0
+	if stepsRaw != "" {
+		if strings.HasPrefix(stepsRaw, "[") {
+			var arr []any
+			if err := json.Unmarshal([]byte(stepsRaw), &arr); err != nil {
+				tc.quarantine("core_workflow_tpls", key, "steps json parse failed")
+				return nil
+			}
+			stepCount = len(arr)
+		} else {
+			var obj map[string]any
+			if err := json.Unmarshal([]byte(stepsRaw), &obj); err != nil {
+				tc.quarantine("core_workflow_tpls", key, "steps json parse failed")
+				return nil
+			}
+			stepCount = len(obj)
 		}
-		stepsObj = map[string]any{}
 	}
-	multi := len(stepsObj) > 1 || strings.Contains(rowString(row["steps"]), ",")
+	multi := stepCount > 1
+	risk := "possible_expansion"
 	def := map[string]any{
-		"datasource_id":  ds.String(),
 		"stages":         1,
-		"source":         sourceID,
+		"source":         sourceLabel,
 		"steps_raw_hash": tc.hash64("flow-steps", []byte(rowString(row["steps"]))),
+	}
+	if ds, ok := tc.Datasources[sourceLabel]; ok {
+		def["datasource_id"] = ds.String()
+		tc.flowTemplates = append(tc.flowTemplates, flowTemplateRef{Key: key, Datasource: ds, Multi: multi, Source: sourceLabel})
+	} else if ds, ok := tc.DatasourcesByName[sourceLabel]; ok && !tc.duplicateDatasourceName[sourceLabel] {
+		def["datasource_id"] = ds.String()
+		tc.flowTemplates = append(tc.flowTemplates, flowTemplateRef{Key: key, Datasource: ds, Multi: multi, Source: sourceLabel})
+	} else if dsList := tc.flowIDToDatasources[key]; len(dsList) > 0 {
+		dsIDs := make([]string, 0, len(dsList))
+		for _, ds := range dsList {
+			dsIDs = append(dsIDs, ds.String())
+			tc.flowTemplates = append(tc.flowTemplates, flowTemplateRef{Key: key, Datasource: ds, Multi: multi, Source: sourceLabel})
+		}
+		def["datasource_ids"] = dsIDs
+	} else {
+		def["datasource_ids"] = []string{}
+		risk = "unmapped"
 	}
 	tc.appendCandidate(ManifestCandidate{
 		CandidateID:          tc.detID("candidate", "flow|"+key).String(),
 		Kind:                 map[bool]string{true: "multi_stage_flow", false: "single_stage_flow"}[multi],
-		Risk:                 "possible_expansion",
+		Risk:                 risk,
 		SourceRefs:           []string{"core_workflow_tpls:" + key},
 		TargetDefinitionHash: tc.phash("candidate-flow", []byte(mustJSON(def))),
 	})
-	tc.flowTemplates = append(tc.flowTemplates, flowTemplateRef{Key: key, Datasource: ds, Multi: multi, Source: sourceID})
 	return nil
 }
 
@@ -464,16 +505,31 @@ func (tc *TransformContext) TransformRules(row Row) error {
 // Shared helpers
 // ---------------------------------------------------------------------------
 
-func stringValue(obj map[string]any, key string) string {
-	if v, ok := obj[key]; ok {
-		return rowString(v)
+func anyValue(obj map[string]any, keys ...string) any {
+	for _, key := range keys {
+		if v, ok := obj[key]; ok {
+			return v
+		}
+	}
+	return nil
+}
+
+func stringValueAny(obj map[string]any, keys ...string) string {
+	for _, key := range keys {
+		if v, ok := obj[key]; ok {
+			return rowString(v)
+		}
 	}
 	return ""
 }
 
-func intValue(obj map[string]any, key string) int64 {
-	if n, ok := rowInt64(obj[key]); ok {
-		return n
+func intValueAny(obj map[string]any, keys ...string) int64 {
+	for _, key := range keys {
+		if v, ok := obj[key]; ok {
+			if n, ok := rowInt64(v); ok {
+				return n
+			}
+		}
 	}
 	return 0
 }
@@ -491,11 +547,6 @@ func jsonUnmarshalArray(text string, out *[]string) error {
 		return nil
 	}
 	return json.Unmarshal([]byte(text), out)
-}
-
-func isArrayJSON(text string) bool {
-	t := strings.TrimSpace(text)
-	return strings.HasPrefix(t, "[") && strings.HasSuffix(t, "]")
 }
 
 func parseUUID(s string) (uuid.UUID, error) {

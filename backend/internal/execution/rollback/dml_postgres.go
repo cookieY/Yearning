@@ -276,7 +276,7 @@ func buildPGSuccessResultAndEvidence(
 }
 
 func buildPG18OldNewProjection(cols []database.RollbackColumnMeta) string {
-	parts := make([]string, 0, len(cols)*2)
+	parts := make([]string, 0, len(cols))
 	for i, c := range cols {
 		parts = append(parts, fmt.Sprintf(`"__yr_old".%s AS "__old_%d"`, QuoteIdent("postgresql", c.Name), i))
 	}
