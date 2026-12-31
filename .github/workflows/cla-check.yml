@@ -1,0 +1,193 @@
+name: CLA Check
+
+on:
+  pull_request_target:
+    branches:
+      - v4
+    types:
+      - opened
+      - edited
+      - reopened
+      - synchronize
+  issue_comment:
+    types:
+      - created
+      - edited
+      - deleted
+
+permissions:
+  pull-requests: read
+  issues: write
+  statuses: write
+
+concurrency:
+  group: cla-check-${{ github.event.pull_request.number || github.event.issue.number }}
+  cancel-in-progress: false
+
+jobs:
+  cla-check:
+    if: github.event_name != 'issue_comment' || github.event.issue.pull_request
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Verify CLA acceptance
+        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7
+        with:
+          script: |
+            const MARKER = '<!-- yearning-cla-check -->';
+            const COMMENT_PHRASE = 'I have read the CLA and agree to its terms.';
+            const COMMENT_NORMALIZED = COMMENT_PHRASE.replace(/\.$/, '').toLowerCase();
+            const CHECKBOX_RE = /^[ \t]*-[ \t]*\[[xX]\][ \t]*I have read and agree to the \[Contributor License Agreement \(CLA\)\]\([^)]*CLA\.md\)/im;
+            const EXEMPT_ASSOCIATIONS = new Set(['OWNER', 'MEMBER', 'COLLABORATOR']);
+
+            function stripMarkdownNonProse(text) {
+              const normalized = text.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+              const noHtmlComments = normalized.replace(/<!--[\s\S]*?-->/g, '');
+              const proseLines = [];
+              let fenceChar = null;
+              let fenceLen = 0;
+              for (const line of noHtmlComments.split('\n')) {
+                if (fenceChar !== null) {
+                  const closeRe = new RegExp(`^[ \\t]*${fenceChar}{${fenceLen},}[ \\t]*$`);
+                  if (closeRe.test(line)) {
+                    fenceChar = null;
+                    fenceLen = 0;
+                  }
+                  continue;
+                }
+                const btMatch = line.match(/^[ \t]*(`{3,})[^`]*$/);
+                if (btMatch) {
+                  fenceChar = '`';
+                  fenceLen = btMatch[1].length;
+                  continue;
+                }
+                const tildeMatch = line.match(/^[ \t]*(~{3,}).*$/);
+                if (tildeMatch) {
+                  fenceChar = '~';
+                  fenceLen = tildeMatch[1].length;
+                  continue;
+                }
+                if (/^[ \t]*>/.test(line)) {
+                  continue;
+                }
+                proseLines.push(line.replace(/`[^`\n]*`/g, ''));
+              }
+              return proseLines.join('\n');
+            }
+
+            if (context.eventName === 'issue_comment') {
+              if (!context.payload.issue?.pull_request) return;
+              if (context.payload.comment?.user?.type === 'Bot') return;
+            }
+
+            const pullNumber =
+              context.payload.pull_request?.number || context.payload.issue?.number;
+            if (!pullNumber) return;
+
+            const { data: pr } = await github.rest.pulls.get({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              pull_number: pullNumber,
+            });
+
+            if (pr.state !== 'open' || pr.base.ref !== 'v4') return;
+
+            const comments = await github.paginate(github.rest.issues.listComments, {
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: pullNumber,
+              per_page: 100,
+            });
+
+            const authorLogin = (pr.user?.login || '').trim();
+            const isBot = pr.user?.type === 'Bot';
+            const isExempt = EXEMPT_ASSOCIATIONS.has(
+              String(pr.author_association || '').toUpperCase()
+            );
+            const checkboxSigned = CHECKBOX_RE.test(stripMarkdownNonProse(pr.body || ''));
+            const commentSigned =
+              authorLogin !== '' &&
+              comments.some((c) => {
+                if ((c.user?.login || '').toLowerCase() !== authorLogin.toLowerCase()) {
+                  return false;
+                }
+                const prose = stripMarkdownNonProse(c.body || '');
+                return prose
+                  .split(/\r?\n/)
+                  .some((line) => line.trim().replace(/\.$/, '').toLowerCase() === COMMENT_NORMALIZED);
+              });
+
+            const signed = isBot || isExempt || checkboxSigned || commentSigned;
+
+            await github.rest.repos.createCommitStatus({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              sha: pr.head.sha,
+              context: 'CLA Check',
+              state: signed ? 'success' : 'failure',
+              description: signed
+                ? 'CLA acceptance verified.'
+                : 'Please accept CLA.md via the PR checkbox or comment.',
+            });
+
+            // Match only bot-authored marker comments so users cannot suppress prompts or trigger 403 edits.
+            const markerComment = comments.find(
+              (c) =>
+                c.user?.type === 'Bot' &&
+                c.user?.login === 'github-actions[bot]' &&
+                (c.body || '').includes(MARKER)
+            );
+
+            const claUrl = `https://github.com/${context.repo.owner}/${context.repo.repo}/blob/${pr.base.ref}/CLA.md`;
+            const unsignedBody = [
+              MARKER,
+              `Hi @${authorLogin}, thank you for your pull request!`,
+              '',
+              `Before this PR can be merged, please accept our [Contributor License Agreement (CLA)](${claUrl}) using either method below:`,
+              `1. Check the CLA checkbox in the pull request description (\`- [x] I have read and agree to the [Contributor License Agreement (CLA)](${claUrl})...\`), **or**`,
+              `2. Post a new comment containing only: \`${COMMENT_PHRASE}\``,
+              '',
+              '---',
+              '',
+              `你好 @${authorLogin}，感谢你的 PR！`,
+              '',
+              `在合并前，请任选以下一种方式确认同意 [贡献者许可协议（CLA）](${claUrl})：`,
+              `1. 勾选 PR 描述中的 CLA 复选框（\`- [x] I have read and agree to the [Contributor License Agreement (CLA)](${claUrl})...\`）；**或**`,
+              `2. 在评论区单独回复：\`${COMMENT_PHRASE}\``,
+            ].join('\n');
+
+            const confirmedBody = [
+              MARKER,
+              `Thank you @${authorLogin}! Your CLA acceptance has been verified.`,
+              '',
+              '---',
+              '',
+              `感谢 @${authorLogin}！你的 CLA 签署已验证通过。`,
+            ].join('\n');
+
+            if (!signed && !markerComment) {
+              await github.rest.issues.createComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: pullNumber,
+                body: unsignedBody,
+              });
+            } else if (!signed && markerComment) {
+              if (markerComment.body !== unsignedBody) {
+                await github.rest.issues.updateComment({
+                  owner: context.repo.owner,
+                  repo: context.repo.repo,
+                  comment_id: markerComment.id,
+                  body: unsignedBody,
+                });
+              }
+            } else if (signed && markerComment) {
+              if (markerComment.body !== confirmedBody) {
+                await github.rest.issues.updateComment({
+                  owner: context.repo.owner,
+                  repo: context.repo.repo,
+                  comment_id: markerComment.id,
+                  body: confirmedBody,
+                });
+              }
+            }
