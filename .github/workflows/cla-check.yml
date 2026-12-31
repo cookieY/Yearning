@@ -16,7 +16,7 @@ on:
       - deleted
 
 permissions:
-  pull-requests: read
+  pull-requests: write
   issues: write
   statuses: write
 
