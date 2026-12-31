@@ -23,7 +23,7 @@
     "version": "8.27.0",
     "version_source": "package.json",
     "lockfile": "pnpm-lock.yaml",
-    "lockfile_sha256": "3977f2ac77ecf093e1a78c74320f9ee1861e9b8090d4caa1e3f806075301066b"
+    "lockfile_sha256": "5fcd7f73ac247fac95358df9401a7e5a112150a8ac820e80173ace490bee55be"
   },
   "generation_command": "pnpm api:generate",
   "outputs": {
@@ -53,5 +53,5 @@
     }
   },
   "authorization_policy_generated": false,
-  "generated_at": "2026-12-25T06:11:17.843Z"
+  "generated_at": "2026-12-31T10:15:48.102Z"
 }
