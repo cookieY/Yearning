@@ -174,6 +174,34 @@ func TestMetadataFactsTablePresentReturnsControlledColumnProfile(t *testing.T) {
 	}
 }
 
+func TestMetadataFactsExposeAutoIncrementAndGeneratedAttributes(t *testing.T) {
+	projected, total, complete := metadataColumnFacts([]database.MetadataColumn{
+		{ColumnName: "id", Ordinal: 1, DatabaseType: "int", ColumnExtra: "auto_increment"},
+		{ColumnName: "code", Ordinal: 2, DatabaseType: "varchar(64)"},
+		{ColumnName: "total", Ordinal: 3, DatabaseType: "int", ColumnExtra: "STORED GENERATED"},
+		{ColumnName: "created_at", Ordinal: 4, DatabaseType: "timestamp", ColumnExtra: "DEFAULT_GENERATED"},
+		{ColumnName: "state", Ordinal: 5, DatabaseType: "enum"},
+	})
+	if !complete || total != 5 {
+		t.Fatalf("known types completeness = %v, total=%d", complete, total)
+	}
+	if projected[0]["auto_increment"] != true || projected[0]["generated"] != false {
+		t.Fatalf("auto_increment column = %#v", projected[0])
+	}
+	if projected[1]["auto_increment"] != false || projected[1]["generated"] != false {
+		t.Fatalf("plain column = %#v", projected[1])
+	}
+	if projected[2]["auto_increment"] != false || projected[2]["generated"] != true {
+		t.Fatalf("generated column = %#v", projected[2])
+	}
+	if projected[3]["generated"] != false {
+		t.Fatalf("default expression must not be reported as generated column: %#v", projected[3])
+	}
+	if projected[4]["type_class"] != "string" || projected[4]["type_status"] != "observed" {
+		t.Fatalf("enum column = %#v", projected[4])
+	}
+}
+
 func TestMetadataFactsKnownTypesRemainComplete(t *testing.T) {
 	projected, total, complete := metadataColumnFacts([]database.MetadataColumn{
 		{ColumnName: "id", Ordinal: 1, DatabaseType: "bigint"},
