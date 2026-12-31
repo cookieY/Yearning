@@ -1088,3 +1088,55 @@ func TestVerifyPostgresInspectionWithExplicitSchemasAndTargetSchema(t *testing.T
 		t.Fatal("default binding without TargetSchema must require exact path equality")
 	}
 }
+
+func TestVerifyPostgresCallablesExtensionOwnedDrift(t *testing.T) {
+	t.Parallel()
+
+	raw := []byte(`{
+		"postgres_search_path": {
+			"version": 1, "current_user": "writer", "configured": "public",
+			"explicit": ["public"], "effective": ["pg_catalog", "public"], "creation_schema": "public"
+		},
+		"postgres_object_binding": {
+			"version": 3,
+			"path": {
+				"version": 1, "current_user": "writer", "configured": "public",
+				"explicit": ["public"], "effective": ["pg_catalog", "public"], "creation_schema": "public"
+			},
+			"complete": true, "callables_safe": true, "callables_checked": true,
+			"callables_requested": ["operator:="],
+			"callables": {
+				"operator:=": {
+					"kind": "operator", "name": "=",
+					"winners": [
+						{"schema": "public", "signature": "citext,citext", "result_type": "boolean", "oid": 501, "extension_owned": true}
+					]
+				}
+			},
+			"baseline": {}, "relations": {}
+		}
+	}`)
+	decoded, ok := reviewapp.DecodeFrozenPostgresReviewContext(raw)
+	if !ok {
+		t.Fatal("DecodeFrozenPostgresReviewContext rejected valid extension-owned callable binding")
+	}
+	binding := decoded.Binding
+	match := []database.PostgresCallableResolution{{
+		Request: database.PostgresCallableRequest{Kind: database.PostgresCallableOperator, Name: "="},
+		Winners: []database.PostgresCallableWinner{
+			{Schema: "public", Signature: "citext,citext", ResultType: "boolean", OID: 501, ExtensionOwned: true},
+		},
+	}}
+	if err := verifyPostgresCallables(binding, match); err != nil {
+		t.Fatalf("matching extension-owned callable rejected: %v", err)
+	}
+	drift := []database.PostgresCallableResolution{{
+		Request: database.PostgresCallableRequest{Kind: database.PostgresCallableOperator, Name: "="},
+		Winners: []database.PostgresCallableWinner{
+			{Schema: "public", Signature: "citext,citext", ResultType: "boolean", OID: 501, ExtensionOwned: false},
+		},
+	}}
+	if err := verifyPostgresCallables(binding, drift); err == nil {
+		t.Fatal("extension_owned drift must fail closed")
+	}
+}

@@ -1066,3 +1066,53 @@ func makeCoveragePath(n int) []string {
 	}
 	return path
 }
+
+func TestProbePostgresCurrentUserValidationAndSuccess(t *testing.T) {
+	t.Parallel()
+
+	for name, pool := range map[string]*PurposePool{
+		"nil pool":      nil,
+		"wrong engine":  {engine: "mysql", purpose: PurposeExecution},
+		"wrong purpose": {engine: "postgresql", purpose: PurposeReview},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if _, err := ProbePostgresCurrentUser(context.Background(), pool); !errors.Is(err, ErrPostgresSearchPathUnavailable) {
+				t.Fatalf("ProbePostgresCurrentUser() error = %v, want %v", err, ErrPostgresSearchPathUnavailable)
+			}
+		})
+	}
+
+	makeUserPool := func(user string, queryErr error) *PurposePool {
+		state := &searchPathCoverageState{}
+		db := newCoverageFakeDB(func(context.Context) (driver.Conn, error) {
+			return &searchPathCoverageConn{session: &searchPathCoverageSession{
+				queryHook: func(_ context.Context, query string, _ []driver.NamedValue) (driver.Rows, error) {
+					if queryErr != nil {
+						return nil, queryErr
+					}
+					if !strings.Contains(query, "CURRENT_USER::pg_catalog.text") {
+						return nil, fmt.Errorf("unexpected query: %s", query)
+					}
+					return &searchPathCoverageRows{
+						columns: []string{"current_user"},
+						values:  [][]driver.Value{{user}},
+					}, nil
+				},
+			}}, nil
+		}, state)
+		pool := newCoveragePurposePool(db, "postgresql", PurposeExecution)
+		t.Cleanup(func() { _ = pool.Close() })
+		return pool
+	}
+
+	got, err := ProbePostgresCurrentUser(context.Background(), makeUserPool("deploy_user", nil))
+	if err != nil || got != "deploy_user" {
+		t.Fatalf("ProbePostgresCurrentUser() = (%q, %v), want (\"deploy_user\", nil)", got, err)
+	}
+	if _, err := ProbePostgresCurrentUser(context.Background(), makeUserPool("bad\nuser", nil)); !errors.Is(err, ErrPostgresSearchPathUnavailable) {
+		t.Fatalf("invalid user error = %v, want %v", err, ErrPostgresSearchPathUnavailable)
+	}
+	if _, err := ProbePostgresCurrentUser(context.Background(), makeUserPool("deploy_user", errors.New("boom"))); !errors.Is(err, ErrPostgresSearchPathUnavailable) {
+		t.Fatalf("query error = %v, want %v", err, ErrPostgresSearchPathUnavailable)
+	}
+}

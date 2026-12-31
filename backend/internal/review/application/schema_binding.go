@@ -238,8 +238,14 @@ func resolvePostgresStageBinding(
 	}
 	binding, reason := openFrozenPostgresBindingFromContext(crypter, runID, row.Position, env)
 	if binding == nil || !binding.Complete || !binding.CallablesSafe {
+		unavailableReason := reason
+		if binding != nil && !binding.CallablesSafe &&
+			!isBlockingPostgresContextStatus(reason) &&
+			((binding.CallablesChecked && !binding.Path.HasTemporarySchema()) || !binding.Path.CallableLookupSafe()) {
+			unavailableReason = "postgres_callable_unsafe"
+		}
 		out := &stageSchemaBinding{
-			unavailableReason: reason,
+			unavailableReason: unavailableReason,
 		}
 		if binding != nil && binding.CallablesSafe &&
 			binding.Path.Validate() == nil && !binding.Path.HasTemporarySchema() &&

@@ -294,6 +294,7 @@ func validFrozenPostgresCallables(binding frozenPostgresPathBinding) bool {
 			if database.ValidateIdentifier(winner.Schema) != nil ||
 				!pathSchemas[winner.Schema] ||
 				winner.PgCatalog != (winner.Schema == "pg_catalog") ||
+				(winner.PgCatalog && winner.ExtensionOwned) ||
 				winner.Signature == "" || winner.ResultType == "" || winner.OID == 0 {
 				return false
 			}
@@ -301,7 +302,7 @@ func validFrozenPostgresCallables(binding frozenPostgresPathBinding) bool {
 				return false
 			}
 			signatures[winner.Signature] = true
-			if !winner.PgCatalog {
+			if !winner.PgCatalog && !winner.ExtensionOwned {
 				safe = false
 			}
 		}

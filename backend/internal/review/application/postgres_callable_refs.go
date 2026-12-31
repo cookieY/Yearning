@@ -102,6 +102,34 @@ func postgresFixedCallableSyntax(tokens []fingerprint.Token, i int) int {
 	return 0
 }
 
+// postgresReservedNonCallableKeyword lists PostgreSQL RESERVED_KEYWORD tokens
+// that cannot be unquoted function names (values is kept for legacy coverage).
+func postgresReservedNonCallableKeyword(name string) bool {
+	switch name {
+	case "and", "as", "check", "constraint", "default", "else",
+		"foreign", "from", "having", "into", "not", "on", "or",
+		"primary", "references", "returning", "select", "table",
+		"then", "unique", "using", "when", "where":
+		return true
+	default:
+		return false
+	}
+}
+
+func postgresTokenPrecedesTableName(tokens []fingerprint.Token, i int) bool {
+	if i == 0 {
+		return false
+	}
+	if tokens[i-1].IsWord("table") || tokens[i-1].IsWord("into") || tokens[i-1].IsWord("references") {
+		return true
+	}
+	return i >= 4 &&
+		tokens[i-4].IsWord("table") &&
+		tokens[i-3].IsWord("if") &&
+		tokens[i-2].IsWord("not") &&
+		tokens[i-1].IsWord("exists")
+}
+
 // postgresCallableRefs extracts path-dependent names without executing SQL.
 // Catalog proof is conservative across all visible overload signatures. Names
 // the identifier validator cannot represent and tokenization failures fail closed.
@@ -153,6 +181,17 @@ func postgresCallableRefsFromTokens(tokens []fingerprint.Token) ([]postgresCalla
 				}
 			}
 			if i+1 < len(tokens) && tokens[i+1].IsPunct("(") {
+				if postgresTokenPrecedesTableName(tokens, i) {
+					continue
+				}
+				if token.Kind == fingerprint.TokWord {
+					if postgresReservedNonCallableKeyword(strings.ToLower(token.Text)) {
+						continue
+					}
+					if token.IsWord("key") && i > 0 && (tokens[i-1].IsWord("primary") || tokens[i-1].IsWord("foreign")) {
+						continue
+					}
+				}
 				// The tokenizer already folds unquoted words and unescapes quoted names.
 				// Lowercasing a quoted function would look up a different callable.
 				if !add(database.PostgresCallableFunction, token.Text) {

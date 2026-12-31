@@ -110,6 +110,24 @@ func (s *Services) probePostgresSearchPath(
 	return frozenPostgresPathFromDatabase(path), nil
 }
 
+func (s *Services) probePostgresCurrentUser(
+	ctx context.Context,
+	target frozenDatasourceTarget,
+) (string, error) {
+	pool, closePool, err := s.openVerifiedPostgresPool(
+		ctx, target, "execution", database.PurposeExecution, true,
+	)
+	if err != nil {
+		return "", err
+	}
+	defer closePool()
+	user, err := database.ProbePostgresCurrentUser(ctx, pool)
+	if err != nil {
+		return "", ErrFactSourceUnavailable
+	}
+	return user, nil
+}
+
 // probeIdentityMatchesTarget compares the search_path probe-side identity against the frozen target.
 // When the DatasourceIdentityProbe test seam is installed, the frozen-side identity also comes from that
 // seam (probeFrozenDatasourceTarget) — so comparison uses the seam identity to keep both sides same-sourced;
@@ -590,18 +608,35 @@ func (s *Services) freezePostgresStageBinding(
 	if overrideSchema != "" && !isValidPostgresExplicitSchema(overrideSchema) {
 		return frozenPostgresPathBinding{}, errPostgresDisallowedExplicitSchema
 	}
-	path, err := s.probePostgresSearchPath(ctx, target)
-	if err != nil {
-		return frozenPostgresPathBinding{}, err
-	}
-	if overrideSchema != "" {
+	var path FrozenPostgresSearchPath
+	if overrideSchema != "" && s.PostgresPathProbe == nil {
+		currentUser, err := s.probePostgresCurrentUser(ctx, target)
+		if err != nil {
+			return frozenPostgresPathBinding{}, err
+		}
 		path = FrozenPostgresSearchPath{
-			Version:        path.Version,
-			CurrentUser:    path.CurrentUser,
+			Version:        postgresSearchPathSnapshotVersion,
+			CurrentUser:    currentUser,
 			Configured:     overrideSchema,
 			Explicit:       []string{overrideSchema},
 			Effective:      []string{"pg_catalog", overrideSchema},
 			CreationSchema: overrideSchema,
+		}
+	} else {
+		var err error
+		path, err = s.probePostgresSearchPath(ctx, target)
+		if err != nil {
+			return frozenPostgresPathBinding{}, err
+		}
+		if overrideSchema != "" {
+			path = FrozenPostgresSearchPath{
+				Version:        path.Version,
+				CurrentUser:    path.CurrentUser,
+				Configured:     overrideSchema,
+				Explicit:       []string{overrideSchema},
+				Effective:      []string{"pg_catalog", overrideSchema},
+				CreationSchema: overrideSchema,
+			}
 		}
 	}
 	explicitSchemas, hasDisallowed := postgresExplicitSQLSchemas(stmts, mapper, path.Effective)

@@ -20,6 +20,17 @@ import { useDraftEditorStore } from "@/features/review/draft-editor-store";
 import ChangesNewPage from "./changes-new-page";
 import DraftWorkspacePage from "./draft-workspace-page";
 
+async function pickTomorrowDate(): Promise<string> {
+  const now = new Date();
+  const tomorrow = new Date(now.getTime() + 24 * 3600 * 1000);
+  const iso = `${String(tomorrow.getFullYear())}-${String(tomorrow.getMonth() + 1).padStart(2, "0")}-${String(tomorrow.getDate()).padStart(2, "0")}`;
+  if (tomorrow.getMonth() !== now.getMonth() || tomorrow.getFullYear() !== now.getFullYear()) {
+    fireEvent.click(screen.getByRole("button", { name: i18n.t("dateTimePicker.nextMonth") }));
+  }
+  fireEvent.click(await screen.findByRole("button", { name: iso }));
+  return iso;
+}
+
 /**
  * Submission wizard create-mode gates (§18.34) under the ephemeral precheck
  * contract (RCP-20261101): the AI precheck button sends the CURRENT editor SQL to
@@ -286,9 +297,7 @@ describe("SubmissionWizard create mode (ephemeral precheck)", () => {
     // DateTimePicker (§18.56 addendum 2 desktop picker style): click input to open panel -> click ISO day ->
     // click bottom "Time" button to switch to hour/minute columns -> pick 09/30 -> Confirm.
     fireEvent.click(screen.getByTestId("draft-requested-for"));
-    const tomorrow = new Date(Date.now() + 24 * 3600 * 1000);
-    const iso = `${String(tomorrow.getFullYear())}-${String(tomorrow.getMonth() + 1).padStart(2, "0")}-${String(tomorrow.getDate()).padStart(2, "0")}`;
-    fireEvent.click(await screen.findByRole("button", { name: iso }));
+    const iso = await pickTomorrowDate();
     fireEvent.click(screen.getByTestId("draft-requested-for-time-toggle"));
     fireEvent.click(within(screen.getByTestId("dtp-hours")).getByRole("button", { name: "09" }));
     fireEvent.click(within(screen.getByTestId("dtp-minutes")).getByRole("button", { name: "30" }));
@@ -723,9 +732,7 @@ describe("SubmissionWizard in-flight SQL saves", () => {
       target: { value: "POST \u671f\u95f4\u4fee\u6539\u540e\u7684\u8bf4\u660e" },
     });
     fireEvent.click(screen.getByTestId("draft-requested-for"));
-    const tomorrow = new Date(Date.now() + 24 * 3600 * 1000);
-    const iso = `${String(tomorrow.getFullYear())}-${String(tomorrow.getMonth() + 1).padStart(2, "0")}-${String(tomorrow.getDate()).padStart(2, "0")}`;
-    fireEvent.click(await screen.findByRole("button", { name: iso }));
+    const iso = await pickTomorrowDate();
     fireEvent.click(screen.getByTestId("draft-requested-for-time-toggle"));
     fireEvent.click(within(screen.getByTestId("dtp-hours")).getByRole("button", { name: "09" }));
     fireEvent.click(within(screen.getByTestId("dtp-minutes")).getByRole("button", { name: "30" }));

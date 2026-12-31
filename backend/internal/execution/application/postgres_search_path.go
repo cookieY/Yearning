@@ -296,6 +296,13 @@ func (s *Services) verifyPostgresSearchPathForBinding(
 		}
 		return nil
 	}
+	if binding != nil && binding.TargetSchema != "" {
+		currentUser, err := database.ProbePostgresCurrentUser(ctx, pool)
+		if err != nil || currentUser != want.CurrentUser {
+			return domain.ErrPreflightFailed("postgres_search_path_changed")
+		}
+		return nil
+	}
 	observed, err := database.ProbePostgresSearchPath(ctx, pool)
 	if err != nil || !verifyPostgresProbedDefaultPath(observed, want, binding) {
 		return domain.ErrPreflightFailed("postgres_search_path_changed")
@@ -507,6 +514,7 @@ func verifyPostgresCallables(
 				frozen.Winners[i].Signature != observed.Signature ||
 				frozen.Winners[i].OID != observed.OID ||
 				frozen.Winners[i].PgCatalog != observed.PgCatalog ||
+				frozen.Winners[i].ExtensionOwned != observed.ExtensionOwned ||
 				frozen.Winners[i].ResultType != observed.ResultType {
 				return domain.ErrPreflightFailed("postgres_search_path_changed")
 			}

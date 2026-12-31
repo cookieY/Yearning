@@ -362,6 +362,128 @@ func TestResolvePostgresStageBinding_PartialSafePathAuthorizesPolicyCatalogOnly(
 	if _, err := policyCatalogAuthorizedSchemas(unsafeBinding); !errors.Is(err, ErrPolicyPrivacy) {
 		t.Fatalf("expected ErrPolicyPrivacy for out-of-scope binding, got %v", err)
 	}
+
+	callableUnsafeCtx, err := withFrozenPostgresBinding(map[string]any{}, frozenPostgresPathBinding{
+		Version: postgresObjectResolutionVersion,
+		Path: FrozenPostgresSearchPath{
+			Version:        postgresSearchPathSnapshotVersion,
+			CurrentUser:    "yr",
+			Configured:     "public",
+			Explicit:       []string{"public"},
+			Effective:      []string{"pg_catalog", "public"},
+			CreationSchema: "public",
+		},
+		Complete:           true,
+		CallablesChecked:   true,
+		CallablesSafe:      false,
+		CallablesRequested: []string{"operator:="},
+		Callables: map[string]frozenPostgresCallable{
+			"operator:=": {
+				Kind: "operator", Name: "=",
+				Winners: []frozenPostgresCallableWinner{
+					{Schema: "public", Signature: "mytype,mytype", ResultType: "boolean", OID: 9001},
+				},
+			},
+		},
+		Baseline:  map[string]frozenPostgresBaselineRelation{},
+		Relations: map[string]frozenPostgresObjectBinding{},
+	})
+	if err != nil {
+		t.Fatalf("withFrozenPostgresBinding(callableUnsafe): %v", err)
+	}
+	callableUnsafeEnv, err := sealStageReviewContext(crypter, "run-callable-unsafe", 1, callableUnsafeCtx)
+	if err != nil {
+		t.Fatalf("sealStageReviewContext(callableUnsafe): %v", err)
+	}
+	callableUnsafeBinding := resolvePostgresStageBinding(crypter, "run-callable-unsafe", frozenFlowStageRow{
+		Position: 1, CompatibilityMode: "postgresql",
+	}, &persistence.StageReviewSnapshotModel{
+		StagePosition:               1,
+		NormalizedContextCiphertext: callableUnsafeEnv.Ciphertext,
+		NormalizedContextNonce:      callableUnsafeEnv.Nonce,
+		NormalizedContextKeyID:      callableUnsafeEnv.KeyID,
+		NormalizedContextAlgorithm:  callableUnsafeEnv.Algorithm,
+	})
+	if callableUnsafeBinding.defensible || callableUnsafeBinding.unavailableReason != "postgres_callable_unsafe" {
+		t.Fatalf("callable unsafe binding = %+v, want non-defensible postgres_callable_unsafe", callableUnsafeBinding)
+	}
+	if len(callableUnsafeBinding.policySchemas) != 0 {
+		t.Fatalf("callable unsafe binding must not authorize policySchemas: %+v", callableUnsafeBinding.policySchemas)
+	}
+
+	// Unchecked callable lookup on a pg_catalog-first path must stay postgres_search_path_unavailable.
+	uncheckedCtx, err := withFrozenPostgresBinding(map[string]any{}, frozenPostgresPathBinding{
+		Version: postgresObjectResolutionVersion,
+		Path: FrozenPostgresSearchPath{
+			Version:        postgresSearchPathSnapshotVersion,
+			CurrentUser:    "yr",
+			Configured:     "public",
+			Explicit:       []string{"public"},
+			Effective:      []string{"pg_catalog", "public"},
+			CreationSchema: "public",
+		},
+		Complete:         true,
+		CallablesChecked: false,
+		CallablesSafe:    false,
+		Baseline:         map[string]frozenPostgresBaselineRelation{},
+		Relations:        map[string]frozenPostgresObjectBinding{},
+	})
+	if err != nil {
+		t.Fatalf("withFrozenPostgresBinding(unchecked): %v", err)
+	}
+	uncheckedEnv, err := sealStageReviewContext(crypter, "run-unchecked", 1, uncheckedCtx)
+	if err != nil {
+		t.Fatalf("sealStageReviewContext(unchecked): %v", err)
+	}
+	uncheckedBinding := resolvePostgresStageBinding(crypter, "run-unchecked", frozenFlowStageRow{
+		Position: 1, CompatibilityMode: "postgresql",
+	}, &persistence.StageReviewSnapshotModel{
+		StagePosition:               1,
+		NormalizedContextCiphertext: uncheckedEnv.Ciphertext,
+		NormalizedContextNonce:      uncheckedEnv.Nonce,
+		NormalizedContextKeyID:      uncheckedEnv.KeyID,
+		NormalizedContextAlgorithm:  uncheckedEnv.Algorithm,
+	})
+	if uncheckedBinding.defensible || uncheckedBinding.unavailableReason != "postgres_search_path_unavailable" {
+		t.Fatalf("unchecked pg_catalog-first binding = %+v, want postgres_search_path_unavailable", uncheckedBinding)
+	}
+
+	// User-first path violates pg_catalog precedence even when callables were not checked.
+	userFirstCtx, err := withFrozenPostgresBinding(map[string]any{}, frozenPostgresPathBinding{
+		Version: postgresObjectResolutionVersion,
+		Path: FrozenPostgresSearchPath{
+			Version:        postgresSearchPathSnapshotVersion,
+			CurrentUser:    "yr",
+			Configured:     "public, pg_catalog",
+			Explicit:       []string{"public", "pg_catalog"},
+			Effective:      []string{"public", "pg_catalog"},
+			CreationSchema: "public",
+		},
+		Complete:         true,
+		CallablesChecked: false,
+		CallablesSafe:    false,
+		Baseline:         map[string]frozenPostgresBaselineRelation{},
+		Relations:        map[string]frozenPostgresObjectBinding{},
+	})
+	if err != nil {
+		t.Fatalf("withFrozenPostgresBinding(userFirst): %v", err)
+	}
+	userFirstEnv, err := sealStageReviewContext(crypter, "run-user-first", 1, userFirstCtx)
+	if err != nil {
+		t.Fatalf("sealStageReviewContext(userFirst): %v", err)
+	}
+	userFirstBinding := resolvePostgresStageBinding(crypter, "run-user-first", frozenFlowStageRow{
+		Position: 1, CompatibilityMode: "postgresql",
+	}, &persistence.StageReviewSnapshotModel{
+		StagePosition:               1,
+		NormalizedContextCiphertext: userFirstEnv.Ciphertext,
+		NormalizedContextNonce:      userFirstEnv.Nonce,
+		NormalizedContextKeyID:      userFirstEnv.KeyID,
+		NormalizedContextAlgorithm:  userFirstEnv.Algorithm,
+	})
+	if userFirstBinding.defensible || userFirstBinding.unavailableReason != "postgres_callable_unsafe" {
+		t.Fatalf("user-first unchecked binding = %+v, want postgres_callable_unsafe", userFirstBinding)
+	}
 }
 
 func ptrString(s string) *string { return &s }

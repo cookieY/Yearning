@@ -198,6 +198,31 @@ func ProbePostgresSearchPath(ctx context.Context, pool *PurposePool) (PostgresSe
 	return snapshot, nil
 }
 
+// ProbePostgresCurrentUser reads CURRENT_USER inside a read-only transaction
+// without inspecting search_path, allowing explicit target_database overrides
+// on deployments whose default search_path is intentionally empty.
+func ProbePostgresCurrentUser(ctx context.Context, pool *PurposePool) (string, error) {
+	if pool == nil || pool.engine != "postgresql" || pool.purpose != PurposeExecution {
+		return "", ErrPostgresSearchPathUnavailable
+	}
+	probeCtx, cancel := context.WithTimeout(ctx, postgresSearchPathProbeTimeout)
+	defer cancel()
+	var user string
+	err := pool.withReadQueryer(probeCtx, false, func(q queryer) error {
+		if err := q.QueryRowContext(probeCtx, "SELECT CURRENT_USER::pg_catalog.text").Scan(&user); err != nil {
+			return ErrPostgresSearchPathUnavailable
+		}
+		if !validSearchPathIdentityName(user) {
+			return ErrPostgresSearchPathUnavailable
+		}
+		return nil
+	})
+	if err != nil {
+		return "", ErrPostgresSearchPathUnavailable
+	}
+	return user, nil
+}
+
 func probePostgresQueryerSearchPath(
 	ctx context.Context, q queryer,
 ) (PostgresSearchPath, error) {

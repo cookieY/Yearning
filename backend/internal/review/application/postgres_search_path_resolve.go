@@ -265,11 +265,12 @@ type frozenPostgresBaselineRelation struct {
 // type, the catalog OID and whether that schema is pg_catalog, so send time can
 // detect any winner being replaced, not only a shadowing one.
 type frozenPostgresCallableWinner struct {
-	Schema     string `json:"schema"`
-	Signature  string `json:"signature"`
-	ResultType string `json:"result_type"`
-	OID        uint32 `json:"oid"`
-	PgCatalog  bool   `json:"pg_catalog"`
+	Schema         string `json:"schema"`
+	Signature      string `json:"signature"`
+	ResultType     string `json:"result_type"`
+	OID            uint32 `json:"oid"`
+	PgCatalog      bool   `json:"pg_catalog"`
+	ExtensionOwned bool   `json:"extension_owned,omitempty"`
 }
 
 // frozenPostgresCallable is the catalog identity of one unqualified callable

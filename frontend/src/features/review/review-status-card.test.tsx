@@ -359,6 +359,7 @@ describe("ReviewStatusCard", () => {
       ["sql_schema_out_of_scope", "SQL \u4e2d\u663e\u5f0f\u6307\u5b9a\u7684\u5e93\u540d\u6216 Schema"],
       ["datasource_database_required", "\u76ee\u6807\u6570\u636e\u6e90\u672a\u914d\u7f6e\u6709\u6548\u7684\u9ed8\u8ba4\u6570\u636e\u5e93"],
       ["postgres_search_path_unavailable", "search_path"],
+      ["postgres_callable_unsafe", "pg_catalog"],
       ["datasource_identity_unverified", "\u5c1a\u672a\u5b8c\u6210\u5b9e\u4f8b\u8eab\u4efd\u6821\u9a8c"],
       ["datasource_identity_changed", "\u5b9e\u4f8b\u8eab\u4efd\u6307\u7eb9\u5df2\u53d1\u751f\u53d8\u5316"],
       ["review_credential_missing", "\u672a\u914d\u7f6e\u53ef\u7528\u7684\u53ea\u8bfb\u51ed\u636e"],

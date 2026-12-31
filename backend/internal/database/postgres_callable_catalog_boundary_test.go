@@ -5,6 +5,7 @@ import (
 	"database/sql/driver"
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 )
 
@@ -455,6 +456,17 @@ func TestBuildPostgresCallableResolutionsRejectsInvalidWinnerFacts(t *testing.T)
 				}},
 			}},
 		},
+		"pg_catalog and extension_owned both true": {
+			requests: functionRequest,
+			values: []postgresCallableBatchRow{{
+				Kind: string(PostgresCallableFunction),
+				Name: "lower",
+				Winners: []postgresCallableBatchWinner{{
+					Schema: "pg_catalog", Signature: "text",
+					ResultType: "text", OID: 101, PgCatalog: true, ExtensionOwned: true,
+				}},
+			}},
+		},
 		"winner schema outside frozen path": {
 			requests: functionRequest,
 			values: []postgresCallableBatchRow{{
@@ -701,4 +713,61 @@ func postgresCallableRequestsEqual(
 		}
 	}
 	return true
+}
+
+func TestPostgresCallableExtensionOwnedTrustSemantics(t *testing.T) {
+	t.Parallel()
+
+	path := validSearchPathForTest()
+	opReq := []PostgresCallableRequest{{Kind: PostgresCallableOperator, Name: "="}}
+	res, err := buildPostgresCallableResolutions(path, opReq, []postgresCallableBatchRow{{
+		Kind: string(PostgresCallableOperator),
+		Name: "=",
+		Winners: []postgresCallableBatchWinner{
+			{Schema: "pg_catalog", Signature: "int4,int4", ResultType: "boolean", OID: 96, PgCatalog: true},
+			{Schema: "deploy_user", Signature: "citext,citext", ResultType: "boolean", OID: 501, ExtensionOwned: true},
+		},
+	}})
+	if err != nil {
+		t.Fatalf("buildPostgresCallableResolutions() error = %v", err)
+	}
+	if len(res) != 1 || !res[0].Comparable() || res[0].Unsafe() {
+		t.Fatalf("extension-owned resolution = %+v, want comparable and safe", res)
+	}
+	if !res[0].Winners[0].ExtensionOwned {
+		t.Fatalf("extension_owned flag not preserved: %+v", res[0].Winners)
+	}
+
+	mixed, err := buildPostgresCallableResolutions(path, opReq, []postgresCallableBatchRow{{
+		Kind: string(PostgresCallableOperator),
+		Name: "=",
+		Winners: []postgresCallableBatchWinner{
+			{Schema: "pg_catalog", Signature: "int4,int4", ResultType: "boolean", OID: 96, PgCatalog: true},
+			{Schema: "deploy_user", Signature: "citext,citext", ResultType: "boolean", OID: 501, ExtensionOwned: true},
+			{Schema: "deploy_user", Signature: "custom,custom", ResultType: "boolean", OID: 502},
+		},
+	}})
+	if err != nil {
+		t.Fatalf("buildPostgresCallableResolutions(mixed) error = %v", err)
+	}
+	if len(mixed) != 1 || !mixed[0].Unsafe() {
+		t.Fatalf("mixed resolution = %+v, want unsafe", mixed)
+	}
+
+	for _, required := range []string{
+		"pg_catalog.pg_depend",
+		"pg_catalog.pg_extension",
+		"pg_catalog.pg_proc",
+		"pg_catalog.pg_operator",
+		"d.deptype = 'e'",
+		"d.refclassid = 'pg_catalog.pg_extension'::pg_catalog.regclass",
+		"d.objsubid = 0",
+		"d.refobjsubid = 0",
+		"n.nspname <> 'pg_catalog'",
+		"'extension_owned', extension_owned",
+	} {
+		if !strings.Contains(postgresCallableBatchLookupSQL, required) {
+			t.Fatalf("callable lookup SQL missing predicate %q", required)
+		}
+	}
 }

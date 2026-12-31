@@ -166,3 +166,82 @@ func TestPostgresCallableRefsRejectsUntokenizableStatement(t *testing.T) {
 	}
 	_ = fingerprint.Token{}
 }
+
+func TestPostgresCallableExtensionOwnedAndUserFirstPath(t *testing.T) {
+	path := testPostgresPath()
+	extResolutions := []database.PostgresCallableResolution{
+		{
+			Request: database.PostgresCallableRequest{Kind: database.PostgresCallableOperator, Name: "="},
+			Winners: []database.PostgresCallableWinner{
+				postgresTestWinner("pg_catalog", "23,23", "boolean", 96),
+				{Schema: "public", Signature: "citext,citext", ResultType: "boolean", OID: 7001, ExtensionOwned: true},
+			},
+		},
+		{
+			Request: database.PostgresCallableRequest{Kind: database.PostgresCallableFunction, Name: "now"},
+			Winners: []database.PostgresCallableWinner{
+				postgresTestWinner("pg_catalog", "()", "timestamp with time zone", 1299),
+			},
+		},
+	}
+	path.Explicit = []string{"public"}
+	path.Effective = []string{"pg_catalog", "public"}
+	path.CreationSchema = "public"
+	binding, complete := preparePostgresObjectBindingsWithCallables(
+		path, []StatementValidityAtOrdinal{testStatement(1)}, nil, extResolutions, true, nil,
+	)
+	if !complete || !binding.Complete || !binding.CallablesSafe {
+		t.Fatalf("extension-owned callable should stay safe on pg_catalog-first path: complete=%v binding=%+v", complete, binding)
+	}
+	decoded, ok := decodeFrozenPostgresPathBinding(binding)
+	if !ok || !decoded.CallablesSafe {
+		t.Fatalf("extension-owned binding did not decode as safe: ok=%v %+v", ok, decoded)
+	}
+
+	// Forged pg_catalog + extension_owned must be rejected at decode time.
+	forged := binding
+	forged.Callables = map[string]frozenPostgresCallable{
+		"operator:=": {
+			Kind: "operator", Name: "=",
+			Winners: []frozenPostgresCallableWinner{
+				{Schema: "pg_catalog", Signature: "23,23", ResultType: "boolean", OID: 96, PgCatalog: true, ExtensionOwned: true},
+			},
+		},
+		"function:now": binding.Callables["function:now"],
+	}
+	if _, ok := decodeFrozenPostgresPathBinding(forged); ok {
+		t.Fatal("decode accepted winner with both pg_catalog and extension_owned true")
+	}
+
+	// User-first search_path remains unsafe even when every non-pg_catalog winner is extension-owned.
+	userFirst := FrozenPostgresSearchPath{
+		Version:        postgresSearchPathSnapshotVersion,
+		CurrentUser:    "writer",
+		Configured:     "public, pg_catalog",
+		Explicit:       []string{"public", "pg_catalog"},
+		Effective:      []string{"public", "pg_catalog"},
+		CreationSchema: "public",
+	}
+	ufBinding, _ := preparePostgresObjectBindingsWithCallables(
+		userFirst, []StatementValidityAtOrdinal{testStatement(1)}, nil, extResolutions, true, nil,
+	)
+	if ufBinding.CallablesSafe {
+		t.Fatalf("user-first search_path must stay unsafe even with extension-owned winners: %+v", ufBinding)
+	}
+
+	// Standalone user-defined callable (ExtensionOwned=false) stays unsafe.
+	standalone := append([]database.PostgresCallableResolution{}, extResolutions...)
+	standalone[0] = database.PostgresCallableResolution{
+		Request: extResolutions[0].Request,
+		Winners: []database.PostgresCallableWinner{
+			postgresTestWinner("pg_catalog", "23,23", "boolean", 96),
+			postgresTestWinner("public", "custom,custom", "boolean", 7002),
+		},
+	}
+	stBinding, _ := preparePostgresObjectBindingsWithCallables(
+		path, []StatementValidityAtOrdinal{testStatement(1)}, nil, standalone, true, nil,
+	)
+	if stBinding.CallablesSafe {
+		t.Fatalf("non-extension user callable must stay unsafe: %+v", stBinding)
+	}
+}

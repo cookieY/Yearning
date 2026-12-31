@@ -41,11 +41,12 @@ type PostgresCallableRequest struct {
 // signature (routine input OID list or operator left,right type pair), the
 // result type, the catalog OID and whether that schema is pg_catalog.
 type PostgresCallableWinner struct {
-	Schema     string
-	Signature  string
-	ResultType string
-	OID        uint32
-	PgCatalog  bool
+	Schema         string
+	Signature      string
+	ResultType     string
+	OID            uint32
+	PgCatalog      bool
+	ExtensionOwned bool
 }
 
 // PostgresCallableResolution is the catalog fact for one requested name. A
@@ -57,10 +58,11 @@ type PostgresCallableResolution struct {
 	Winners []PostgresCallableWinner
 }
 
-// Unsafe reports whether any visible signature resolves outside pg_catalog.
+// Unsafe reports whether any visible signature resolves outside pg_catalog
+// and is not owned by an installed extension.
 func (r PostgresCallableResolution) Unsafe() bool {
 	for _, winner := range r.Winners {
-		if !winner.PgCatalog {
+		if !winner.PgCatalog && !winner.ExtensionOwned {
 			return true
 		}
 	}
@@ -81,11 +83,12 @@ type postgresCallableBatchInput struct {
 }
 
 type postgresCallableBatchWinner struct {
-	Schema     string `json:"schema"`
-	Signature  string `json:"signature"`
-	OID        uint32 `json:"oid"`
-	ResultType string `json:"result_type"`
-	PgCatalog  bool   `json:"pg_catalog"`
+	Schema         string `json:"schema"`
+	Signature      string `json:"signature"`
+	OID            uint32 `json:"oid"`
+	ResultType     string `json:"result_type"`
+	PgCatalog      bool   `json:"pg_catalog"`
+	ExtensionOwned bool   `json:"extension_owned,omitempty"`
 }
 
 type postgresCallableBatchRow struct {
@@ -98,6 +101,7 @@ type postgresCallableBatchRow struct {
 // frozen effective path. It runs with search_path = pg_catalog, takes the
 // frozen path as data, and returns only winner rows so the operator's own
 // lookup cannot be intercepted by a user-defined name.
+// Trusting deptype='e' accepts installed extensions while assuming trusted-extension owners are authorized DDL principals.
 const postgresCallableBatchLookupSQL = `
 	WITH requested AS (
 		SELECT pg_catalog.jsonb_extract_path(
@@ -135,6 +139,17 @@ const postgresCallableBatchLookupSQL = `
 		        END)::pg_catalog.text AS signature,
 		       p.prorettype::pg_catalog.regtype::pg_catalog.text AS result_type,
 		       p.oid::pg_catalog.int8 AS oid,
+		       (n.nspname <> 'pg_catalog' AND EXISTS (
+		           SELECT 1
+		             FROM pg_catalog.pg_depend d
+		             JOIN pg_catalog.pg_extension e ON e.oid = d.refobjid
+		            WHERE d.classid = 'pg_catalog.pg_proc'::pg_catalog.regclass
+		              AND d.objid = p.oid
+		              AND d.objsubid = 0
+		              AND d.deptype = 'e'
+		              AND d.refclassid = 'pg_catalog.pg_extension'::pg_catalog.regclass
+		              AND d.refobjsubid = 0
+		       )) AS extension_owned,
 		       CASE WHEN s.name IS NOT NULL THEN s.ord ELSE 0 END AS position
 		  FROM function_names fn
 		  CROSS JOIN requested r
@@ -158,6 +173,17 @@ const postgresCallableBatchLookupSQL = `
 		       )::pg_catalog.text AS signature,
 		       o.oprresult::pg_catalog.regtype::pg_catalog.text AS result_type,
 		       o.oid::pg_catalog.int8 AS oid,
+		       (n.nspname <> 'pg_catalog' AND EXISTS (
+		           SELECT 1
+		             FROM pg_catalog.pg_depend d
+		             JOIN pg_catalog.pg_extension e ON e.oid = d.refobjid
+		            WHERE d.classid = 'pg_catalog.pg_operator'::pg_catalog.regclass
+		              AND d.objid = o.oid
+		              AND d.objsubid = 0
+		              AND d.deptype = 'e'
+		              AND d.refclassid = 'pg_catalog.pg_extension'::pg_catalog.regclass
+		              AND d.refobjsubid = 0
+		       )) AS extension_owned,
 		       CASE WHEN s.name IS NOT NULL THEN s.ord ELSE 0 END AS position
 		  FROM operator_names onm
 		  CROSS JOIN requested r
@@ -186,7 +212,8 @@ const postgresCallableBatchLookupSQL = `
 		           pg_catalog.jsonb_build_object(
 		               'schema', schema, 'signature', signature,
 		               'oid', oid, 'result_type', result_type,
-		               'pg_catalog', schema = 'pg_catalog'
+		               'pg_catalog', schema = 'pg_catalog',
+		               'extension_owned', extension_owned
 		           ) ORDER BY signature, oid
 		       ) AS winners
 		  FROM ranked
@@ -413,6 +440,7 @@ func buildPostgresCallableResolutions(
 				if ValidateIdentifier(winner.Schema) != nil ||
 					winner.Signature == "" || winner.ResultType == "" || winner.OID == 0 ||
 					winner.PgCatalog != (winner.Schema == "pg_catalog") ||
+					(winner.PgCatalog && winner.ExtensionOwned) ||
 					!slices.Contains(path.Effective, winner.Schema) {
 					return nil, ErrPostgresCallableUnresolved
 				}
@@ -421,11 +449,12 @@ func buildPostgresCallableResolutions(
 				}
 				seen[winner.Signature] = true
 				resolution.Winners = append(resolution.Winners, PostgresCallableWinner{
-					Schema:     winner.Schema,
-					Signature:  winner.Signature,
-					ResultType: winner.ResultType,
-					OID:        winner.OID,
-					PgCatalog:  winner.PgCatalog,
+					Schema:         winner.Schema,
+					Signature:      winner.Signature,
+					ResultType:     winner.ResultType,
+					OID:            winner.OID,
+					PgCatalog:      winner.PgCatalog,
+					ExtensionOwned: winner.ExtensionOwned,
 				})
 			}
 			sort.Slice(resolution.Winners, func(i, j int) bool {

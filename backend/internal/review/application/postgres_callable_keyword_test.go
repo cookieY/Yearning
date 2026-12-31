@@ -50,6 +50,14 @@ func TestPostgresCallableKeywordExtraction(t *testing.T) {
 		{"some written operator", `SELECT x <> SOME(ARRAY[1])`, []string{"operator:<>"}},
 		{"like any", `SELECT x LIKE ANY(ARRAY['a'])`, []string{"operator:~~"}},
 		{"nested calls", `SELECT x NOT LIKE lower('a')`, []string{"operator:!~~", "function:lower"}},
+		{"named arg colon equals", `SELECT foo(bar := 'x')`, []string{"function:foo"}},
+		{"named arg with inner equals", `SELECT foo(bar := (a = b))`, []string{"function:foo", "operator:="}},
+		{"quoted reserved keyword function", `SELECT "select"(x)`, []string{"function:select"}},
+		{"create table default expr", `CREATE TABLE t (a INT DEFAULT (b + 1))`, []string{"operator:+"}},
+		{"spaced colon and equals", `SELECT x : = y`, []string{"operator:="}},
+		{"ddl keywords and table names", `CREATE TABLE IF NOT EXISTS orders (id INT, PRIMARY KEY (id), UNIQUE (a), CHECK (a > 0), FOREIGN KEY (b) REFERENCES users (id))`, []string{"operator:>"}},
+		{"insert into table columns", `INSERT INTO orders (id) VALUES (1)`, []string{"function:values"}},
+		{"where parens", `SELECT id FROM orders WHERE (a)`, nil},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

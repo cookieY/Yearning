@@ -593,6 +593,7 @@
       "sql_schema_out_of_scope": "An explicit database or schema qualifier in your SQL is disallowed (system/temporary namespaces such as mysql/sys/information_schema/performance_schema/pg_temp/pg_toast are forbidden; on PostgreSQL, qualifiers refer to schemas inside the connected database, not databases); revise the SQL and retry.",
       "datasource_database_required": "The target data source is missing a valid default database; an admin must configure Default Database in Data Sources.",
       "postgres_search_path_unavailable": "Failed to resolve the PostgreSQL execution role's search_path or object scope; check the execution credential, connectivity, and schema privileges.",
+      "postgres_callable_unsafe": "SQL contains unqualified PostgreSQL functions or operators resolving to non-extension objects outside pg_catalog, or search_path places user schemas before pg_catalog; schema-qualify custom calls or ensure pg_catalog takes precedence.",
       "datasource_identity_unverified": "The target data source instance identity has not been verified yet; an admin must test the connection in Data Sources.",
       "datasource_identity_changed": "The target data source instance identity fingerprint changed; an admin must re-test the connection and confirm the target endpoint.",
       "review_credential_missing": "The target data source has no enabled read-only credential (review or query); add a read-only credential in Data Sources (an execution-only RW credential cannot run AI precheck).",

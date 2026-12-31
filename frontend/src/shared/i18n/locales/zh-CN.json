@@ -593,6 +593,7 @@
       "sql_schema_out_of_scope": "SQL 中显式指定的库名或 Schema 不在允许范围内（禁止访问 mysql/sys/information_schema/performance_schema/pg_temp/pg_toast 等系统或临时命名空间；PostgreSQL 数据源下的前缀仅指当前库内的 Schema，而非 Database），请修改 SQL 后重试。",
       "datasource_database_required": "目标数据源未配置有效的默认数据库，请管理员在数据源管理中填写默认数据库名称后重试。",
       "postgres_search_path_unavailable": "未能解析目标 PostgreSQL 数据源执行账号的 search_path 或对象边界，请检查执行凭据配置、网络连通性及 Schema 权限。",
+      "postgres_callable_unsafe": "SQL 中的未限定 PostgreSQL 函数或运算符解析到了 pg_catalog 之外的非扩展对象，或 search_path 将用户 Schema 排在 pg_catalog 之前；请显式限定调用或调整 search_path。",
       "datasource_identity_unverified": "目标数据源尚未完成实例身份校验，请管理员在数据源管理中执行连接测试后重试。",
       "datasource_identity_changed": "目标数据源实例身份指纹已发生变化，请管理员重新测试连接并确认数据源指向无误。",
       "review_credential_missing": "目标数据源未配置可用的只读凭据（审核/查询），请在数据源管理中补充只读凭据（注意：仅配置读写执行凭据无法用于 AI 预审）。",

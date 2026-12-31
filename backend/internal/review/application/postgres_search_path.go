@@ -216,11 +216,12 @@ func preparePostgresObjectBindingsWithOptions(
 			}
 			for _, winner := range resolution.Winners {
 				entry.Winners = append(entry.Winners, frozenPostgresCallableWinner{
-					Schema:     winner.Schema,
-					Signature:  winner.Signature,
-					OID:        winner.OID,
-					ResultType: winner.ResultType,
-					PgCatalog:  winner.PgCatalog,
+					Schema:         winner.Schema,
+					Signature:      winner.Signature,
+					OID:            winner.OID,
+					ResultType:     winner.ResultType,
+					PgCatalog:      winner.PgCatalog,
+					ExtensionOwned: winner.ExtensionOwned,
 				})
 			}
 			out.Callables[key] = entry

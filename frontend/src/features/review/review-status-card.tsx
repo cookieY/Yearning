@@ -241,6 +241,7 @@ export function knownFailureKey(code: string): string {
     case "sql_schema_out_of_scope":
     case "datasource_database_required":
     case "postgres_search_path_unavailable":
+    case "postgres_callable_unsafe":
     case "datasource_identity_unverified":
     case "datasource_identity_changed":
     case "review_credential_missing":

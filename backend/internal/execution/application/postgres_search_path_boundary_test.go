@@ -171,6 +171,13 @@ func TestPostgresBoundaryReviewContextRejectsProbeBindingDrift(
 	if probeCalls != 1 {
 		t.Fatalf("probe calls = %d, want 1 before binding comparison", probeCalls)
 	}
+
+	targetBinding := binding
+	targetBinding.TargetSchema = "app"
+	err = (&Services{}).verifyPostgresSearchPathForBinding(
+		context.Background(), &database.PurposePool{}, path, &targetBinding,
+	)
+	requirePostgresBoundaryFailure(t, err, "postgres_search_path_changed")
 }
 
 func TestPostgresBoundaryDMLTransactionRejectsUnverifiableEvidence(
