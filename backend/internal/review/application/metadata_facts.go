@@ -134,7 +134,7 @@ func typeClassForBase(base string) string {
 	case "numeric", "decimal", "number", "float", "real", "double", "double precision", "money":
 		return "decimal"
 	case "char", "character", "character varying", "varchar", "varchar2", "nvarchar", "nchar",
-		"text", "tinytext", "mediumtext", "longtext", "citext", "name":
+		"text", "tinytext", "mediumtext", "longtext", "citext", "name", "enum", "set":
 		return "string"
 	case "date", "datetime", "timestamp", "timestamp with time zone", "timestamp without time zone",
 		"timestamptz", "time", "time with time zone", "time without time zone", "timetz",
@@ -161,6 +161,18 @@ func boundedMetadataTables(tables []string) []string {
 	return append([]string(nil), tables[:limit]...)
 }
 
+// classifyColumnAttributes projects engine-owned column attributes (auto increment,
+// identity, generated) into controlled booleans. Raw engine text is never exposed.
+func classifyColumnAttributes(extra string) (autoIncrement, generated bool) {
+	e := strings.ToLower(strings.TrimSpace(extra))
+	if e == "" {
+		return false, false
+	}
+	autoIncrement = strings.Contains(e, "auto_increment") || strings.Contains(e, "identity")
+	generated = strings.Contains(e, "generated") && !strings.Contains(e, "default_generated")
+	return autoIncrement, generated
+}
+
 func metadataColumnFacts(columns []database.MetadataColumn) ([]map[string]any, int, bool) {
 	total := len(columns)
 	limit := total
@@ -179,14 +191,17 @@ func metadataColumnFacts(columns []database.MetadataColumn) ([]map[string]any, i
 			typeStatus = "unknown"
 			complete = false
 		}
+		autoIncrement, generated := classifyColumnAttributes(column.ColumnExtra)
 		item := map[string]any{
-			"column_name": column.ColumnName,
-			"ordinal":     column.Ordinal,
-			"type_class":  typ.class,
-			"type_status": typeStatus,
-			"nullable":    column.Nullable,
-			"has_default": column.ColumnDeflt != "",
-			"has_comment": column.ColumnRemark != "",
+			"column_name":    column.ColumnName,
+			"ordinal":        column.Ordinal,
+			"type_class":     typ.class,
+			"type_status":    typeStatus,
+			"nullable":       column.Nullable,
+			"has_default":    column.ColumnDeflt != "",
+			"has_comment":    column.ColumnRemark != "",
+			"auto_increment": autoIncrement,
+			"generated":      generated,
 		}
 		if typ.class == "array" {
 			item["element_type_class"] = typ.elementClass
